@@ -93,49 +93,54 @@ class GameRunner:
             except Exception:
                 self._snapshot(message="Checkpoint unreadable — starting fresh.")
 
-        for ep in range(1, episodes + 1):
-            if self.stop_requested:
-                break
-            frame = env.reset()
-            ep_reward, ep_steps = 0.0, 0
-            losses = []
-            while True:
-                action = agent.act(frame, epsilon)
-                next_frame, reward, done, info = env.step(action)
-                agent.buffer.push(frame, action, reward, next_frame, done)
-                loss = agent.learn(64)
-                if loss is not None:
-                    losses.append(loss)
-                frame = next_frame
-                ep_reward += reward
-                ep_steps += 1
-                total_steps += 1
-                if done:
+        try:
+            for ep in range(1, episodes + 1):
+                if self.stop_requested:
                     break
+                frame = env.reset()
+                ep_reward, ep_steps = 0.0, 0
+                while True:
+                    action = agent.act(frame, epsilon)
+                    next_frame, reward, done, info = env.step(action)
+                    agent.buffer.push(frame, action, reward, next_frame, done)
+                    agent.learn(64)
+                    frame = next_frame
+                    ep_reward += reward
+                    ep_steps += 1
+                    total_steps += 1
+                    if done:
+                        break
 
-            epsilon = max(eps_end, 1.0 - (1.0 - eps_end) * (ep / eps_decay))
-            recent.append({"episode": ep, "reward": round(float(ep_reward), 2)})
-            recent = recent[-300:]
-            window = [r["reward"] for r in recent[-20:]]
-            avg_reward = float(np.mean(window)) if window else 0.0
+                epsilon = max(eps_end, 1.0 - (1.0 - eps_end) * (ep / eps_decay))
+                recent.append({"episode": ep, "reward": round(float(ep_reward), 2)})
+                recent = recent[-300:]
+                window = [r["reward"] for r in recent[-20:]]
+                avg_reward = float(np.mean(window)) if window else 0.0
 
-            torch.save(agent.state_dict(), LATEST)
-            improved = avg_reward > best_avg and ep >= 5
-            if improved:
-                best_avg = avg_reward
-                torch.save(agent.state_dict(), BEST)
+                torch.save(agent.state_dict(), LATEST)
+                improved = avg_reward > best_avg and ep >= 5
+                if improved:
+                    best_avg = avg_reward
+                    torch.save(agent.state_dict(), BEST)
 
-            self._snapshot(
-                episode=ep,
-                epsilon=round(epsilon, 3),
-                avgReward=round(avg_reward, 3),
-                bestAvg=round(max(best_avg, avg_reward if ep < 5 else best_avg), 3),
-                totalSteps=total_steps,
-                recent=list(recent),
-                frame=frame_to_png_b64(frame),
-                modelSaved=True,
-                message=f"Episode {ep}/{episodes} — last reward {ep_reward:+.1f}, avg(20) {avg_reward:+.2f}" + (" — new best! 🏆" if improved else ""),
-            )
+                self._snapshot(
+                    episode=ep,
+                    epsilon=round(epsilon, 3),
+                    avgReward=round(avg_reward, 3),
+                    bestAvg=round(best_avg if best_avg > -1e8 else avg_reward, 3),
+                    totalSteps=total_steps,
+                    recent=list(recent),
+                    frame=frame_to_png_b64(frame),
+                    modelSaved=True,
+                    message=f"Episode {ep}/{episodes} — last reward {ep_reward:+.1f}, avg(20) {avg_reward:+.2f}" + (" — new best! 🏆" if improved else ""),
+                )
+        except Exception as e:
+            self._snapshot(running=False, message=f"Training stopped by error: {e}")
+            try:
+                torch.save(agent.state_dict(), LATEST)
+            except Exception:
+                pass
+            return
 
         torch.save(agent.state_dict(), LATEST)
         reason = "stopped by user" if self.stop_requested else "all episodes done"

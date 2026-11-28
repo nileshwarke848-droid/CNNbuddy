@@ -33,7 +33,22 @@ export default function GuideView({ guide, about }: { guide: GuideData; about: t
         ))}
       </div>
 
-      <h2 className="view-h2">3 · When training goes wrong</h2>
+      {guide.gamelab && guide.gamelab.length > 0 && (
+        <>
+          <h2 className="view-h2">3 · The Game Lab — a CNN that learns by playing</h2>
+          <div className="layer-grid">
+            {guide.gamelab.map((g, i) => (
+              <div key={i} className="layer-card">
+                <div className="layer-icon">{g.icon}</div>
+                <div className="layer-name">{g.title}</div>
+                <p className="layer-plain">{g.body}</p>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+
+      <h2 className="view-h2">4 · When training goes wrong</h2>
       <div className="trouble-grid">
         {guide.troubleshooting.map((t, i) => (
           <div key={i} className="trouble-card">

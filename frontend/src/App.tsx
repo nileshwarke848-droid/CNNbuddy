@@ -149,9 +149,16 @@ export default function App() {
         body: JSON.stringify({ layers: targetLayers, dataset: settings.dataset })
       })
       if (!res.ok) throw new Error('weights unavailable')
-      setWeights(await res.json())
+      const data = await res.json()
+      if (data.note) {
+        setWeights(null)
+        showToast(data.note)
+      } else {
+        setWeights(data)
+      }
     } catch {
       setWeights(null)
+      showToast('Weights unavailable — is the backend running?')
     } finally {
       setWeightsLoading(false)
     }
@@ -396,7 +403,7 @@ export default function App() {
     showToast('Code exported')
   }
 
-  const paramsLabel = weights ? `${(weights.params / 1e6) >= 1 ? (weights.params / 1e6).toFixed(2) + 'M' : Math.round(weights.params / 1000) + 'K'} params` : null
+  const paramsLabel = weights && weights.layers.length > 0 ? `${(weights.params / 1e6) >= 1 ? (weights.params / 1e6).toFixed(2) + 'M' : Math.round(weights.params / 1000) + 'K'} params` : null
 
   return (
     <div className="app">
@@ -480,9 +487,11 @@ export default function App() {
               <div className="canvas-header">
                 <span className="canvas-header-left">
                   {paramsLabel && <span className="params-pill">⬡ {paramsLabel}</span>}
-                  {weights && (weights.trained
-                    ? <span className="trained-badge">trained weights</span>
-                    : <span className="untrained-badge">untrained</span>)}
+                  {training
+                    ? <span className="untrained-badge">training in progress…</span>
+                    : weights && (weights.trained
+                      ? <span className="trained-badge">trained weights</span>
+                      : <span className="untrained-badge">untrained</span>)}
                 </span>
                 <span className="canvas-header-right">
                   <button className="weights-btn" onClick={() => loadWeights()} disabled={!backendOnline || weightsLoading}>

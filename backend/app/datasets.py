@@ -146,17 +146,21 @@ def get_csv(name: str, batch_size: int = 64):
     if len(label_map) < 2:
         raise ValueError("CSV label column has fewer than 2 classes.")
 
-    feat_mean = [sum(c[i] for c in xs) / len(xs) for i in range(n_cols - 1)]
-    feat_std = []
-    for i in range(n_cols - 1):
-        var = sum((c[i] - feat_mean[i]) ** 2 for c in xs) / len(xs)
-        feat_std.append(var ** 0.5 or 1.0)
-    xs = [[(v - feat_mean[i]) / feat_std[i] for i, v in enumerate(row)] for row in xs]
-
     idx = list(range(len(xs)))
     random.Random(42).shuffle(idx)
     n_test = max(1, int(0.2 * len(idx)))
-    test_idx, train_idx = set(idx[:n_test]), set(idx[n_test:])
+    test_idx, train_idx = idx[:n_test], idx[n_test:]
+
+    # Standardize with TRAIN statistics only (no leakage from the test split)
+    n_feat = n_cols - 1
+    feat_mean = [sum(xs[i][j] for i in train_idx) / len(train_idx) for j in range(n_feat)]
+    feat_std = []
+    for j in range(n_feat):
+        var = sum((xs[i][j] - feat_mean[j]) ** 2 for i in train_idx) / len(train_idx)
+        feat_std.append(var ** 0.5 or 1.0)
+    xs = [[(v - feat_mean[j]) / feat_std[j] for j, v in enumerate(row)] for row in xs]
+
+    train_idx, test_idx = set(train_idx), set(test_idx)
 
     X = torch.tensor(xs, dtype=torch.float32)
     Y = torch.tensor(ys, dtype=torch.long)
@@ -168,23 +172,44 @@ def get_csv(name: str, batch_size: int = 64):
             len(label_map), n_cols - 1, len(label_map))
 
 
+_NUM_CACHE: dict = {}
+
+
 def custom_num_classes(dataset: str) -> int:
-    """Real class count for a custom:/csv: dataset id (falls back to 10)."""
+    """Real class count for a custom:/csv: dataset id (cached; falls back to 10)."""
+    try:
+        if dataset.startswith("custom:"):
+            name = dataset.split(":", 1)[1]
+            root = _custom_dir(name)
+            key = ("custom", name, tuple(sorted(os.listdir(root))) if os.path.isdir(root) else ())
+        elif dataset.startswith("csv:"):
+            name = dataset.split(":", 1)[1]
+            path = os.path.join(CSV_ROOT, f"{name}.csv")
+            st = os.stat(path)
+            key = ("csv", name, st.st_mtime_ns, st.st_size)
+        else:
+            key = None
+        if key is not None and key in _NUM_CACHE:
+            return _NUM_CACHE[key]
+    except Exception:
+        key = None
     try:
         if dataset.startswith("custom:"):
             name = dataset.split(":", 1)[1]
             n = len(scan_user_folder(_custom_dir(name))["classes"])
-            return max(1, n)
-        if dataset.startswith("csv:"):
+            result = max(1, n)
+        else:
             name = dataset.split(":", 1)[1]
             path = os.path.join(CSV_ROOT, f"{name}.csv")
             with open(path, newline="", encoding="utf-8", errors="ignore") as f:
                 rows = list(csv.reader(f))
             labels = {r[-1].strip() for r in rows[1:] if r}
-            return max(2, len(labels))
+            result = max(2, len(labels))
+        if key is not None:
+            _NUM_CACHE[key] = result
+        return result
     except Exception:
-        pass
-    return 10
+        return 10
 
 
 def safe_slug(name: str) -> str:

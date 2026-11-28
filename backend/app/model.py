@@ -38,7 +38,10 @@ def build_model(layers: list, num_classes: int = 10, in_channels: int = 1, input
             modules.append(nn.MaxPool2d(size, stride=stride))
             spatial = (spatial - size) // stride + 1
         elif t == "batchnorm":
-            modules.append(nn.BatchNorm2d(channels))
+            if flat_size is not None:
+                modules.append(nn.BatchNorm1d(flat_size))
+            else:
+                modules.append(nn.BatchNorm2d(channels))
         elif t == "dropout":
             modules.append(nn.Dropout(float(p.get("rate", 0.3))))
         elif t == "flatten":

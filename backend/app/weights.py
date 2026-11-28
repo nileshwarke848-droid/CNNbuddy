@@ -11,6 +11,8 @@ MODEL_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "model.pt")
 
 def _thumbnail(mat: np.ndarray, thumb: int = 12):
     a = np.asarray(mat, dtype=np.float32)
+    if a.size == 0:
+        return [[0.0] * thumb for _ in range(thumb)]
     lo, hi = float(a.min()), float(a.max())
     span = (hi - lo) or 1.0
     ys = np.linspace(0, a.shape[0] - 1, thumb).astype(int)
@@ -20,6 +22,8 @@ def _thumbnail(mat: np.ndarray, thumb: int = 12):
 
 
 def _hist(flat: np.ndarray, bins: int = 24):
+    if flat.size == 0:
+        return {"lo": 0.0, "hi": 0.0, "bins": [0] * bins}
     lo, hi = float(flat.min()), float(flat.max())
     if hi <= lo:
         hi = lo + 1e-6
@@ -28,6 +32,9 @@ def _hist(flat: np.ndarray, bins: int = 24):
 
 
 def inspect_model(layers, dataset: str = "mnist") -> dict:
+    if dataset.startswith("csv:"):
+        return {"trained": False, "params": 0, "dataset": dataset, "layers": [],
+                "note": "CSV datasets train a compact MLP — no CNN filters to show. Use an image dataset to inspect weights."}
     meta = dataset_meta(dataset)
     model = build_model(layers, num_classes=meta["num_classes"],
                         in_channels=meta["in_channels"], input_size=meta["input_size"])
@@ -57,6 +64,8 @@ def inspect_model(layers, dataset: str = "mnist") -> dict:
     per_type_seen = {"conv2d": 0, "dense": 0, "batchnorm": 0}
     with torch.no_grad():
         for module in model.modules():
+            if getattr(module, "weight", None) is not None and module.weight.numel() == 0:
+                continue  # skip degenerate tensors (e.g. zero-width Linear)
             if isinstance(module, torch.nn.Conv2d):
                 w = module.weight.detach().cpu().numpy()
                 entry = {
@@ -84,7 +93,7 @@ def inspect_model(layers, dataset: str = "mnist") -> dict:
                 }
                 out.append(entry)
                 per_type_seen["dense"] += 1
-            elif isinstance(module, torch.nn.BatchNorm2d):
+            elif isinstance(module, (torch.nn.BatchNorm2d, torch.nn.BatchNorm1d)):
                 w = module.weight.detach().cpu().numpy()
                 entry = {
                     "type": "batchnorm",

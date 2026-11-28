@@ -421,5 +421,3 @@ body {
 
 .canvas-header-left { display: flex; align-items: center; gap: 8px; }
 .canvas-header-right { display: flex; align-items: center; gap: 8px; }
-.model-summary li { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.model-summary li .shape { font-family: ui-monospace, monospace; font-size: 9px; color: var(--ink-3); }

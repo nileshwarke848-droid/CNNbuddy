@@ -1,3 +1,6 @@
+# Tested versions (this app is developed against these): fastapi 0.165.0, uvicorn 0.54.0,
+# torch 2.15.0, torchvision 0.29.2, numpy 2.4.6, pydantic 2.x, python-multipart 0.0.34, Pillow 13.0.0.
+# Minimums are kept permissive so the app installs on a wide range of machines.
 fastapi>=0.115.0
 uvicorn>=0.30.6
 torch>=2.4.1

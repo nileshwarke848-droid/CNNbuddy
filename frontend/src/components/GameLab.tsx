@@ -60,7 +60,7 @@ export default function GameLab({ backendOnline, onNotify }: Props) {
       if (d) { setEnvs(d.envs || []); setDesktop(d.desktop?.status || null) }
     }).catch(() => {})
     poll()
-    timer.current = window.setInterval(poll, 600)
+    timer.current = window.setInterval(() => { if (!document.hidden) poll() }, 600)
     return () => { if (timer.current) window.clearInterval(timer.current) }
   }, [backendOnline, poll])
 

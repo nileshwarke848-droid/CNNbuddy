@@ -9,15 +9,22 @@ CNNbuddy never ships screenshots anywhere — capture happens locally in memory.
 Nothing here is enabled by default.
 """
 import os
+import sys
 
 ALLOW = os.environ.get("CNNbuddy_ALLOW_DESKTOP") == "1"
+
+
+def _has_display() -> bool:
+    if os.name == "nt" or sys.platform == "darwin":
+        return True  # Windows / macOS sessions have a display by definition
+    return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
 
 
 def probe() -> dict:
     """Return what desktop access would be possible on this machine (no side effects)."""
     out = {
         "enabled": ALLOW,
-        "display": bool(os.environ.get("DISPLAY")) or os.name == "nt" or sys_platform_darwin(),
+        "display": _has_display(),
         "mss": _has("mss"),
         "pyautogui": _has("pyautogui"),
         "pillow": _has("PIL"),
@@ -43,7 +50,3 @@ def _has(mod: str) -> bool:
     except Exception:
         return False
 
-
-def sys_platform_darwin() -> bool:
-    import sys
-    return sys.platform == "darwin"

@@ -13,7 +13,7 @@ from pydantic import BaseModel
 
 from app.train import train_stream
 from app.export import export_pytorch_code, export_keras_code
-from app.datasets import list_custom, list_csv, safe_slug, safe_join, normalize_custom_root, CUSTOM_ROOT, CSV_ROOT, IMG_EXTS
+from app.datasets import list_custom, list_csv, safe_slug, safe_join, normalize_custom_root, scan_user_folder, CUSTOM_ROOT, CSV_ROOT, IMG_EXTS
 from app.shapes import simulate_shapes, dataset_meta
 from app.weights import inspect_model, MODEL_PATH
 from app.content import GUIDE, FAQ, ABOUT
@@ -86,7 +86,10 @@ def list_datasets():
 
 @app.post("/api/datasets/upload-zip")
 async def upload_zip(file: UploadFile = File(...), name: str = Form(...)):
-    slug = safe_slug(name)
+    try:
+        slug = safe_slug(name)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     dest = os.path.join(CUSTOM_ROOT, slug)
     shutil.rmtree(dest, ignore_errors=True)
     os.makedirs(dest, exist_ok=True)
@@ -108,6 +111,9 @@ async def upload_zip(file: UploadFile = File(...), name: str = Form(...)):
                 with zf.open(info) as src, open(target, "wb") as out:
                     shutil.copyfileobj(src, out)
         normalize_custom_root(dest)
+        if scan_user_folder(dest)["total"] == 0:
+            shutil.rmtree(dest, ignore_errors=True)
+            raise HTTPException(400, "No usable images found. CNNbuddy needs one subfolder per class inside the ZIP (e.g. cats/1.jpg, dogs/2.jpg).")
     except zipfile.BadZipFile:
         raise HTTPException(400, "That file is not a valid ZIP archive.")
     except ValueError as e:
@@ -117,7 +123,10 @@ async def upload_zip(file: UploadFile = File(...), name: str = Form(...)):
 
 @app.post("/api/datasets/upload-images")
 async def upload_images(files: List[UploadFile] = File(...), paths: str = Form("[]"), name: str = Form(...)):
-    slug = safe_slug(name)
+    try:
+        slug = safe_slug(name)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     dest = os.path.join(CUSTOM_ROOT, slug)
     shutil.rmtree(dest, ignore_errors=True)
     os.makedirs(dest, exist_ok=True)
@@ -140,13 +149,20 @@ async def upload_images(files: List[UploadFile] = File(...), paths: str = Form("
         saved += 1
     normalize_custom_root(dest)
     if saved == 0:
+        shutil.rmtree(dest, ignore_errors=True)
         raise HTTPException(400, "No image files found. Expected .jpg/.png/.webp images in class subfolders.")
+    if scan_user_folder(dest)["total"] == 0:
+        shutil.rmtree(dest, ignore_errors=True)
+        raise HTTPException(400, "No usable images found. CNNbuddy needs one subfolder per class (e.g. cats/1.jpg, dogs/2.jpg).")
     return next((d for d in list_custom() if d["name"] == slug), {"id": f"custom:{slug}", "name": slug, "total": saved})
 
 
 @app.post("/api/datasets/upload-csv")
 async def upload_csv(file: UploadFile = File(...), name: str = Form(...)):
-    slug = safe_slug(name)
+    try:
+        slug = safe_slug(name)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     os.makedirs(CSV_ROOT, exist_ok=True)
     raw = await file.read()
     text = raw.decode("utf-8", errors="ignore")

@@ -54,13 +54,20 @@ def train_stream(layers: list, settings: dict):
     criterion = nn.CrossEntropyLoss()
     optimizer = torch.optim.Adam(model.parameters(), lr=lr) if opt_name == "adam" else torch.optim.SGD(model.parameters(), lr=lr)
 
+    has_bn = any(isinstance(m, (nn.BatchNorm1d, nn.BatchNorm2d)) for m in model.modules())
+    singles_skipped = 0
     val_acc = 0.0
-    for epoch in range(1, epochs + 1):
+    try:
+      for epoch in range(1, epochs + 1):
         model.train()
         running_loss = 0.0
         correct = 0
         total = 0
         for inputs, labels in train_loader:
+            if inputs.size(0) == 1 and has_bn:
+                # BatchNorm cannot compute batch statistics from a single sample
+                singles_skipped += 1
+                continue
             inputs, labels = inputs.to(device), labels.to(device)
             optimizer.zero_grad()
             outputs = model(inputs)
@@ -98,6 +105,13 @@ def train_stream(layers: list, settings: dict):
                 "valAccuracy": round(float(val_acc), 4),
             }
         })
+
+    except Exception as e:
+        yield json.dumps({"type": "error", "message": f"Training stopped: {e}"})
+        return
+
+    if singles_skipped:
+        yield json.dumps({"type": "log", "message": f"Note: skipped {singles_skipped} single-sample batch(es) — BatchNorm needs at least 2 samples per batch."})
 
     if is_csv:
         yield json.dumps({"type": "done", "accuracy": round(float(val_acc), 4), "saved": False})

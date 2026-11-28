@@ -33,7 +33,10 @@ def _sim(layers, in_channels, input_size):
         elif t == "activation":
             steps.append(("activation", dict(p), channels, channels, spatial))
         elif t == "batchnorm":
-            steps.append(("batchnorm", dict(p), channels, channels, spatial))
+            if flat is not None:
+                steps.append(("batchnorm", dict(p), flat, flat, None))
+            else:
+                steps.append(("batchnorm", dict(p), channels, channels, spatial))
         elif t == "dropout":
             steps.append(("dropout", dict(p), flat if flat is not None else channels, flat if flat is not None else channels, spatial if flat is None else None))
     if flat is None:
@@ -70,7 +73,7 @@ def export_pytorch_code(layers, dataset: str = "mnist") -> str:
         elif kind == "maxpool":
             lines.append(f"    nn.MaxPool2d({int(p.get('size', 2))}, stride={int(p.get('stride', 2))}),")
         elif kind == "batchnorm":
-            lines.append(f"    nn.BatchNorm2d({cin}),")
+            lines.append(f"    nn.BatchNorm1d({cin})," if flattened else f"    nn.BatchNorm2d({cin}),")
         elif kind == "dropout":
             lines.append(f"    nn.Dropout({float(p.get('rate', 0.3))}),")
         elif kind == "flatten":
@@ -81,7 +84,9 @@ def export_pytorch_code(layers, dataset: str = "mnist") -> str:
                 lines.append("    nn.Flatten(),")  # match training: auto-flatten before dense
                 flattened = True
             lines.append(f"    nn.Linear({cin}, {cout}),")
-    lines.append(f"    nn.Linear({_tail_linear(steps, num_classes)}, {num_classes}),")
+    tail = _tail_linear(steps, num_classes)
+    if tail != num_classes:  # match training: only append classifier on mismatch
+        lines.append(f"    nn.Linear({tail}, {num_classes}),")
     lines += [
         ")",
         "",
@@ -92,13 +97,13 @@ def export_pytorch_code(layers, dataset: str = "mnist") -> str:
     return "\n".join(lines)
 
 
-def _is_last_dense(steps, p):
-    """True when p belongs to the final dense entry of the layer list."""
-    last_p = None
-    for kind, rp, cin, cout, _s in steps:
+def _last_dense_pos(steps):
+    """Index of the last dense entry in steps, or None."""
+    last = None
+    for i, (kind, *_rest) in enumerate(steps):
         if kind == "dense":
-            last_p = rp
-    return last_p is p or (last_p is not None and last_p == p)
+            last = i
+    return last
 
 
 def _tail_linear(steps, num_classes):
@@ -125,13 +130,14 @@ def export_keras_code(layers, dataset: str = "mnist") -> str:
         f"    layers.Input(shape={shape}),",
     ]
     flattened = False
-    for kind, p, cin, cout, _s in steps:
+    dense_pos = _last_dense_pos(steps)
+    for pos, (kind, p, cin, cout, _s) in enumerate(steps):
         if kind == "conv2d":
             pad = "same" if int(p.get("padding", 1)) >= 1 else "valid"
             lines.append(f"    layers.Conv2D({int(p.get('filters', 32))}, {int(p.get('kernel', 3))}, strides={int(p.get('stride', 1))}, padding='{pad}', activation='relu'),")
         elif kind == "activation":
             act = str(p.get("kind", "relu")).lower()
-            if act in ("relu", "sigmoid", "tanh"):
+            if act in ("relu", "sigmoid", "tanh", "softmax"):
                 lines.append(f"    layers.Activation('{act}'),")
         elif kind == "maxpool":
             lines.append(f"    layers.MaxPooling2D(pool_size={int(p.get('size', 2))}, strides={int(p.get('stride', 2))}),")
@@ -147,7 +153,7 @@ def export_keras_code(layers, dataset: str = "mnist") -> str:
                 lines.append("    layers.Flatten(),  # match training: auto-flatten before dense")
                 flattened = True
             units = int(p.get('units', 128))
-            is_last_dense = _is_last_dense(steps, p)
+            is_last_dense = pos == dense_pos
             act = "softmax" if (is_last_dense and units == num_classes) else "relu"
             lines.append(f"    layers.Dense({units}, activation='{act}'),")
     tail = _tail_linear(steps, num_classes)
