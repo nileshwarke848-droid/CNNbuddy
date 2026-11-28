@@ -6,6 +6,7 @@ export interface FilterThumbs { filters?: number[][][] }
 interface CnnNodeData extends FilterThumbs {
   icon: string
   label: string
+  color?: string
   chips: string[]
   inShape?: string
   outShape?: string
@@ -43,6 +44,7 @@ export default memo(function CNNNode({ data }: NodeProps) {
   const d = data as CnnNodeData
   return (
     <div className={`cnn-node ${d.selected ? 'cnn-node-selected' : ''}`}>
+      <div className="cnn-node-accent" style={{ background: d.color ?? '#C9BBA3' }} />
       <Handle type="target" position={Position.Top} className="cnn-handle" />
       <div className="cnn-node-head">
         <span className="cnn-node-icon">{d.icon}</span>

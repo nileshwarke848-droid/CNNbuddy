@@ -11,14 +11,17 @@ export default function ResultsChart({ data, logs }: Props) {
     <div className="panel results">
       <h3>📈 Live Results</h3>
       {data.length === 0 ? (
-        <p className="hint">Press "Train Model" and watch loss go down & accuracy go up. 📉📈</p>
+        <div className="chart-empty">
+          <div className="chart-empty-icon">📉📈</div>
+          <p><strong>No runs yet.</strong><br />Press Train Model and watch the loss fall and accuracy climb.</p>
+        </div>
       ) : (
         <div style={{ height: 220 }}>
           <ResponsiveContainer width="100%" height="100%">
             <LineChart data={data}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#E8E0D0" />
-              <XAxis dataKey="epoch" stroke="#9A9284" />
-              <YAxis stroke="#9A9284" />
+              <CartesianGrid strokeDasharray="3 3" stroke="#ECE6D9" vertical={false} />
+              <XAxis dataKey="epoch" stroke="#8F887C" tickLine={false} axisLine={false} />
+              <YAxis stroke="#8F887C" tickLine={false} axisLine={false} width={34} />
               <Tooltip
                 contentStyle={{
                   background: '#FFFFFF',
@@ -29,9 +32,9 @@ export default function ResultsChart({ data, logs }: Props) {
                 }}
               />
               <Legend />
-              <Line type="monotone" dataKey="loss" stroke="#C96F6F" strokeWidth={2} name="Loss" dot={false} />
+              <Line type="monotone" dataKey="loss" stroke="#C4632E" strokeWidth={2} name="Loss" dot={false} />
               <Line type="monotone" dataKey="accuracy" stroke="#2E7D4F" strokeWidth={2} name="Accuracy" dot={false} />
-              <Line type="monotone" dataKey="valAccuracy" stroke="#8B7BC7" strokeWidth={2} strokeDasharray="5 4" name="Val Accuracy" dot={false} />
+              <Line type="monotone" dataKey="valAccuracy" stroke="#6F5FD0" strokeWidth={2} strokeDasharray="5 4" name="Val Accuracy" dot={false} />
             </LineChart>
           </ResponsiveContainer>
         </div>

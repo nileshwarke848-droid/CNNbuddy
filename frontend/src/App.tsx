@@ -192,6 +192,7 @@ export default function App() {
           chips: chipsFor(l),
           inShape: shapeSteps[i]?.inShape,
           outShape: shapeSteps[i]?.outShape,
+          color: LAYER_META[l.type].color,
           filters: weightsByIndex.get(i)?.filters,
           trained: weights?.trained,
           selected: selectedId === l.id
@@ -446,7 +447,9 @@ export default function App() {
       {/* Main */}
       <div className="main">
         <header className="topbar">
+          <span className="crumb">Workspace<span className="crumb-sep">›</span></span>
           <input
+            aria-label="Project name"
             className="project-name"
             value={projectName}
             onChange={(e) => setProjectName(e.target.value)}
@@ -497,7 +500,7 @@ export default function App() {
                   <button className="weights-btn" onClick={() => loadWeights()} disabled={!backendOnline || weightsLoading}>
                     {weightsLoading ? '⏳ Loading…' : '↻ Weights'}
                   </button>
-                  <button onClick={() => setLayers(defaultModel())}>Reset to starter CNN</button>
+                  <button className="reset-link" onClick={() => setLayers(defaultModel())}>Reset to starter CNN</button>
                 </span>
               </div>
               <ReactFlow
@@ -548,7 +551,7 @@ export default function App() {
         )}
       </div>
 
-      {toast && <div className="toast">{toast}</div>}
+      {toast && <div className="toast" role="status" aria-live="polite">{toast}</div>}
     </div>
   )
 }

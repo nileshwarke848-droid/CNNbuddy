@@ -21,8 +21,9 @@ export default function LayerPalette({ onAdd }: Props) {
               onClick={() => onAdd(t)}
               title={m.desc}
             >
-              <span>{m.icon}</span>
+              <span className="palette-icon">{m.icon}</span>
               <span>{m.label}</span>
+              <span className="palette-dot" style={{ background: m.color }} aria-hidden="true" />
             </button>
           )
         })}
