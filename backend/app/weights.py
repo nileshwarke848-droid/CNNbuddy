@@ -3,7 +3,7 @@ import os
 import numpy as np
 import torch
 
-from .model import build_model
+from .model import build_model, ResidualBlock
 from .shapes import dataset_meta
 
 MODEL_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "model.pt")
@@ -48,8 +48,9 @@ def inspect_model(layers, dataset: str = "mnist") -> dict:
         except Exception:
             trained = False  # architecture changed since last training
 
-    # Walk modules in order; attach each to the index of the matching layer type.
-    layer_indices = {t: [] for t in ("conv2d", "dense", "batchnorm")}
+    # Walk TOP-LEVEL modules in order; attach each to the index of the matching layer type.
+    # (children() not modules() — a ResidualBlock shows up once, not as its 4 inner layers.)
+    layer_indices = {t: [] for t in ("conv2d", "dense", "batchnorm", "resblock")}
     for i, layer in enumerate(layers):
         t = layer.get("type")
         if t in layer_indices:
@@ -60,12 +61,25 @@ def inspect_model(layers, dataset: str = "mnist") -> dict:
         lst = layer_indices[t]
         return lst[seen] if seen < len(lst) else -1  # -1 = auto-appended classifier
 
+    per_type_seen = {"conv2d": 0, "dense": 0, "batchnorm": 0, "resblock": 0}
+
     out = []
-    per_type_seen = {"conv2d": 0, "dense": 0, "batchnorm": 0}
     with torch.no_grad():
-        for module in model.modules():
+        for module in model.children():
             if getattr(module, "weight", None) is not None and module.weight.numel() == 0:
                 continue  # skip degenerate tensors (e.g. zero-width Linear)
+            if isinstance(module, ResidualBlock):
+                pos = layer_pos("resblock")
+                per_type_seen["resblock"] += 1
+                params = sum(p.numel() for p in module.parameters())
+                out.append({
+                    "type": "resblock",
+                    "layerIndex": pos,
+                    "shape": [module.conv2.out_channels, module.conv1.in_channels],
+                    "params": int(params),
+                    "note": "Residual (skip-connection) block — trained as one unit. Its two convs share the skip path.",
+                })
+                continue
             if isinstance(module, torch.nn.Conv2d):
                 w = module.weight.detach().cpu().numpy()
                 entry = {

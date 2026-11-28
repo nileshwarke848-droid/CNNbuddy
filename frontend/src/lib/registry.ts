@@ -13,6 +13,7 @@ export interface SavedModel {
   layers: LayerNode[]
   dataset: string
   note?: string
+  version?: number
 }
 
 export function loadRegistry(): SavedModel[] {
@@ -28,14 +29,17 @@ export function loadRegistry(): SavedModel[] {
 }
 
 export function saveToRegistry(name: string, layers: LayerNode[], dataset: string, note?: string): SavedModel {
+  const clean = layers.map((l) => ({ ...l, params: { ...l.params } }))
+  const version = loadRegistry().filter((m) => m.name === (name.trim() || 'Untitled model')).length + 1
   const entry: SavedModel = {
     id: uid(),
     name: name.trim() || 'Untitled model',
     icon: iconFor(layers),
     createdAt: Date.now(),
-    layers: layers.map((l) => ({ ...l, params: { ...l.params } })),
+    layers: clean,
     dataset,
     note,
+    version,
   }
   const all = [entry, ...loadRegistry()]
   try { localStorage.setItem(REGISTRY_KEY, JSON.stringify(all)) } catch {}
@@ -101,6 +105,11 @@ export function estimateParams(layers: LayerNode[], dataset = 'mnist'): number |
         const k = Number(p.kernel ?? 3)
         const groups = Math.max(1, Number(p.groups ?? 1))
         total += f * ((channels * k * k) / groups) + f
+      } else if (l.type === 'resblock') {
+        const f = Number(p.filters ?? 32)
+        total += f * (channels * 9) + f * 2        // conv1 (no bias) + bn1
+        total += f * (f * 9) + f * 2               // conv2 (no bias) + bn2
+        if (channels !== f) total += channels * f + f * 2  // 1×1 downsample + bn
       } else if (l.type === 'dense') {
         const units = Number(p.units ?? 128)
         const inN = flat ?? channels * spatial * spatial
@@ -150,4 +159,49 @@ export function formatParams(n: number | null): string {
   if (n >= 1_000_000) return `${(n / 1e6).toFixed(2)}M`
   if (n >= 1_000) return `${Math.round(n / 1_000)}K`
   return String(n)
+}
+
+/** One row of a side-by-side model diff. */
+export interface LayerDiff {
+  index: number
+  kind: 'same' | 'changed' | 'added' | 'removed'
+  label: string
+  detail?: string
+}
+
+const layerSignature = (l: LayerNode) =>
+  `${l.type}|${l.label}|${JSON.stringify(Object.keys(l.params).sort().map((k) => [k, String(l.params[k])]))}`
+
+/**
+ * Positional diff of two saved models. Compares layer-by-layer; "changed"
+ * means same position but different type/label/params. Honest and simple —
+ * not a graph-edit distance.
+ */
+export function diffModels(before: LayerNode[], after: LayerNode[]): { rows: LayerDiff[]; changed: number } {
+  const rows: LayerDiff[] = []
+  const n = Math.max(before.length, after.length)
+  for (let i = 0; i < n; i++) {
+    const a = before[i]
+    const b = after[i]
+    if (a && !b) {
+      rows.push({ index: i, kind: 'removed', label: `${a.label} (${a.type})` })
+      continue
+    }
+    if (!a && b) {
+      rows.push({ index: i, kind: 'added', label: `${b.label} (${b.type})` })
+      continue
+    }
+    if (a && b) {
+      if (layerSignature(a) === layerSignature(b)) {
+        rows.push({ index: i, kind: 'same', label: `${b.label}` })
+      } else {
+        const diffs = Object.keys({ ...a.params, ...b.params })
+          .filter((k) => String(a.params[k] ?? '∅') !== String(b.params[k] ?? '∅'))
+          .map((k) => `${k}: ${String(a.params[k] ?? '—')} → ${String(b.params[k] ?? '—')}`)
+        if (a.type !== b.type || a.label !== b.label) diffs.unshift(`${a.type}/${a.label} → ${b.type}/${b.label}`)
+        rows.push({ index: i, kind: 'changed', label: b.label, detail: diffs.join(' · ') })
+      }
+    }
+  }
+  return { rows, changed: rows.filter((r) => r.kind !== 'same').length }
 }

@@ -75,6 +75,21 @@ export default function PropertiesPanel({ layer, onUpdate, onDelete, onMove }: P
         </>
       )}
 
+      {layer.type === 'resblock' && (
+        <>
+          <label>Filters (block width — also what the skip path carries)
+            <input type="number" value={Number(p.filters)} onChange={(e) => set('filters', Number(e.target.value))} />
+          </label>
+          <label>Stride
+            <select value={String(p.stride ?? 1)} onChange={(e) => set('stride', Number(e.target.value))}>
+              <option value="1">1 — keep spatial size</option>
+              <option value="2">2 — halve it (the first block should keep size)</option>
+            </select>
+          </label>
+          <p className="hint">Two 3×3 convs with a skip connection around them. The model learns a <em>correction</em> to its input instead of the whole picture — that's the trick that made very deep networks trainable.</p>
+        </>
+      )}
+
       {layer.type === 'activation' && (
         <label>Kind
           <select value={String(p.kind)} onChange={(e) => set('kind', e.target.value)}>

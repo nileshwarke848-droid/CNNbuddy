@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { LayerNode, LAYER_META, TrainSettings, uid } from '../lib/types'
 import { simulateShapes, datasetMeta } from '../lib/simulate'
-import { SavedModel, cloneLayers, deleteFromRegistry, estimateParams, formatParams, modelVerdict, renameInRegistry, saveToRegistry } from '../lib/registry'
+import { SavedModel, cloneLayers, deleteFromRegistry, diffModels, estimateParams, formatParams, modelVerdict, renameInRegistry, saveToRegistry } from '../lib/registry'
 
 interface Props {
   layers: LayerNode[]
@@ -18,6 +18,7 @@ interface Props {
 function chipsFor(l: LayerNode): string[] {
   const p = l.params
   switch (l.type) {
+    case 'resblock': return [`${p.filters} filters`, `s${p.stride ?? 1}`, 'skip']
     case 'conv2d': return [`${p.filters} filters`, `${p.kernel}×${p.kernel}`, `s${p.stride}`, `pad ${p.padding}`, Number(p.groups ?? 1) > 1 ? `groups ${p.groups}` : ''].filter(Boolean)
     case 'activation': return [String(p.kind).replace('_', ' ').toUpperCase()]
     case 'maxpool': case 'avgpool': return [`${p.size}×${p.size}`, `stride ${p.stride}`]
@@ -38,6 +39,15 @@ export default function LayersEditor(props: Props) {
   const [saveName, setSaveName] = useState('')
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameValue, setRenameValue] = useState('')
+  const [compareId, setCompareId] = useState<string | null>(null)
+
+  /** Newest saved version of the same name, or undefined — powers the compare view. */
+  const prevVersion = (m: SavedModel): SavedModel | undefined => {
+    const v = m.version ?? 1
+    return registry
+      .filter((o) => o.name === m.name && o.id !== m.id && (o.version ?? 1) < v)
+      .sort((a, b) => (b.version ?? 1) - (a.version ?? 1))[0]
+  }
 
   const steps = useMemo(() => simulateShapes(layers, datasetMeta(settings.dataset)), [layers, settings.dataset])
   const verdict = useMemo(() => modelVerdict(layers), [layers])
@@ -167,8 +177,29 @@ export default function LayersEditor(props: Props) {
                   ) : (
                     <button className="le-saved-name" title="Rename" onClick={() => { setRenamingId(m.id); setRenameValue(m.name) }}>{m.name} ✎</button>
                   )}
+                  {(m.version ?? 1) > 1 && <span className="le-version" title="Version (saves of the same name auto-increment)">v{m.version}</span>}
                 </div>
                 <div className="le-saved-meta">{m.layers.length} layers · ≈{formatParams(estimateParams(m.layers, m.dataset))} params · saved {new Date(m.createdAt).toLocaleDateString()}</div>
+                {prevVersion(m) && (
+                  <button className="le-compare-toggle" onClick={() => setCompareId(compareId === m.id ? null : m.id)}>
+                    {compareId === m.id ? 'Hide changes' : `⇄ What changed vs v${prevVersion(m)!.version ?? 1}?`}
+                  </button>
+                )}
+                {compareId === m.id && prevVersion(m) && (() => {
+                  const prev = prevVersion(m)!
+                  const { rows, changed } = diffModels(prev.layers, m.layers)
+                  return (
+                    <div className="le-diff" aria-label={`Diff of v${prev.version ?? 1} and v${m.version ?? 1}`}>
+                      <div className="le-diff-head">v{prev.version ?? 1} → v{m.version ?? 1} · {changed} change{changed === 1 ? '' : 's'}</div>
+                      {rows.map((r) => (
+                        <div key={r.index} className={`le-diff-row ${r.kind}`}>
+                          <span className="le-diff-icon">{r.kind === 'same' ? '=' : r.kind === 'changed' ? '~' : r.kind === 'added' ? '+' : '−'}</span>
+                          <span className="le-diff-label">{r.label}{r.detail && <small>{r.detail}</small>}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )
+                })()}
                 <div className="le-saved-actions">
                   <button className="le-save-btn small" onClick={() => props.onLoadModel(cloneLayers(m.layers), m.name)}>Load into Maker</button>
                   <button onClick={() => exportRegistryItem(m)} title="Export .cnnbuddy.json">⬇</button>

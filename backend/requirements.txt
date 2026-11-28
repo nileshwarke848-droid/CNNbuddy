@@ -9,3 +9,6 @@ numpy>=1.26.4
 pydantic>=2.9.2
 python-multipart>=0.0.9
 Pillow>=10.0.0
+# Tip: for the smallest install (CPU-only, ~200 MB instead of ~3 GB of CUDA wheels):
+#   pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.4.1" "torchvision>=0.19.1"
+# (./install.sh does this for you)

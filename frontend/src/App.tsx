@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ReactFlow,
   Background,
@@ -25,6 +25,9 @@ import CombinerView from './components/CombinerView'
 import PropertiesPanel from './components/PropertiesPanel'
 import TrainingPanel from './components/TrainingPanel'
 import ResultsChart from './components/ResultsChart'
+import GradCamPanel from './components/GradCamPanel'
+import AgentStudio from './components/AgentStudio'
+import CommandPalette from './components/CommandPalette'
 import GuideView from './components/GuideView'
 import FaqView from './components/FaqView'
 import GameLab from './components/GameLab'
@@ -34,7 +37,7 @@ import { CustomDataset } from './components/CustomDatasets'
 const API = '/api'
 const STORAGE_KEY = 'cnnbuddy.project'
 
-type View = 'home' | 'maker' | 'layers' | 'combiner' | 'game' | 'guide' | 'faq'
+export type View = 'home' | 'maker' | 'layers' | 'combiner' | 'agent' | 'game' | 'guide' | 'faq'
 
 const defaultSettings: TrainSettings = {
   dataset: 'mnist',
@@ -78,6 +81,7 @@ const crumbFor: Record<View, string> = {
   maker: 'Studio › CNN Maker',
   layers: 'Studio › Layers Editor',
   combiner: 'Studio › Combiner',
+  agent: 'Studio › My Agent',
   game: 'Play › Game Lab',
   guide: 'Learn › Guide',
   faq: 'Learn › FAQ',
@@ -106,6 +110,86 @@ export default function App() {
   const [about, setAbout] = useState(FALLBACK_ABOUT)
   const [weights, setWeights] = useState<{ trained: boolean; params: number; layers: any[] } | null>(null)
   const [weightsLoading, setWeightsLoading] = useState(false)
+
+  /* Undo / redo — architecture changes only (weights & runs are not undoable) */
+  const pastRef = useRef<LayerNode[][]>([])
+  const futureRef = useRef<LayerNode[][]>([])
+  const lastLayersRef = useRef<LayerNode[]>(layers)
+  const skipHistoryRef = useRef(false)
+  const [undoTick, setUndoTick] = useState(0)
+  const [paletteOpen, setPaletteOpen] = useState(false)
+
+  useEffect(() => {
+    if (skipHistoryRef.current) {
+      skipHistoryRef.current = false
+      lastLayersRef.current = layers
+      return
+    }
+    if (layers === lastLayersRef.current) return
+    pastRef.current = [...pastRef.current.slice(-49), cloneForHistory(lastLayersRef.current)]
+    futureRef.current = []
+    lastLayersRef.current = layers
+    setUndoTick((t) => t + 1)
+  }, [layers])
+
+  const cloneForHistory = (ls: LayerNode[]) => ls.map((l) => ({ ...l, params: { ...l.params } }))
+
+  const undoLayers = useCallback(() => {
+    const past = pastRef.current
+    if (past.length === 0) { showToast('Nothing to undo'); return }
+    const prev = past[past.length - 1]
+    skipHistoryRef.current = true
+    pastRef.current = past.slice(0, -1)
+    futureRef.current = [cloneForHistory(lastLayersRef.current), ...futureRef.current].slice(0, 50)
+    lastLayersRef.current = prev
+    setLayers(cloneForHistory(prev))
+    setWeights(null)
+    setSelectedId(null)
+    setUndoTick((t) => t + 1)
+  }, [])
+
+  const redoLayers = useCallback(() => {
+    const future = futureRef.current
+    if (future.length === 0) { showToast('Nothing to redo'); return }
+    const next = future[0]
+    skipHistoryRef.current = true
+    futureRef.current = future.slice(1)
+    pastRef.current = [...pastRef.current, cloneForHistory(lastLayersRef.current)]
+    lastLayersRef.current = next
+    setLayers(cloneForHistory(next))
+    setWeights(null)
+    setSelectedId(null)
+    setUndoTick((t) => t + 1)
+  }, [])
+
+  /* Keep latest undo/redo for the global key handler */
+  const undoRef = useRef(undoLayers)
+  const redoRef = useRef(redoLayers)
+  undoRef.current = undoLayers
+  redoRef.current = redoLayers
+
+  const canUndo = undoTick >= 0 && pastRef.current.length > 0
+  const canRedo = undoTick >= 0 && futureRef.current.length > 0
+
+  useEffect(() => {
+    const isEditable = (t: EventTarget | null) => {
+      const el = t as HTMLElement | null
+      if (!el || !el.tagName) return false
+      const tag = el.tagName
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable
+    }
+    const onKey = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey
+      const key = e.key.toLowerCase()
+      if (mod && key === 'k') { e.preventDefault(); setPaletteOpen((v) => !v); return }
+      if (e.key === 'Escape') { setPaletteOpen(false); return }
+      if (isEditable(e.target)) return
+      if (mod && !e.shiftKey && key === 'z') { e.preventDefault(); undoRef.current() }
+      else if (mod && ((e.shiftKey && key === 'z') || key === 'y')) { e.preventDefault(); redoRef.current() }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   /* Connectivity + content from backend */
   useEffect(() => {
@@ -188,6 +272,7 @@ export default function App() {
   const chipsFor = (l: LayerNode): string[] => {
     const p = l.params
     switch (l.type) {
+      case 'resblock': return [`${p.filters} filters`, `stride ${p.stride ?? 1}`, 'skip +']
       case 'conv2d': return [`${p.filters} filters`, `${p.kernel}×${p.kernel}`, `stride ${p.stride}`, `pad ${p.padding}`, ...(Number(p.groups ?? 1) > 1 ? [`groups ${p.groups}`] : [])]
       case 'activation': return [String(p.kind).replace('_', ' ').toUpperCase()]
       case 'maxpool': return [`${p.size}×${p.size}`, `stride ${p.stride}`]
@@ -388,32 +473,38 @@ export default function App() {
       if (!res.ok) throw new Error('Backend error')
       const reader = res.body!.getReader()
       const decoder = new TextDecoder()
+      let buffer = ''
+      const handleLine = (line: string) => {
+        if (!line.trim()) return
+        try {
+          const data = JSON.parse(line)
+          if (data.type === 'log') log(data.message)
+          if (data.type === 'epoch') {
+            setHistory((h) => [...h, data.point])
+            log(`Epoch ${data.point.epoch} — loss ${data.point.loss}, acc ${(data.point.accuracy * 100).toFixed(1)}%`)
+          }
+          if (data.type === 'done') {
+            log(`Training complete! Final accuracy ${(data.accuracy * 100).toFixed(1)}% — weights saved on this PC`)
+            showToast('Trained ✔ — real weights loaded into the canvas')
+            loadWeights()
+          }
+          if (data.type === 'error') {
+            sawError = true
+            log(`Error: ${data.message}`)
+            showToast(`Training failed: ${data.message}`)
+          }
+        } catch { /* partial line — will be handled by the buffer */ }
+      }
       while (true) {
         const { done, value } = await reader.read()
         if (done) break
-        const chunk = decoder.decode(value)
-        for (const line of chunk.split('\n')) {
-          if (!line.trim()) continue
-          try {
-            const data = JSON.parse(line)
-            if (data.type === 'log') log(data.message)
-            if (data.type === 'epoch') {
-              setHistory((h) => [...h, data.point])
-              log(`Epoch ${data.point.epoch} — loss ${data.point.loss}, acc ${(data.point.accuracy * 100).toFixed(1)}%`)
-            }
-            if (data.type === 'done') {
-              log(`Training complete! Final accuracy ${(data.accuracy * 100).toFixed(1)}% — weights saved on this PC`)
-              showToast('Trained ✔ — real weights loaded into the canvas')
-              loadWeights()
-            }
-            if (data.type === 'error') {
-              sawError = true
-              log(`Error: ${data.message}`)
-              showToast(`Training failed: ${data.message}`)
-            }
-          } catch {}
-        }
+        buffer += decoder.decode(value, { stream: true })
+        const parts = buffer.split('\n')
+        buffer = parts.pop() ?? ''
+        for (const line of parts) handleLine(line)
       }
+      buffer += decoder.decode()
+      if (buffer.trim()) handleLine(buffer)
     } catch (err: any) {
       if (!sawError) {
         log('Backend unreachable — running demo mode (simulated training)')
@@ -507,6 +598,7 @@ export default function App() {
           <div className={`nav-item ${view === 'maker' ? 'active' : ''}`} onClick={() => setView('maker')}>🎨 CNN Maker</div>
           <div className={`nav-item ${view === 'combiner' ? 'active' : ''}`} onClick={() => setView('combiner')}>🧬 Combiner <span className="new-pill">New</span></div>
           <div className={`nav-item ${view === 'layers' ? 'active' : ''}`} onClick={() => setView('layers')}>🧱 Layers Editor <span className="new-pill">New</span></div>
+          <div className={`nav-item ${view === 'agent' ? 'active' : ''}`} onClick={() => setView('agent')}>🤖 My Agent <span className="new-pill">New</span></div>
         </div>
 
         <div className="nav-section">
@@ -567,6 +659,7 @@ export default function App() {
             onOpenCombiner={() => setView('combiner')}
             onOpenLayersEditor={() => setView('layers')}
             onOpenGameLab={() => setView('game')}
+            onOpenAgent={() => setView('agent')}
             onLoadPreset={loadPreset}
             onLoadSaved={loadSaved}
           />
@@ -628,9 +721,18 @@ export default function App() {
                       : <span className="untrained-badge">untrained</span>)}
                 </span>
                 <span className="canvas-header-right">
+                  <button className="weights-btn ghost" onClick={undoLayers} disabled={!canUndo} title="Undo (Ctrl/Cmd+Z)" aria-label="Undo">↶</button>
+                  <button className="weights-btn ghost" onClick={redoLayers} disabled={!canRedo} title="Redo (Ctrl/Cmd+Shift+Z)" aria-label="Redo">↷</button>
                   <button className="weights-btn" onClick={() => loadWeights()} disabled={!backendOnline || weightsLoading}>
                     {weightsLoading ? '⏳ Loading…' : '↻ Weights'}
                   </button>
+                  <a
+                    className={`weights-btn ${weights?.trained ? '' : 'disabled'}`}
+                    href="/api/model.pt"
+                    download="cnnbuddy_model.pt"
+                    title={weights?.trained ? 'Download the trained weights (PyTorch .pt)' : 'Train a model first — the .pt download unlocks after a real training run'}
+                    onClick={(e) => { if (!weights?.trained) { e.preventDefault(); showToast('Train a model first — then the .pt download works.') } }}
+                  >⬇ .pt</a>
                   <button className="reset-link" onClick={loadStarter} title="Insert a ready-made two-conv network you can then train or rip apart">⇪ Insert starter CNN</button>
                 </span>
               </div>
@@ -674,8 +776,19 @@ export default function App() {
                 onNotify={showToast}
               />
               <ResultsChart data={history} logs={logs} />
+              <GradCamPanel layers={layers} dataset={settings.dataset} backendOnline={backendOnline} />
             </aside>
           </div>
+        )}
+
+        {view === 'agent' && (
+          <AgentStudio
+            projectName={projectName}
+            layers={layers}
+            settings={settings}
+            backendOnline={backendOnline}
+            onNotify={showToast}
+          />
         )}
 
         {view === 'game' && <GameLab backendOnline={backendOnline} onNotify={showToast} />}
@@ -692,6 +805,21 @@ export default function App() {
           </div>
         )}
       </div>
+
+      {paletteOpen && (
+        <CommandPalette
+          onClose={() => setPaletteOpen(false)}
+          onTool={(tool) => { handleTool(tool); setPaletteOpen(false) }}
+          onNavigate={(v) => setView(v)}
+          onExport={(kind) => { setView('maker'); exportCode(kind) }}
+          onSave={saveProject}
+          onTrain={() => { setView('maker'); train() }}
+          onNewProject={newProject}
+        />
+      )}
+
+      {/* ⌘K hint for discoverability */}
+      <button className="cmdk-hint-btn" onClick={() => setPaletteOpen(true)} title="Command palette">⌘K</button>
 
       {toast && <div className="toast" role="status" aria-live="polite">{toast}</div>}
     </div>

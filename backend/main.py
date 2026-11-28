@@ -12,11 +12,12 @@ from fastapi.responses import StreamingResponse, FileResponse
 from pydantic import BaseModel
 
 from app.train import train_stream
-from app.export import export_pytorch_code, export_keras_code
-from app.datasets import list_custom, list_csv, safe_slug, safe_join, normalize_custom_root, scan_user_folder, CUSTOM_ROOT, CSV_ROOT, IMG_EXTS
-from app.shapes import simulate_shapes, dataset_meta
 from app.weights import inspect_model, MODEL_PATH
+from app.gradcam import gradcam
+from app.datasets import dataset_health, list_custom, list_csv, safe_slug, safe_join, normalize_custom_root, scan_user_folder, CUSTOM_ROOT, CSV_ROOT, IMG_EXTS
+from app.export import export_pytorch_code, export_keras_code, KerasUnsupportedError
 from app.content import GUIDE, FAQ, ABOUT
+from app.shapes import simulate_shapes, dataset_meta
 from app.rl.runner import RUNNER, LATEST as RL_LATEST
 from app.rl.desktop_bridge import probe as desktop_probe
 
@@ -204,7 +205,11 @@ def train(req: TrainRequest):
 @app.post("/api/export")
 def export(req: ExportRequest):
     if req.kind == "keras":
-        return {"filename": "model_keras.py", "code": export_keras_code(req.layers, req.dataset)}
+        try:
+            code = export_keras_code(req.layers, req.dataset)
+        except KerasUnsupportedError as e:
+            raise HTTPException(400, str(e))
+        return {"filename": "model_keras.py", "code": code}
     return {"filename": "model_pytorch.py", "code": export_pytorch_code(req.layers, req.dataset)}
 
 
@@ -228,6 +233,86 @@ def download_model():
     if not os.path.isfile(MODEL_PATH):
         raise HTTPException(404, "No trained model yet — train first, then download.")
     return FileResponse(MODEL_PATH, filename="cnnbuddy_model.pt")
+
+
+class AgentChatRequest(BaseModel):
+    model: str
+    messages: List[Dict[str, Any]]
+    base_url: str = "https://api.openai.com"
+    api_key: str = ""
+    temperature: float = 0.7
+    tools: List[Dict[str, Any]] | None = None
+
+
+class HealthRequest(BaseModel):
+    name: str = ""
+
+
+@app.post("/api/datasets/health")
+def datasets_health(req: HealthRequest):
+    return dataset_health(req.name)
+
+
+@app.post("/api/gradcam")
+async def gradcam_endpoint(layers: str = Form(...), dataset: str = Form("mnist"), file: UploadFile | None = File(None)):
+    try:
+        ls = json.loads(layers)
+        if not isinstance(ls, list):
+            raise ValueError
+    except Exception:
+        raise HTTPException(400, "layers must be a JSON array.")
+    file_bytes = await file.read() if file is not None else None
+    result = gradcam(ls, dataset, file_bytes)
+    if "error" in result:
+        raise HTTPException(400, result["error"])
+    return result
+
+
+@app.post("/api/agent/chat")
+def agent_chat(req: AgentChatRequest):
+    """Thin proxy to any OpenAI-compatible /v1/chat/completions endpoint.
+    Your key travels browser -> this local backend -> your chosen provider.
+    Nothing is logged or stored. Works with OpenAI, Ollama, LM Studio, vLLM..."""
+    import urllib.request
+    import urllib.error
+    base = (req.base_url or "https://api.openai.com").rstrip("/")
+    if not base.startswith(("http://", "https://")):
+        raise HTTPException(400, "base_url must start with http:// or https://")
+    key = (req.api_key or "").strip()
+    if not key and "openai.com" in base:
+        raise HTTPException(400, "Missing API key — paste your OpenAI key (stored only in your browser) or switch to a local model like Ollama.")
+    if not req.messages:
+        raise HTTPException(400, "messages must not be empty.")
+    body = {"model": req.model, "messages": req.messages, "temperature": req.temperature}
+    if req.tools:
+        body["tools"] = req.tools
+        body["tool_choice"] = "auto"
+    data = json.dumps(body).encode("utf-8")
+    headers = {"Content-Type": "application/json"}
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    request = urllib.request.Request(f"{base}/v1/chat/completions", data=data, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=90) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", errors="ignore")[:400]
+        raise HTTPException(e.code, f"AI provider error {e.code}: {detail}")
+    except Exception as e:
+        raise HTTPException(502, f"Couldn't reach the AI provider ({e}). Check your internet/base URL — or run a local model like Ollama and point base_url at http://localhost:11434.")
+
+
+@app.get("/api/presets/results")
+def preset_results():
+    """Real benchmark output of scripts/benchmark_presets.py, if it has been run."""
+    path = os.path.join(os.path.dirname(__file__), "data", "preset_results.json")
+    if not os.path.isfile(path):
+        return {"results": [], "note": "No benchmark run yet — python scripts/benchmark_presets.py"}
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {"results": [], "note": "preset_results.json is unreadable — re-run the benchmark script."}
 
 
 # ===== Game Lab (reinforcement learning) =====
@@ -337,6 +422,26 @@ model.summary()
 # NOTE: weights are stored in PyTorch format (cnnbuddy_policy.pt).
 # Load them with PyTorch and copy across, or retrain with TF — the architecture matches 1:1.
 """
+
+
+# ── Serve the built frontend (production / easy-install mode) ─────────────────
+# When frontend/dist exists (after ./install.sh), the whole app is served by
+# this one process on :8000 — no second server, no proxy, no CORS involved.
+# In dev mode (vite on :5173) the dist folder may not exist or be stale — the
+# vite dev server proxies /api here instead, so nothing conflicts.
+_DIST = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "frontend", "dist"))
+if os.path.isdir(_DIST):
+    from fastapi.staticfiles import StaticFiles
+    from fastapi.responses import Response as _Response
+
+    class _AppStatic(StaticFiles):
+        async def get_response(self, path, scope):  # type: ignore[override]
+            # Unknown /api/* must 404 as JSON — never leak the SPA shell for APIs.
+            if path == "api" or path.startswith("api/"):
+                return _Response('{"detail": "Not Found"}', status_code=404, media_type="application/json")
+            return await super().get_response(path, scope)
+
+    app.mount("/", _AppStatic(directory=_DIST, html=True), name="frontend")
 
 
 if __name__ == "__main__":

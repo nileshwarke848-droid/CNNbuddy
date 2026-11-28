@@ -13,6 +13,7 @@ interface Props {
   onOpenCombiner: () => void
   onOpenLayersEditor: () => void
   onOpenGameLab: () => void
+  onOpenAgent: () => void
   onLoadPreset: (preset: PresetModel) => void
   onLoadSaved: (model: SavedModel) => void
 }
@@ -83,6 +84,13 @@ export default function HomeView(props: Props) {
             <h3>Layers Editor</h3>
             <p className="home-card-sub">Reorder, duplicate, retune and save your layers and models.</p>
             <span className="home-card-link">Edit →</span>
+          </button>
+
+          <button className="home-card" onClick={props.onOpenAgent}>
+            <div className="home-card-top"><span className="home-card-icon">🤖</span><span className="home-card-badge new">NEW</span></div>
+            <h3>My Agent</h3>
+            <p className="home-card-sub">Design your own AI assistant in plain English — chat here, or download it and run it anywhere.</p>
+            <span className="home-card-link">Build yours →</span>
           </button>
 
           <button className="home-card" onClick={props.onOpenGameLab}>

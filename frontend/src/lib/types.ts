@@ -10,6 +10,7 @@ export type LayerType =
   | 'dropout2d'
   | 'flatten'
   | 'dense'
+  | 'resblock'
   | 'start'
   | 'end'
   | 'note'
@@ -27,6 +28,8 @@ export interface TrainSettings {
   batchSize: number
   learningRate: number
   optimizer: string
+  augment?: boolean   // flip/rotate/jitter on the training split (custom image datasets)
+  resume?: boolean    // continue from the saved model.pt instead of starting fresh
 }
 
 export interface TrainPoint {
@@ -103,6 +106,13 @@ export const LAYER_META: Record<
     color: '#ef4444',
     desc: 'Drops whole feature maps — pairs with Conv stacks',
     defaults: { rate: 0.25 }
+  },
+  resblock: {
+    label: 'Residual Block',
+    icon: '🧬',
+    color: '#0E8A6D',
+    desc: 'Skip connection — learns a correction, not the whole picture',
+    defaults: { filters: 32, stride: 1 }
   },
   start: {
     label: 'Start',

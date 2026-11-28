@@ -48,6 +48,12 @@ export function simulateShapes(layers: LayerNode[], meta: DatasetMeta): ShapeSte
       rec.inShape = `${spatial}×${spatial}×${channels}`
       rec.outShape = `${ns}×${ns}×${channels}`
       spatial = ns
+    } else if (layer.type === 'resblock') {
+      const f = Number(p.filters ?? 32), stride = Number(p.stride ?? 1)
+      const ns = Math.floor((spatial - 1) / stride) + 1
+      rec.inShape = `${spatial}×${spatial}×${channels}`
+      rec.outShape = `${ns}×${ns}×${f}`
+      spatial = ns; channels = f
     } else if (layer.type === 'avgpool') {
       const size = Number(p.size ?? 2), stride = Number(p.stride ?? 2)
       const ns = Math.floor((spatial - size) / stride) + 1

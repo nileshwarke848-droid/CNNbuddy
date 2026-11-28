@@ -7,7 +7,7 @@ import re
 import shutil
 from typing import List, Tuple
 
-from torch.utils.data import DataLoader, random_split
+from torch.utils.data import DataLoader
 import torch
 from torchvision import datasets, transforms
 
@@ -91,25 +91,43 @@ def scan_user_folder(folder: str):
     return {"classes": classes, "counts": counts, "total": total}
 
 
-def get_custom(name: str, batch_size: int = 32):
-    """ImageFolder on backend/data/custom/<name> with an 80/20 train/test split."""
+def get_custom(name: str, batch_size: int = 32, augment: bool = False):
+    """ImageFolder on backend/data/custom/<name> with an 80/20 train/test split.
+
+    augment=True applies flip/rotate/jitter to the TRAINING half only (test stays clean)."""
     root = _custom_dir(name)
     scanned = scan_user_folder(root)
     if scanned["total"] == 0:
         raise ValueError(f"No images found in custom dataset '{name}'. Expected one subfolder per class.")
-    tf = transforms.Compose([
+    test_tf = transforms.Compose([
         transforms.Resize((64, 64)),
         transforms.ToTensor(),
         transforms.Normalize((0.5, 0.5, 0.5), (0.5, 0.5, 0.5)),
     ])
-    full = datasets.ImageFolder(root, transform=tf)
-    n_test = max(1, int(0.2 * len(full)))
-    n_train = len(full) - n_test
+    if augment:
+        train_tf = transforms.Compose([
+            transforms.Resize((64, 64)),
+            transforms.RandomHorizontalFlip(),
+            transforms.RandomRotation(15),
+            transforms.ColorJitter(brightness=0.15, contrast=0.15, saturation=0.15),
+            transforms.ToTensor(),
+            transforms.Normalize((0.5, 0.5, 0.5), (0.5, 0.5, 0.5)),
+        ])
+    else:
+        train_tf = test_tf
+    full_test = datasets.ImageFolder(root, transform=test_tf)
+    train_full = datasets.ImageFolder(root, transform=train_tf)
+    n_test = max(1, int(0.2 * len(full_test)))
+    n_train = len(full_test) - n_test
     gen = torch.Generator().manual_seed(42)
-    train_set, test_set = random_split(full, [n_train, n_test], generator=gen)
+    perm = torch.randperm(len(full_test), generator=gen).tolist()
+    test_idx, train_idx = perm[:n_test], perm[n_test:]
+    from torch.utils.data import Subset
+    train_set = Subset(train_full, train_idx)
+    test_set = Subset(full_test, test_idx)
     return (DataLoader(train_set, batch_size=batch_size, shuffle=True),
             DataLoader(test_set, batch_size=batch_size),
-            len(full.classes), 3, 64)
+            len(full_test.classes), 3, 64)
 
 
 def get_csv(name: str, batch_size: int = 64):
@@ -210,6 +228,131 @@ def custom_num_classes(dataset: str) -> int:
         return result
     except Exception:
         return 10
+
+
+def dataset_health(dataset: str) -> dict:
+    """Plain-English health report for a custom:/csv: dataset. Read-only."""
+    if dataset.startswith("csv:"):
+        return _csv_health(dataset.split(":", 1)[1])
+    if dataset.startswith("custom:"):
+        return _image_health(dataset.split(":", 1)[1])
+    return {
+        "dataset": dataset,
+        "kind": "builtin",
+        "ok": True,
+        "summary": "Built-in datasets are pre-validated and ready — no checks needed.",
+        "warnings": [],
+        "tips": ["Built-ins need internet on first download. After that, everything stays on this PC."],
+    }
+
+
+def _image_health(name: str) -> dict:
+    from PIL import Image
+    root = _custom_dir(name)
+    if not os.path.isdir(root):
+        return {"dataset": f"custom:{name}", "kind": "images", "ok": False,
+                "summary": f"Dataset '{name}' not found — did you delete it?", "warnings": ["missing dataset"], "tips": []}
+    classes = sorted([d for d in os.listdir(root) if os.path.isdir(os.path.join(root, d))])
+    per_class = []
+    total = 0
+    corrupt = []
+    min_side, max_side = None, None
+    for c in classes:
+        files = [f for f in os.listdir(os.path.join(root, c)) if f.lower().endswith(IMG_EXTS)]
+        bad = 0
+        for f in files:
+            try:
+                with Image.open(os.path.join(root, c, f)) as im:
+                    im.verify()
+                with Image.open(os.path.join(root, c, f)) as im:
+                    w, h = im.size
+                    if w < 8 or h < 8:
+                        bad += 1
+                        continue
+                    lo, hi = min(w, h), max(w, h)
+                    min_side = lo if min_side is None else min(min_side, lo)
+                    max_side = hi if max_side is None else max(max_side, hi)
+            except Exception:
+                bad += 1
+                corrupt.append(f"{c}/{f}")
+        per_class.append({"name": c, "count": len(files) - bad, "broken": bad})
+        total += len(files) - bad
+    warnings, tips = [], []
+    if not classes:
+        warnings.append("No class subfolders found. Expected one subfolder per class (e.g. cats/, dogs/).")
+    if 0 < len(per_class):
+        counts = [p["count"] for p in per_class]
+        lo, hi = min(counts), max(counts)
+        if hi > 0 and lo / hi < 0.5:
+            small = [p["name"] for p in per_class if p["count"] == lo]
+            warnings.append(f"Class imbalance: '{', '.join(small)}' has {lo} images vs {hi} in the biggest class. The model will favor the big classes — add more examples or accept skewed accuracy.")
+        if lo < 30:
+            warnings.append(f"Some classes have fewer than 30 images — expect noisy validation scores. 100+ per class trains much better.")
+        if hi < 100:
+            tips.append("This is a tiny dataset — perfect for sanity checks. For real skill, 200+ images per class help a lot.")
+    broken_total = len(corrupt)
+    if broken_total:
+        warnings.append(f"{broken_total} unreadable/too-small image(s), e.g. {corrupt[0]}. They were excluded from this report — re-export them as PNG/JPG.")
+    if total >= 400:
+        tips.append("Nice volume. Augmentation (🔄) plus a few epochs usually gets most CNNs in shape here.")
+    summary = f"{total} usable images across {len(classes)} class(es)."
+    if not classes:
+        summary = "No usable images found."
+    return {
+        "dataset": f"custom:{name}", "kind": "images", "ok": bool(classes) and total > 0 and not warnings,
+        "summary": summary, "classes": per_class, "total": total,
+        "broken": broken_total, "sizeRange": [min_side, max_side] if min_side is not None else None,
+        "warnings": warnings, "tips": tips,
+    }
+
+
+def _csv_health(name: str) -> dict:
+    path = os.path.join(CSV_ROOT, f"{name}.csv")
+    warnings, tips = [], []
+    if not os.path.isfile(path):
+        return {"dataset": f"csv:{name}", "kind": "csv", "ok": False,
+                "summary": f"CSV '{name}' not found.", "warnings": ["missing file"], "tips": []}
+    with open(path, newline="", encoding="utf-8", errors="ignore") as f:
+        rows = list(csv.reader(f))
+    if len(rows) < 3:
+        return {"dataset": f"csv:{name}", "kind": "csv", "ok": False,
+                "summary": "Needs a header row and at least 2 data rows.", "warnings": ["too few rows"], "tips": []}
+    header, data = rows[0], rows[1:]
+    n_cols = len(header)
+    usable = 0
+    bad = 0
+    for r in data:
+        if len(r) != n_cols:
+            bad += 1
+            continue
+        try:
+            [float(v) for v in r[:-1]]
+            usable += 1
+        except ValueError:
+            bad += 1
+    labels = {r[-1].strip() for r in data if r}
+    counts = {}
+    for r in data:
+        if r:
+            counts[r[-1].strip()] = counts.get(r[-1].strip(), 0) + 1
+    if usable < 50:
+        warnings.append(f"Only {usable} numeric rows — validation will be noisy. 200+ rows trains much more reliably.")
+    if bad:
+        warnings.append(f"{bad} row(s) skipped (wrong width or non-numeric features).")
+    if len(labels) < 2:
+        warnings.append("Label column has fewer than 2 classes.")
+    elif len(labels) > 20:
+        tips.append(f"{len(labels)} classes — CSV mode trains a compact MLP; that many classes may be hard without more rows.")
+    if counts:
+        lo, hi = min(counts.values()), max(counts.values())
+        if hi > 0 and lo / hi < 0.5:
+            warnings.append("Class imbalance detected — some labels appear much less often. Accuracy will be skewed.")
+    return {
+        "dataset": f"csv:{name}", "kind": "csv", "ok": usable >= 2 and len(labels) >= 2 and not warnings,
+        "summary": f"{usable} usable rows · {len(labels)} classes · {n_cols - 1} feature column(s).",
+        "usableRows": usable, "skippedRows": bad, "classes": sorted(labels),
+        "warnings": warnings, "tips": tips,
+    }
 
 
 def safe_slug(name: str) -> str:

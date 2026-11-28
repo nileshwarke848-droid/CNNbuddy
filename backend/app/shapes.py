@@ -30,6 +30,13 @@ def simulate_shapes(layers, in_channels=1, input_size=28):
             ns = (spatial - size) // stride + 1
             rec.update(inShape=f"{spatial}×{spatial}×{channels}", outShape=f"{ns}×{ns}×{channels}")
             spatial = ns
+        elif t == "resblock":
+            f = int(p.get("filters", 32))
+            stride = int(p.get("stride", 1))
+            ns = (spatial - 1) // stride + 1
+            rec.update(inShape=f"{spatial}×{spatial}×{channels}", outShape=f"{ns}×{ns}×{f}")
+            spatial = ns
+            channels = f
         elif t == "dropout2d":
             rec.update(inShape=(f"{spatial}×{spatial}×{channels}" if flat is None else str(flat)),
                        outShape=(f"{spatial}×{spatial}×{channels}" if flat is None else str(flat)))
@@ -67,6 +74,10 @@ def final_linear_size(layers, in_channels=1, input_size=28):
         elif t in ("maxpool", "avgpool"):
             size, stride = int(p.get("size", 2)), int(p.get("stride", 2))
             spatial = (spatial - size) // stride + 1
+        elif t == "resblock":
+            stride = int(p.get("stride", 1))
+            spatial = (spatial - 1) // stride + 1
+            channels = int(p.get("filters", 32))
         elif t == "flatten":
             flat = channels * spatial * spatial
         elif t == "dense":

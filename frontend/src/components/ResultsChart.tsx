@@ -1,4 +1,5 @@
 import { TrainPoint } from '../lib/types'
+import { trainingVerdict } from '../lib/verdict'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts'
 
 interface Props {
@@ -7,6 +8,7 @@ interface Props {
 }
 
 export default function ResultsChart({ data, logs }: Props) {
+  const verdict = trainingVerdict(data)
   return (
     <div className="panel results">
       <h3>📈 Live Results</h3>
@@ -37,6 +39,12 @@ export default function ResultsChart({ data, logs }: Props) {
               <Line type="monotone" dataKey="valAccuracy" stroke="#6F5FD0" strokeWidth={2} strokeDasharray="5 4" name="Val Accuracy" dot={false} />
             </LineChart>
           </ResponsiveContainer>
+        </div>
+      )}
+      {verdict && (
+        <div className={`verdict verdict-${verdict.level}`} role="status">
+          <strong>{verdict.title}</strong>
+          <ul>{verdict.lines.map((l) => <li key={l}>{l}</li>)}</ul>
         </div>
       )}
       <div className="logs">

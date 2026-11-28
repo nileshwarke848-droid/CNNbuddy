@@ -1,7 +1,10 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { LayerNode, LAYER_META, TrainSettings, uid } from '../lib/types'
 import { PRESET_MODELS, PresetModel, ToolLayerSpec } from '../lib/tools'
 import { SavedModel, cloneLayers, estimateParams, formatParams, modelVerdict } from '../lib/registry'
+
+interface PresetResult { id: string; valAccuracy?: number; params?: number; dataset?: string }
+interface PresetResults { results: PresetResult[]; note?: string }
 
 interface StackGroup {
   groupId: string
@@ -24,6 +27,18 @@ const specToLayer = (s: ToolLayerSpec): LayerNode => ({ id: uid(), type: s.type,
 export default function CombinerView({ settings, registry, onBuild, onSaveToRegistry, onRegistryChanged, onNotify }: Props) {
   const [stack, setStack] = useState<StackGroup[]>([])
   const [name, setName] = useState('My Combined Model')
+  const [presets, setPresets] = useState<PresetResults | null>(null)
+
+  useEffect(() => {
+    let alive = true
+    fetch('/api/presets/results')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (alive && d) setPresets(d) })
+      .catch(() => { /* backend offline — badges just don't show */ })
+    return () => { alive = false }
+  }, [])
+
+  const presetById = useMemo(() => new Map((presets?.results ?? []).map((r) => [r.id, r])), [presets])
 
   const flattened = useMemo(() => stack.flatMap((g) => g.layers), [stack])
   const est = useMemo(() => estimateParams(flattened, settings.dataset), [flattened, settings.dataset])
@@ -79,10 +94,24 @@ export default function CombinerView({ settings, registry, onBuild, onSaveToRegi
                     <span className="combiner-card-name">{p.name}<span className="combiner-add">＋ Add</span></span>
                     <span className="combiner-card-tag">{p.tagline}</span>
                     <span className="combiner-card-meta">{p.layers.length} layers · ≈{formatParams(estimateParams(layers, settings.dataset))} params</span>
+                    {presetById.has(p.id) && (
+                      <span
+                        className="combiner-measured"
+                        title={`1-epoch smoke check on ${presetById.get(p.id)?.dataset ?? 'a toy dataset'} — a sanity signal that it builds & trains, not a scoreboard. Real accuracy depends on YOUR data.`}
+                      >
+                        ✓ trains · smoke-tested{typeof presetById.get(p.id)?.valAccuracy === 'number' ? ` · val ${(100 * (presetById.get(p.id)!.valAccuracy as number)).toFixed(0)}%` : ''}
+                      </span>
+                    )}
                   </span>
                 </button>
               )
             })}
+            {presets?.results?.length ? (
+              <p className="hint" style={{ margin: '2px 4px 0' }}>
+                ✓ = passed a 1-epoch smoke run on a tiny toy dataset (not a leaderboard — your data will differ).
+                {presets.note ? ` ${presets.note}` : ''}
+              </p>
+            ) : null}
 
             <div className="combiner-section-label" style={{ marginTop: 14 }}>Your saved models {registry.length > 0 && `(${registry.length})`}</div>
             {registry.length === 0 ? (
