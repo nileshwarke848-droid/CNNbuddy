@@ -1,0 +1,57 @@
+import { GuideData, FALLBACK_ABOUT } from '../lib/content'
+
+export default function GuideView({ guide, about }: { guide: GuideData; about: typeof FALLBACK_ABOUT }) {
+  return (
+    <div className="view-inner">
+      <div className="view-hero">
+        <h1>Guide</h1>
+        <p>From zero to a trained neural network — the whole path, in plain words.</p>
+      </div>
+
+      <h2 className="view-h2">1 · Your five steps to a trained model</h2>
+      <div className="steps">
+        {guide.steps.map((s) => (
+          <div key={s.n} className="step-card">
+            <div className="step-n">{s.n}</div>
+            <div>
+              <div className="step-title">{s.title}</div>
+              <p className="step-body">{s.body}</p>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <h2 className="view-h2">2 · What each layer does (in one sentence)</h2>
+      <div className="layer-grid">
+        {guide.layers.map((l) => (
+          <div key={l.name} className="layer-card">
+            <div className="layer-icon">{l.icon}</div>
+            <div className="layer-name">{l.name}</div>
+            <p className="layer-plain">{l.plain}</p>
+            <p className="layer-tip"><strong>Tip:</strong> {l.tip}</p>
+          </div>
+        ))}
+      </div>
+
+      <h2 className="view-h2">3 · When training goes wrong</h2>
+      <div className="trouble-grid">
+        {guide.troubleshooting.map((t, i) => (
+          <div key={i} className="trouble-card">
+            <div className="trouble-problem">⚠ {t.problem}</div>
+            <div className="trouble-fix">{t.fix}</div>
+          </div>
+        ))}
+      </div>
+
+      <div className="about-card">
+        <div className="about-logo">🧠</div>
+        <div>
+          <div className="about-title">{about.name} <span className="about-version">v{about.version}</span></div>
+          <p className="about-tagline">{about.tagline}</p>
+          <div className="about-stack">{about.stack.map((s) => <span key={s} className="about-pill">{s}</span>)}</div>
+          <p className="about-license">{about.license} license · 100% local · your data never leaves your machine</p>
+        </div>
+      </div>
+    </div>
+  )
+}

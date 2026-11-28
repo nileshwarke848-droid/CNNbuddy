@@ -13,14 +13,19 @@ import {
 import '@xyflow/react/dist/style.css'
 
 import { LayerNode, LayerType, LAYER_META, defaultModel, uid, TrainSettings, TrainPoint, generatePythonCode, generateKerasCode } from './lib/types'
+import { FALLBACK_GUIDE, FALLBACK_FAQ, FALLBACK_ABOUT, GuideData, FaqItem } from './lib/content'
 import LayerPalette from './components/LayerPalette'
 import PropertiesPanel from './components/PropertiesPanel'
 import TrainingPanel from './components/TrainingPanel'
 import ResultsChart from './components/ResultsChart'
+import GuideView from './components/GuideView'
+import FaqView from './components/FaqView'
+import { CustomDataset } from './components/CustomDatasets'
 
 const API = '/api'
+const STORAGE_KEY = 'cnnbuddy.project'
 
-/* Soft pastel layer colors — easy on the eyes */
+/* Soft pastel layer colors */
 const PASTEL: Record<LayerType, string> = {
   conv2d: '#8B7BC7',
   activation: '#D9A441',
@@ -31,28 +36,79 @@ const PASTEL: Record<LayerType, string> = {
   dense: '#C47BA0'
 }
 
+type View = 'canvas' | 'guide' | 'faq'
+
+const defaultSettings: TrainSettings = {
+  dataset: 'mnist',
+  epochs: 5,
+  batchSize: 32,
+  learningRate: 0.001,
+  optimizer: 'adam'
+}
+
+function loadStoredProject() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY)
+    if (!raw) return null
+    const data = JSON.parse(raw)
+    if (!Array.isArray(data.layers) || data.layers.length === 0) return null
+    return data
+  } catch {
+    return null
+  }
+}
+
 export default function App() {
-  const [layers, setLayers] = useState<LayerNode[]>(defaultModel)
+  const stored = useMemo(() => loadStoredProject(), [])
+  const [layers, setLayers] = useState<LayerNode[]>(() => stored?.layers ?? defaultModel())
+  const [settings, setSettings] = useState<TrainSettings>(() => stored?.settings ?? defaultSettings)
+  const [projectName, setProjectName] = useState<string>(() => stored?.name ?? 'My First CNN')
+
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [settings, setSettings] = useState<TrainSettings>({
-    dataset: 'mnist',
-    epochs: 5,
-    batchSize: 32,
-    learningRate: 0.001,
-    optimizer: 'adam'
-  })
   const [training, setTraining] = useState(false)
   const [history, setHistory] = useState<TrainPoint[]>([])
   const [logs, setLogs] = useState<string[]>([])
   const [backendOnline, setBackendOnline] = useState(false)
-  const [projectName, setProjectName] = useState('My First CNN')
   const [toast, setToast] = useState('')
+  const [view, setView] = useState<View>('canvas')
 
+  const [datasets, setDatasets] = useState<CustomDataset[]>([])
+  const [guide, setGuide] = useState<GuideData>(FALLBACK_GUIDE)
+  const [faq, setFaq] = useState<FaqItem[]>(FALLBACK_FAQ)
+  const [about, setAbout] = useState(FALLBACK_ABOUT)
+
+  /* Connectivity + content from backend */
   useEffect(() => {
     fetch(`${API}/health`)
       .then((r) => r.ok && setBackendOnline(true))
       .catch(() => setBackendOnline(false))
+    fetch(`${API}/guide`).then((r) => r.ok ? r.json() : null).then((d) => d && setGuide(d)).catch(() => {})
+    fetch(`${API}/faq`).then((r) => r.ok ? r.json() : null).then((d) => d?.items && setFaq(d.items)).catch(() => {})
+    fetch(`${API}/about`).then((r) => r.ok ? r.json() : null).then((d) => d && setAbout(d)).catch(() => {})
   }, [])
+
+  const refreshDatasets = useCallback(async () => {
+    try {
+      const res = await fetch(`${API}/datasets`)
+      if (!res.ok) return
+      const data = await res.json()
+      setDatasets([...(data.custom || []), ...(data.csv || [])])
+    } catch {
+      /* backend offline — nothing to list */
+    }
+  }, [])
+
+  useEffect(() => { if (backendOnline) refreshDatasets() }, [backendOnline, refreshDatasets])
+
+  /* Autosave project locally */
+  useEffect(() => {
+    const t = setTimeout(() => {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({ name: projectName, layers, settings }))
+      } catch {}
+    }, 400)
+    return () => clearTimeout(t)
+  }, [layers, settings, projectName])
 
   const showToast = (msg: string) => {
     setToast(msg)
@@ -134,6 +190,17 @@ export default function App() {
 
   const selectedLayer = layers.find((l) => l.id === selectedId) || null
 
+  const newProject = () => {
+    setLayers(defaultModel())
+    setSettings(defaultSettings)
+    setProjectName('My First CNN')
+    setHistory([])
+    setLogs([])
+    setSelectedId(null)
+    localStorage.removeItem(STORAGE_KEY)
+    showToast('New project started')
+  }
+
   const simulateTraining = async () => {
     log('Demo mode: simulating training (backend offline)')
     setHistory([])
@@ -169,6 +236,7 @@ export default function App() {
           if (!line.trim()) continue
           try {
             const data = JSON.parse(line)
+            if (data.type === 'log') log(data.message)
             if (data.type === 'epoch') {
               setHistory((h) => [...h, data.point])
               log(`Epoch ${data.point.epoch} — loss ${data.point.loss}, acc ${(data.point.accuracy * 100).toFixed(1)}%`)
@@ -253,22 +321,21 @@ export default function App() {
           </div>
         </div>
 
-        <button className="new-btn" onClick={() => { setLayers(defaultModel()); setProjectName('My First CNN'); showToast('New project started') }}>
+        <button className="new-btn" onClick={newProject}>
           + New project
         </button>
 
         <div className="nav-section">
           <h4>Workspace</h4>
-          <div className="nav-item active">🎨 Canvas</div>
-          <div className="nav-item">📊 Training</div>
-          <div className="nav-item">📁 Datasets</div>
-          <div className="nav-item">👥 Groups <span style={{ marginLeft: 'auto', fontSize: 11, background: '#EFE8DA', padding: '2px 7px', borderRadius: 999 }}>Soon</span></div>
+          <div className={`nav-item ${view === 'canvas' ? 'active' : ''}`} onClick={() => setView('canvas')}>🎨 Canvas</div>
+          <div className={`nav-item ${view === 'guide' ? 'active' : ''}`} onClick={() => setView('guide')}>📖 Guide</div>
+          <div className={`nav-item ${view === 'faq' ? 'active' : ''}`} onClick={() => setView('faq')}>❓ FAQ</div>
+          <div className="nav-item disabled">👥 Groups <span className="soon-pill">Soon</span></div>
         </div>
 
         <div className="nav-section">
-          <h4>Recent</h4>
-          <div className="nav-item">My First CNN</div>
-          <div className="nav-item">Digit Classifier</div>
+          <h4>Projects</h4>
+          <div className="nav-item small" title="Your current project autosaves in this browser">{projectName || 'Untitled'}</div>
         </div>
 
         <div className="sidebar-footer">
@@ -299,53 +366,70 @@ export default function App() {
           </div>
         </header>
 
-        <div className="layout">
-          <aside className="left">
-            <LayerPalette onAdd={addLayer} />
-            <div className="panel model-summary">
-              <h3>Your model</h3>
-              <p className="hint">{layers.length} layers — click one to edit it.</p>
-              <ol>
-                {layers.map((l) => (
-                  <li key={l.id} onClick={() => setSelectedId(l.id)} className={selectedId === l.id ? 'active' : ''}>
-                    {LAYER_META[l.type].icon} {l.label}
-                  </li>
-                ))}
-              </ol>
-            </div>
-          </aside>
+        {view === 'canvas' && (
+          <div className="layout">
+            <aside className="left">
+              <LayerPalette onAdd={addLayer} />
+              <div className="panel model-summary">
+                <h3>Your model</h3>
+                <p className="hint">{layers.length} layers — click one to edit it.</p>
+                <ol>
+                  {layers.map((l) => (
+                    <li key={l.id} onClick={() => setSelectedId(l.id)} className={selectedId === l.id ? 'active' : ''}>
+                      {LAYER_META[l.type].icon} {l.label}
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            </aside>
 
-          <main className="canvas-wrap">
-            <div className="canvas-header">
-              <span>Canvas — click a layer to edit it</span>
-              <button onClick={() => setLayers(defaultModel())}>Reset to starter CNN</button>
-            </div>
-            <ReactFlow
-              nodes={rfNodes}
-              edges={rfEdges}
-              onNodesChange={onNodesChange}
-              onEdgesChange={onEdgesChange}
-              onConnect={onConnect}
-              onNodeClick={(_, node) => setSelectedId(node.id)}
-              fitView
-            >
-              <Background color="#E8E0D0" gap={20} />
-              <Controls />
-            </ReactFlow>
-          </main>
+            <main className="canvas-wrap">
+              <div className="canvas-header">
+                <span>Canvas — click a layer to edit it</span>
+                <button onClick={() => setLayers(defaultModel())}>Reset to starter CNN</button>
+              </div>
+              <ReactFlow
+                nodes={rfNodes}
+                edges={rfEdges}
+                onNodesChange={onNodesChange}
+                onEdgesChange={onEdgesChange}
+                onConnect={onConnect}
+                onNodeClick={(_, node) => setSelectedId(node.id)}
+                fitView
+              >
+                <Background color="#E8E0D0" gap={20} />
+                <Controls />
+              </ReactFlow>
+            </main>
 
-          <aside className="right">
-            <PropertiesPanel layer={selectedLayer} onUpdate={updateLayer} onDelete={deleteLayer} onMove={moveLayer} />
-            <TrainingPanel
-              settings={settings}
-              onChange={setSettings}
-              training={training}
-              onTrain={train}
-              backendOnline={backendOnline}
-            />
-            <ResultsChart data={history} logs={logs} />
-          </aside>
-        </div>
+            <aside className="right">
+              <PropertiesPanel layer={selectedLayer} onUpdate={updateLayer} onDelete={deleteLayer} onMove={moveLayer} />
+              <TrainingPanel
+                settings={settings}
+                onChange={setSettings}
+                training={training}
+                onTrain={train}
+                backendOnline={backendOnline}
+                datasets={datasets}
+                onDatasetsChanged={refreshDatasets}
+                onNotify={showToast}
+              />
+              <ResultsChart data={history} logs={logs} />
+            </aside>
+          </div>
+        )}
+
+        {view === 'guide' && (
+          <div className="view-scroll">
+            <GuideView guide={guide} about={about} />
+          </div>
+        )}
+
+        {view === 'faq' && (
+          <div className="view-scroll">
+            <FaqView items={faq} />
+          </div>
+        )}
       </div>
 
       {toast && <div className="toast">{toast}</div>}
