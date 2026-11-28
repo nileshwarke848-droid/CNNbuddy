@@ -1,0 +1,81 @@
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #e2e8f0; }
+.app { height: 100vh; display: flex; flex-direction: column; }
+
+.topbar {
+  display: flex; align-items: center; gap: 16px; padding: 10px 16px;
+  background: #1e293b; border-bottom: 1px solid #334155;
+}
+.brand { display: flex; align-items: center; gap: 10px; }
+.logo { font-size: 28px; }
+.brand strong { font-size: 18px; display: block; line-height: 1; }
+.brand small { color: #94a3b8; font-size: 11px; }
+.project-name {
+  background: #0f172a; border: 1px solid #334155; color: white;
+  padding: 8px 12px; border-radius: 8px; font-size: 14px; min-width: 180px;
+}
+.top-actions { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.top-actions button, .btn-label {
+  background: #334155; color: white; border: none; padding: 8px 12px;
+  border-radius: 8px; cursor: pointer; font-size: 13px;
+}
+.top-actions button:hover, .btn-label:hover { background: #475569; }
+.badge { font-size: 12px; padding: 6px 10px; border-radius: 999px; }
+.badge.online { background: #064e3b; color: #6ee7b7; }
+.badge.offline { background: #451a03; color: #fcd34d; }
+
+.layout { flex: 1; display: grid; grid-template-columns: 240px 1fr 340px; gap: 12px; padding: 12px; min-height: 0; }
+.left, .right { display: flex; flex-direction: column; gap: 12px; overflow-y: auto; }
+.canvas-wrap { display: flex; flex-direction: column; background: #1e293b; border-radius: 12px; overflow: hidden; border: 1px solid #334155; }
+.canvas-header { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; background: #0f172a; font-size: 13px; }
+.canvas-header button { background: #334155; color: white; border: none; padding: 6px 10px; border-radius: 6px; cursor: pointer; }
+
+.panel { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 14px; }
+.panel h3 { font-size: 15px; margin-bottom: 8px; }
+.hint { font-size: 12px; color: #94a3b8; margin-bottom: 10px; line-height: 1.5; }
+.tip { font-size: 12px; background: #0f172a; padding: 10px; border-radius: 8px; margin-top: 10px; color: #cbd5e1; line-height: 1.5; }
+
+.palette { display: flex; flex-direction: column; gap: 6px; }
+.palette-btn {
+  display: flex; align-items: center; gap: 10px; background: #0f172a; color: white;
+  border: 1px solid #334155; border-left: 4px solid #666; padding: 10px 12px;
+  border-radius: 8px; cursor: pointer; font-size: 14px; text-align: left;
+}
+.palette-btn:hover { background: #334155; }
+
+.model-summary ol { padding-left: 18px; font-size: 13px; line-height: 1.8; }
+.model-summary li { cursor: pointer; padding: 2px 6px; border-radius: 6px; }
+.model-summary li:hover { background: #334155; }
+.model-summary li.active { background: #7c3aed; }
+
+.panel label { display: block; font-size: 13px; margin-bottom: 10px; color: #cbd5e1; }
+.panel label small { display: block; color: #94a3b8; font-size: 11px; margin-top: 2px; }
+.panel input, .panel select {
+  width: 100%; margin-top: 4px; background: #0f172a; border: 1px solid #334155;
+  color: white; padding: 8px 10px; border-radius: 8px; font-size: 13px;
+}
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.row-btns { display: flex; gap: 6px; margin-bottom: 12px; }
+.row-btns button { flex: 1; background: #334155; color: white; border: none; padding: 8px; border-radius: 8px; cursor: pointer; font-size: 12px; }
+.row-btns button.danger { background: #7f1d1d; }
+.train-btn {
+  width: 100%; background: #7c3aed; color: white; border: none; padding: 12px;
+  border-radius: 10px; font-size: 15px; font-weight: 700; cursor: pointer; margin-top: 6px;
+}
+.train-btn:hover { background: #8b5cf6; }
+.train-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+
+.empty { text-align: center; padding: 20px 0; color: #94a3b8; }
+.logs { background: #0f172a; border-radius: 8px; padding: 10px; font-family: monospace; font-size: 11px; line-height: 1.7; max-height: 120px; overflow-y: auto; margin-top: 10px; color: #a5f3fc; }
+.results { flex: 1; }
+
+.toast {
+  position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+  background: #7c3aed; color: white; padding: 12px 20px; border-radius: 999px;
+  font-size: 14px; box-shadow: 0 10px 30px rgba(0,0,0,0.5); z-index: 9999;
+}
+
+@media (max-width: 1100px) {
+  .layout { grid-template-columns: 1fr; }
+  .canvas-wrap { min-height: 400px; }
+}
