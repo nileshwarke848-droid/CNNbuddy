@@ -16,7 +16,12 @@ import '@xyflow/react/dist/style.css'
 import { LayerNode, LayerType, LAYER_META, defaultModel, uid, TrainSettings, TrainPoint, generatePythonCode, generateKerasCode } from './lib/types'
 import { datasetMeta, simulateShapes } from './lib/simulate'
 import { FALLBACK_GUIDE, FALLBACK_FAQ, FALLBACK_ABOUT, GuideData, FaqItem } from './lib/content'
-import LayerPalette from './components/LayerPalette'
+import { loadRegistry, saveToRegistry, cloneLayers, SavedModel } from './lib/registry'
+import { Tool } from './lib/tools'
+import ToolPalette from './components/ToolPalette'
+import HomeView from './components/HomeView'
+import LayersEditor from './components/LayersEditor'
+import CombinerView from './components/CombinerView'
 import PropertiesPanel from './components/PropertiesPanel'
 import TrainingPanel from './components/TrainingPanel'
 import ResultsChart from './components/ResultsChart'
@@ -29,7 +34,7 @@ import { CustomDataset } from './components/CustomDatasets'
 const API = '/api'
 const STORAGE_KEY = 'cnnbuddy.project'
 
-type View = 'canvas' | 'game' | 'guide' | 'faq'
+type View = 'home' | 'maker' | 'layers' | 'combiner' | 'game' | 'guide' | 'faq'
 
 const defaultSettings: TrainSettings = {
   dataset: 'mnist',
@@ -40,7 +45,7 @@ const defaultSettings: TrainSettings = {
 }
 
 function sanitizeLayers(value: unknown): LayerNode[] | null {
-  if (!Array.isArray(value) || value.length === 0) return null
+  if (!Array.isArray(value)) return null
   const out: LayerNode[] = []
   for (const raw of value) {
     if (!raw || typeof raw !== 'object') continue
@@ -50,7 +55,7 @@ function sanitizeLayers(value: unknown): LayerNode[] | null {
     const params = typeof (raw as any).params === 'object' && (raw as any).params !== null ? { ...(raw as any).params } : { ...meta.defaults }
     out.push({ id: String((raw as any).id ?? uid()), type: t as LayerType, label: String((raw as any).label ?? meta.label), params })
   }
-  return out.length > 0 ? out : null
+  return out
 }
 
 function loadStoredProject() {
@@ -68,11 +73,21 @@ function loadStoredProject() {
 
 const nodeTypes: NodeTypes = { cnn: CNNNode }
 
+const crumbFor: Record<View, string> = {
+  home: 'Home',
+  maker: 'Studio › CNN Maker',
+  layers: 'Studio › Layers Editor',
+  combiner: 'Studio › Combiner',
+  game: 'Play › Game Lab',
+  guide: 'Learn › Guide',
+  faq: 'Learn › FAQ',
+}
+
 export default function App() {
   const stored = useMemo(() => loadStoredProject(), [])
-  const [layers, setLayers] = useState<LayerNode[]>(() => stored?.layers ?? defaultModel())
+  const [layers, setLayers] = useState<LayerNode[]>(() => stored?.layers ?? [])
   const [settings, setSettings] = useState<TrainSettings>(() => stored?.settings ?? defaultSettings)
-  const [projectName, setProjectName] = useState<string>(() => stored?.name ?? 'My First CNN')
+  const [projectName, setProjectName] = useState<string>(() => stored?.name ?? 'Untitled Model')
 
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [training, setTraining] = useState(false)
@@ -80,7 +95,10 @@ export default function App() {
   const [logs, setLogs] = useState<string[]>([])
   const [backendOnline, setBackendOnline] = useState(false)
   const [toast, setToast] = useState('')
-  const [view, setView] = useState<View>('canvas')
+  const [view, setView] = useState<View>('home')
+
+  const [registryModels, setRegistryModels] = useState<SavedModel[]>(() => loadRegistry())
+  const reloadRegistry = useCallback(() => setRegistryModels(loadRegistry()), [])
 
   const [datasets, setDatasets] = useState<CustomDataset[]>([])
   const [guide, setGuide] = useState<GuideData>(FALLBACK_GUIDE)
@@ -170,13 +188,18 @@ export default function App() {
   const chipsFor = (l: LayerNode): string[] => {
     const p = l.params
     switch (l.type) {
-      case 'conv2d': return [`${p.filters} filters`, `${p.kernel}×${p.kernel}`, `stride ${p.stride}`, `pad ${p.padding}`]
-      case 'activation': return [String(p.kind).toUpperCase()]
+      case 'conv2d': return [`${p.filters} filters`, `${p.kernel}×${p.kernel}`, `stride ${p.stride}`, `pad ${p.padding}`, ...(Number(p.groups ?? 1) > 1 ? [`groups ${p.groups}`] : [])]
+      case 'activation': return [String(p.kind).replace('_', ' ').toUpperCase()]
       case 'maxpool': return [`${p.size}×${p.size}`, `stride ${p.stride}`]
+      case 'avgpool': return [`${p.size}×${p.size} avg`, `stride ${p.stride}`]
       case 'batchnorm': return ['normalize']
-      case 'dropout': return [`keep ${(1 - Number(p.rate)).toFixed(1)}`]
+      case 'dropout': return [`drop ${p.rate}`]
+      case 'dropout2d': return [`drop2d ${p.rate}`]
       case 'flatten': return ['grid → list']
       case 'dense': return [`${p.units} units`]
+      case 'start': return ['entry point']
+      case 'end': return ['exit point']
+      case 'note': return ['annotation']
       default: return []
     }
   }
@@ -190,8 +213,8 @@ export default function App() {
           icon: LAYER_META[l.type].icon,
           label: l.label,
           chips: chipsFor(l),
-          inShape: shapeSteps[i]?.inShape,
-          outShape: shapeSteps[i]?.outShape,
+          inShape: shapeSteps[i]?.inShape === '·' ? undefined : shapeSteps[i]?.inShape,
+          outShape: shapeSteps[i]?.outShape === '·' ? undefined : shapeSteps[i]?.outShape,
           color: LAYER_META[l.type].color,
           filters: weightsByIndex.get(i)?.filters,
           trained: weights?.trained,
@@ -235,13 +258,63 @@ export default function App() {
     [setRfEdges]
   )
 
-  const addLayer = (type: LayerType) => {
-    const meta = LAYER_META[type]
-    const node: LayerNode = { id: uid(), type, label: meta.label, params: { ...meta.defaults } }
-    setLayers((prev) => [...prev, node])
-    setSelectedId(node.id)
+  const appendSpecs = (specs: { type: LayerType; label: string; params: Record<string, number | string> }[]) => {
+    const nodes: LayerNode[] = specs.map((s) => ({ id: uid(), type: s.type, label: s.label, params: { ...s.params } }))
+    setLayers((prev) => [...prev, ...nodes])
+    setSelectedId(nodes[nodes.length - 1]?.id ?? null)
     setWeights(null)
-    showToast(`${meta.label} added`)
+    return nodes
+  }
+
+  const handleTool = (tool: Tool) => {
+    if (tool.kind === 'soon') {
+      showToast(`“${tool.label}” is coming soon — deliberately not wired up yet. The Toolbox never fakes a block.`)
+      return
+    }
+    if (tool.kind === 'action') {
+      switch (tool.action) {
+        case 'gamelab': setView('game'); break
+        case 'export_pytorch': exportCode('pytorch'); break
+        case 'export_keras': exportCode('keras'); break
+        case 'save': saveProject(); break
+        case 'guide': setView('guide'); break
+        case 'combiner': setView('combiner'); break
+        case 'layers-editor': setView('layers'); break
+        case 'new_project': newProject(); break
+        default: showToast('Nothing wired to that action yet')
+      }
+      return
+    }
+    if (tool.creates && tool.creates.length > 0) {
+      appendSpecs(tool.creates)
+      showToast(tool.creates.length > 1 ? `${tool.label} — ${tool.creates.length} blocks added` : `${tool.label} added`)
+    }
+  }
+
+  const loadStarter = () => {
+    setLayers(defaultModel())
+    setSettings(defaultSettings)
+    setProjectName('Starter CNN')
+    setWeights(null)
+    setSelectedId(null)
+    setView('maker')
+    showToast('Starter CNN loaded — press Train when ready')
+  }
+
+  const loadPreset = (preset: { name: string; layers: { type: LayerType; label: string; params: Record<string, number | string> }[] }) => {
+    setLayers(preset.layers.map((s) => ({ id: uid(), type: s.type, label: s.label, params: { ...s.params } })))
+    setProjectName(preset.name)
+    setSelectedId(null); setWeights(null); setHistory([]); setLogs([])
+    setView('maker')
+    showToast(`${preset.name} loaded — press Train when ready`)
+  }
+
+  const loadSaved = (m: SavedModel) => {
+    setLayers(cloneLayers(m.layers))
+    setProjectName(m.name)
+    setSelectedId(null); setWeights(null); setHistory([]); setLogs([])
+    setView('maker')
+    showToast(`Loaded “${m.name}” — press Train when ready`)
   }
 
   const updateLayer = (id: string, params: Record<string, number | string>) => {
@@ -270,15 +343,16 @@ export default function App() {
   const selectedLayer = layers.find((l) => l.id === selectedId) || null
 
   const newProject = () => {
-    setLayers(defaultModel())
+    setLayers([])
     setSettings(defaultSettings)
-    setProjectName('My First CNN')
+    setProjectName('Untitled Model')
     setHistory([])
     setLogs([])
     setSelectedId(null)
     setWeights(null)
     localStorage.removeItem(STORAGE_KEY)
-    showToast('New project started')
+    setView('maker')
+    showToast('Blank canvas — pick a block from the Toolbox')
   }
 
   const simulateTraining = async () => {
@@ -297,6 +371,11 @@ export default function App() {
   }
 
   const train = async () => {
+    if (!layers.some((l) => !['start', 'end', 'note'].includes(l.type))) {
+      showToast('Canvas is blank — add at least one Conv2D or Dense block first')
+      log('Nothing to train yet — the canvas has no trainable blocks.')
+      return
+    }
     setTraining(true)
     setHistory([])
     let sawError = false
@@ -423,8 +502,15 @@ export default function App() {
         </button>
 
         <div className="nav-section">
-          <h4>Workspace</h4>
-          <div className={`nav-item ${view === 'canvas' ? 'active' : ''}`} onClick={() => setView('canvas')}>🎨 CNN Canvas</div>
+          <h4>Studio</h4>
+          <div className={`nav-item ${view === 'home' ? 'active' : ''}`} onClick={() => setView('home')}>⌂ Home</div>
+          <div className={`nav-item ${view === 'maker' ? 'active' : ''}`} onClick={() => setView('maker')}>🎨 CNN Maker</div>
+          <div className={`nav-item ${view === 'combiner' ? 'active' : ''}`} onClick={() => setView('combiner')}>🧬 Combiner <span className="new-pill">New</span></div>
+          <div className={`nav-item ${view === 'layers' ? 'active' : ''}`} onClick={() => setView('layers')}>🧱 Layers Editor <span className="new-pill">New</span></div>
+        </div>
+
+        <div className="nav-section">
+          <h4>Play & Learn</h4>
           <div className={`nav-item ${view === 'game' ? 'active' : ''}`} onClick={() => setView('game')}>🎮 Game Lab</div>
           <div className={`nav-item ${view === 'guide' ? 'active' : ''}`} onClick={() => setView('guide')}>📖 Guide</div>
           <div className={`nav-item ${view === 'faq' ? 'active' : ''}`} onClick={() => setView('faq')}>❓ FAQ</div>
@@ -434,6 +520,7 @@ export default function App() {
         <div className="nav-section">
           <h4>Projects</h4>
           <div className="nav-item small" title="Your current project autosaves in this browser">{projectName || 'Untitled'}</div>
+          <div className="nav-item small" onClick={() => setView('layers')} title="Open your saved models in the Layers Editor">📦 My Models <span className="nav-count">{registryModels.length}</span></div>
         </div>
 
         <div className="sidebar-footer">
@@ -447,7 +534,7 @@ export default function App() {
       {/* Main */}
       <div className="main">
         <header className="topbar">
-          <span className="crumb">Workspace<span className="crumb-sep">›</span></span>
+          <span className="crumb">{crumbFor[view]}<span className="crumb-sep">›</span></span>
           <input
             aria-label="Project name"
             className="project-name"
@@ -455,21 +542,65 @@ export default function App() {
             onChange={(e) => setProjectName(e.target.value)}
             placeholder="Project name"
           />
-          <div className="top-actions">
-            <button onClick={saveProject}>Save</button>
-            <label className="btn-label">
-              Load
-              <input type="file" accept=".json" onChange={loadProject} hidden />
-            </label>
-            <button onClick={() => exportCode('pytorch')}>Export PyTorch</button>
-            <button onClick={() => exportCode('keras')}>Export Keras</button>
-          </div>
+          {view !== 'home' && (
+            <div className="top-actions">
+              <button onClick={saveProject}>Save</button>
+              <label className="btn-label">
+                Load
+                <input type="file" accept=".json" onChange={loadProject} hidden />
+              </label>
+              <button onClick={() => exportCode('pytorch')}>Export PyTorch</button>
+              <button onClick={() => exportCode('keras')}>Export Keras</button>
+            </div>
+          )}
         </header>
 
-        {view === 'canvas' && (
+        {view === 'home' && (
+          <HomeView
+            projectName={projectName}
+            layers={layers}
+            settings={settings}
+            registry={registryModels}
+            trained={weights ? weights.trained : null}
+            onNewModel={newProject}
+            onOpenMaker={() => setView('maker')}
+            onOpenCombiner={() => setView('combiner')}
+            onOpenLayersEditor={() => setView('layers')}
+            onOpenGameLab={() => setView('game')}
+            onLoadPreset={loadPreset}
+            onLoadSaved={loadSaved}
+          />
+        )}
+
+        {view === 'layers' && (
+          <LayersEditor
+            layers={layers}
+            settings={settings}
+            selectedId={selectedId}
+            registry={registryModels}
+            onLayersChange={(ls) => { setLayers(ls); setWeights(null) }}
+            onLoadModel={(ls, name) => { setLayers(ls); setProjectName(name); setWeights(null); setSelectedId(null); setHistory([]); setLogs([]); setView('maker'); showToast(`Loaded “${name}” — press Train when ready`) }}
+            onEditInMaker={(id) => { if (id) setSelectedId(id); setView('maker') }}
+            onRegistryChanged={reloadRegistry}
+            onNotify={showToast}
+          />
+        )}
+
+        {view === 'combiner' && (
+          <CombinerView
+            settings={settings}
+            registry={registryModels}
+            onBuild={(ls, name) => { setLayers(ls); setProjectName(name); setWeights(null); setSelectedId(null); setHistory([]); setLogs([]); setView('maker'); showToast(`“${name}” sent to the Maker — press Train`) }}
+            onSaveToRegistry={(name, ls) => { saveToRegistry(name, ls, settings.dataset) }}
+            onRegistryChanged={reloadRegistry}
+            onNotify={showToast}
+          />
+        )}
+
+        {view === 'maker' && (
           <div className="layout">
             <aside className="left">
-              <LayerPalette onAdd={addLayer} />
+              <ToolPalette onTool={handleTool} />
               <div className="panel model-summary">
                 <h3>The CNN <span style={{ fontWeight: 400, color: 'var(--ink-3)' }}>· {layers.length} layers</span></h3>
                 <ol>
@@ -500,9 +631,20 @@ export default function App() {
                   <button className="weights-btn" onClick={() => loadWeights()} disabled={!backendOnline || weightsLoading}>
                     {weightsLoading ? '⏳ Loading…' : '↻ Weights'}
                   </button>
-                  <button className="reset-link" onClick={() => setLayers(defaultModel())}>Reset to starter CNN</button>
+                  <button className="reset-link" onClick={loadStarter} title="Insert a ready-made two-conv network you can then train or rip apart">⇪ Insert starter CNN</button>
                 </span>
               </div>
+              {layers.length === 0 && (
+                <div className="canvas-empty">
+                  <div className="canvas-empty-icon">🟢</div>
+                  <h2>Blank canvas</h2>
+                  <p>The way n8n starts with nothing on the board — here too.<br />Add a <strong>Start</strong> marker, a <strong>🔍 Conv2D</strong>, or a whole <strong>🧱 block</strong> from the Toolbox on the left.</p>
+                  <div className="canvas-empty-ctas">
+                    <button className="home-cta primary" onClick={loadStarter}>⇪ Insert starter CNN</button>
+                    <button className="home-cta" onClick={() => setView('combiner')}>🧬 Build from the Combiner</button>
+                  </div>
+                </div>
+              )}
               <ReactFlow
                 nodes={rfNodes}
                 edges={rfEdges}

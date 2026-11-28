@@ -4,10 +4,15 @@ export type LayerType =
   | 'conv2d'
   | 'activation'
   | 'maxpool'
+  | 'avgpool'
   | 'batchnorm'
   | 'dropout'
+  | 'dropout2d'
   | 'flatten'
   | 'dense'
+  | 'start'
+  | 'end'
+  | 'note'
 
 export interface LayerNode {
   id: string
@@ -84,6 +89,41 @@ export const LAYER_META: Record<
     color: '#ec4899',
     desc: 'Decision maker — makes the final guess',
     defaults: { units: 128 }
+  },
+  avgpool: {
+    label: 'AvgPool',
+    icon: '🕳️',
+    color: '#06b6d4',
+    desc: 'Averages each window — smoother than MaxPool',
+    defaults: { size: 2, stride: 2 }
+  },
+  dropout2d: {
+    label: 'Dropout2D',
+    icon: '🌫️',
+    color: '#ef4444',
+    desc: 'Drops whole feature maps — pairs with Conv stacks',
+    defaults: { rate: 0.25 }
+  },
+  start: {
+    label: 'Start',
+    icon: '🟢',
+    color: '#2B2620',
+    desc: 'Entry point of the network',
+    defaults: {}
+  },
+  end: {
+    label: 'End',
+    icon: '🏁',
+    color: '#2B2620',
+    desc: 'Exit point of the network',
+    defaults: {}
+  },
+  note: {
+    label: 'Note',
+    icon: '📝',
+    color: '#84690F',
+    desc: 'Canvas annotation — ignored by training',
+    defaults: { text: 'Note' }
   }
 }
 

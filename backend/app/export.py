@@ -21,6 +21,10 @@ def _sim(layers, in_channels, input_size):
             size, stride = int(p.get("size", 2)), int(p.get("stride", 2))
             steps.append(("maxpool", dict(p), channels, channels, (spatial - size) // stride + 1))
             spatial = (spatial - size) // stride + 1
+        elif t == "avgpool":
+            size, stride = int(p.get("size", 2)), int(p.get("stride", 2))
+            steps.append(("avgpool", dict(p), channels, channels, (spatial - size) // stride + 1))
+            spatial = (spatial - size) // stride + 1
         elif t == "flatten":
             flat = channels * spatial * spatial
             steps.append(("flatten", dict(p), channels, channels, spatial))
@@ -39,6 +43,8 @@ def _sim(layers, in_channels, input_size):
                 steps.append(("batchnorm", dict(p), channels, channels, spatial))
         elif t == "dropout":
             steps.append(("dropout", dict(p), flat if flat is not None else channels, flat if flat is not None else channels, spatial if flat is None else None))
+        elif t == "dropout2d":
+            steps.append(("dropout2d", dict(p), flat if flat is not None else channels, flat if flat is not None else channels, spatial if flat is None else None))
     if flat is None:
         flat = channels * spatial * spatial
     return steps, channels, spatial, flat
@@ -66,16 +72,28 @@ def export_pytorch_code(layers, dataset: str = "mnist") -> str:
         if kind == "conv2d":
             f = int(p.get("filters", 32))
             k = int(p.get("kernel", 3))
-            lines.append(f"    nn.Conv2d({cin}, {f}, {k}, stride={int(p.get('stride', 1))}, padding={int(p.get('padding', 1))}),")
+            groups = int(p.get("groups", 1))
+            grp = f", groups={groups}" if groups > 1 else ""
+            lines.append(f"    nn.Conv2d({cin}, {f}, {k}, stride={int(p.get('stride', 1))}, padding={int(p.get('padding', 1))}{grp}),")
         elif kind == "activation":
-            kind_map = {"relu": "nn.ReLU()", "sigmoid": "nn.Sigmoid()", "tanh": "nn.Tanh()"}
-            lines.append(f"    {kind_map.get(str(p.get('kind', 'relu')).lower(), 'nn.ReLU()')},  # activation")
+            kind_map = {
+                "relu": "nn.ReLU()", "leaky_relu": "nn.LeakyReLU(0.1)", "elu": "nn.ELU()",
+                "selu": "nn.SELU()", "gelu": "nn.GELU()", "silu": "nn.SiLU()", "swish": "nn.SiLU()",
+                "mish": "nn.Mish()", "sigmoid": "nn.Sigmoid()", "tanh": "nn.Tanh()",
+                "softmax": "nn.Softmax(dim=1)", "hardtanh": "nn.Hardtanh()", "prelu": "nn.PReLU()",
+            }
+            act_kind = str(p.get("kind", "relu")).lower()
+            lines.append(f"    {kind_map.get(act_kind, 'nn.ReLU()')},  # {act_kind}")
         elif kind == "maxpool":
             lines.append(f"    nn.MaxPool2d({int(p.get('size', 2))}, stride={int(p.get('stride', 2))}),")
+        elif kind == "avgpool":
+            lines.append(f"    nn.AvgPool2d({int(p.get('size', 2))}, stride={int(p.get('stride', 2))}),")
         elif kind == "batchnorm":
             lines.append(f"    nn.BatchNorm1d({cin})," if flattened else f"    nn.BatchNorm2d({cin}),")
         elif kind == "dropout":
             lines.append(f"    nn.Dropout({float(p.get('rate', 0.3))}),")
+        elif kind == "dropout2d":
+            lines.append(f"    nn.Dropout2d({float(p.get('rate', 0.25))}),")
         elif kind == "flatten":
             lines.append("    nn.Flatten(),")
             flattened = True
@@ -134,17 +152,40 @@ def export_keras_code(layers, dataset: str = "mnist") -> str:
     for pos, (kind, p, cin, cout, _s) in enumerate(steps):
         if kind == "conv2d":
             pad = "same" if int(p.get("padding", 1)) >= 1 else "valid"
-            lines.append(f"    layers.Conv2D({int(p.get('filters', 32))}, {int(p.get('kernel', 3))}, strides={int(p.get('stride', 1))}, padding='{pad}', activation='relu'),")
+            groups = int(p.get("groups", 1))
+            grp = f", groups={groups}" if groups > 1 else ""
+            # No baked-in activation: CNNbuddy activations are explicit nodes, so the
+            # exported net must apply only the ones you placed — same semantics as PyTorch.
+            lines.append(f"    layers.Conv2D({int(p.get('filters', 32))}, {int(p.get('kernel', 3))}, strides={int(p.get('stride', 1))}, padding='{pad}'{grp}),")
         elif kind == "activation":
             act = str(p.get("kind", "relu")).lower()
-            if act in ("relu", "sigmoid", "tanh", "softmax"):
+            keras_plain = {"relu", "sigmoid", "tanh", "softmax", "selu", "gelu", "swish"}
+            if act == "leaky_relu":
+                lines.append("    layers.LeakyReLU(negative_slope=0.1),")
+            elif act == "elu":
+                lines.append("    layers.ELU(),")
+            elif act == "prelu":
+                lines.append("    layers.PReLU(),")
+            elif act == "silu":
+                lines.append("    layers.Activation('swish'),")
+            elif act == "mish":
+                lines.append("    layers.Activation('mish'),  # TF >= 2.13; else swap for a Lambda(tf.nn.mish)")
+            elif act == "hardtanh":
+                lines.append("    layers.Activation('hard_tanh'),")
+            elif act in keras_plain:
                 lines.append(f"    layers.Activation('{act}'),")
+            else:
+                lines.append(f"    # activation '{act}' not exported — add a Lambda layer if you need it")
         elif kind == "maxpool":
             lines.append(f"    layers.MaxPooling2D(pool_size={int(p.get('size', 2))}, strides={int(p.get('stride', 2))}),")
+        elif kind == "avgpool":
+            lines.append(f"    layers.AveragePooling2D(pool_size={int(p.get('size', 2))}, strides={int(p.get('stride', 2))}),")
         elif kind == "batchnorm":
             lines.append("    layers.BatchNormalization(),")
         elif kind == "dropout":
             lines.append(f"    layers.Dropout({float(p.get('rate', 0.3))}),")
+        elif kind == "dropout2d":
+            lines.append(f"    layers.SpatialDropout2D({float(p.get('rate', 0.25))}),")
         elif kind == "flatten":
             lines.append("    layers.Flatten(),")
             flattened = True

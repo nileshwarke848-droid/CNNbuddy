@@ -3,6 +3,28 @@ import torch
 import torch.nn as nn
 
 
+def _activation(kind: str):
+    table = {
+        "relu": nn.ReLU,
+        "leaky_relu": lambda: nn.LeakyReLU(0.1),
+        "elu": nn.ELU,
+        "selu": nn.SELU,
+        "gelu": nn.GELU,
+        "silu": nn.SiLU,
+        "swish": nn.SiLU,
+        "mish": nn.Mish,
+        "sigmoid": nn.Sigmoid,
+        "tanh": nn.Tanh,
+        "softmax": lambda: nn.Softmax(dim=1),
+        "hardtanh": nn.Hardtanh,
+        "prelu": nn.PReLU,
+    }
+    factory = table.get(kind)
+    if factory is None:
+        return nn.ReLU()
+    return factory()
+
+
 def build_model(layers: list, num_classes: int = 10, in_channels: int = 1, input_size: int = 28):
     """layers: list of dicts {type, params}"""
     modules = []
@@ -19,23 +41,22 @@ def build_model(layers: list, num_classes: int = 10, in_channels: int = 1, input
             k = int(p.get("kernel", 3))
             s = int(p.get("stride", 1))
             pad = int(p.get("padding", 1))
-            modules.append(nn.Conv2d(channels, out_ch, k, stride=s, padding=pad))
+            groups = int(p.get("groups", 1))
+            modules.append(nn.Conv2d(channels, out_ch, k, stride=s, padding=pad, groups=groups))
             channels = out_ch
             spatial = (spatial + 2 * pad - k) // s + 1
         elif t == "activation":
             kind = str(p.get("kind", "relu")).lower()
-            if kind == "relu":
-                modules.append(nn.ReLU())
-            elif kind == "sigmoid":
-                modules.append(nn.Sigmoid())
-            elif kind == "tanh":
-                modules.append(nn.Tanh())
-            elif kind == "softmax":
-                modules.append(nn.Softmax(dim=1))
+            modules.append(_activation(kind))
         elif t == "maxpool":
             size = int(p.get("size", 2))
             stride = int(p.get("stride", 2))
             modules.append(nn.MaxPool2d(size, stride=stride))
+            spatial = (spatial - size) // stride + 1
+        elif t == "avgpool":
+            size = int(p.get("size", 2))
+            stride = int(p.get("stride", 2))
+            modules.append(nn.AvgPool2d(size, stride=stride))
             spatial = (spatial - size) // stride + 1
         elif t == "batchnorm":
             if flat_size is not None:
@@ -44,6 +65,8 @@ def build_model(layers: list, num_classes: int = 10, in_channels: int = 1, input
                 modules.append(nn.BatchNorm2d(channels))
         elif t == "dropout":
             modules.append(nn.Dropout(float(p.get("rate", 0.3))))
+        elif t == "dropout2d":
+            modules.append(nn.Dropout2d(float(p.get("rate", 0.25))))
         elif t == "flatten":
             modules.append(nn.Flatten())
             flat_size = channels * spatial * spatial

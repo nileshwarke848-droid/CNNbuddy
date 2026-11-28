@@ -48,6 +48,18 @@ export function simulateShapes(layers: LayerNode[], meta: DatasetMeta): ShapeSte
       rec.inShape = `${spatial}×${spatial}×${channels}`
       rec.outShape = `${ns}×${ns}×${channels}`
       spatial = ns
+    } else if (layer.type === 'avgpool') {
+      const size = Number(p.size ?? 2), stride = Number(p.stride ?? 2)
+      const ns = Math.floor((spatial - size) / stride) + 1
+      rec.inShape = `${spatial}×${spatial}×${channels}`
+      rec.outShape = `${ns}×${ns}×${channels}`
+      spatial = ns
+    } else if (layer.type === 'dropout2d') {
+      rec.inShape = flat !== null ? String(flat) : `${spatial}×${spatial}×${channels}`
+      rec.outShape = rec.inShape
+    } else if (layer.type === 'start' || layer.type === 'end' || layer.type === 'note') {
+      rec.inShape = '·'
+      rec.outShape = '·'
     } else if (layer.type === 'batchnorm') {
       rec.inShape = spatial > 0 ? `${spatial}×${spatial}×${channels}` : String(flat ?? 0)
       rec.outShape = rec.inShape

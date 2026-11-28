@@ -25,6 +25,16 @@ def simulate_shapes(layers, in_channels=1, input_size=28):
             ns = (spatial - size) // stride + 1
             rec.update(inShape=f"{spatial}×{spatial}×{channels}", outShape=f"{ns}×{ns}×{channels}")
             spatial = ns
+        elif t == "avgpool":
+            size, stride = int(p.get("size", 2)), int(p.get("stride", 2))
+            ns = (spatial - size) // stride + 1
+            rec.update(inShape=f"{spatial}×{spatial}×{channels}", outShape=f"{ns}×{ns}×{channels}")
+            spatial = ns
+        elif t == "dropout2d":
+            rec.update(inShape=(f"{spatial}×{spatial}×{channels}" if flat is None else str(flat)),
+                       outShape=(f"{spatial}×{spatial}×{channels}" if flat is None else str(flat)))
+        elif t in ("start", "end", "note"):
+            rec.update(inShape="·", outShape="·")
         elif t == "batchnorm":
             rec.update(inShape=f"{spatial}×{spatial}×{channels}", outShape=f"{spatial}×{spatial}×{channels}")
         elif t == "dropout":
@@ -54,7 +64,7 @@ def final_linear_size(layers, in_channels=1, input_size=28):
             k, s, pad = int(p.get("kernel", 3)), int(p.get("stride", 1)), int(p.get("padding", 1))
             channels = int(p.get("filters", 32))
             spatial = (spatial + 2 * pad - k) // s + 1
-        elif t == "maxpool":
+        elif t in ("maxpool", "avgpool"):
             size, stride = int(p.get("size", 2)), int(p.get("stride", 2))
             spatial = (spatial - size) // stride + 1
         elif t == "flatten":

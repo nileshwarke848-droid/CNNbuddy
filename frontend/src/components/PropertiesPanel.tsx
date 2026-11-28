@@ -7,15 +7,30 @@ interface Props {
   onMove: (id: string, dir: -1 | 1) => void
 }
 
+const ACTIVATIONS: { value: string; label: string }[] = [
+  { value: 'relu', label: 'ReLU (most common)' },
+  { value: 'leaky_relu', label: 'Leaky ReLU' },
+  { value: 'elu', label: 'ELU' },
+  { value: 'selu', label: 'SELU (self-normalizing)' },
+  { value: 'gelu', label: 'GELU (Transformer)' },
+  { value: 'silu', label: 'Swish / SiLU' },
+  { value: 'mish', label: 'Mish' },
+  { value: 'sigmoid', label: 'Sigmoid' },
+  { value: 'tanh', label: 'Tanh' },
+  { value: 'softmax', label: 'Softmax' },
+  { value: 'hardtanh', label: 'Hard Tanh' },
+  { value: 'prelu', label: 'PReLU (learnable)' },
+]
+
 export default function PropertiesPanel({ layer, onUpdate, onDelete, onMove }: Props) {
   if (!layer) {
     return (
       <div className="panel">
         <h3>⚙️ Properties</h3>
-        <p className="hint">Click a layer on the canvas to edit its settings here.</p>
+        <p className="hint">Click a block on the canvas to edit its settings here.</p>
         <div className="empty">
           <div style={{ fontSize: 32 }}>👆</div>
-          <p>No layer selected</p>
+          <p>No block selected</p>
         </div>
       </div>
     )
@@ -25,6 +40,7 @@ export default function PropertiesPanel({ layer, onUpdate, onDelete, onMove }: P
   const p = layer.params
 
   const set = (k: string, v: number | string) => onUpdate(layer.id, { ...p, [k]: v })
+  const isMarker = layer.type === 'start' || layer.type === 'end' || layer.type === 'note'
 
   return (
     <div className="panel">
@@ -53,23 +69,23 @@ export default function PropertiesPanel({ layer, onUpdate, onDelete, onMove }: P
           <label>Padding
             <input type="number" value={Number(p.padding)} onChange={(e) => set('padding', Number(e.target.value))} />
           </label>
+          <label>Groups <span className="hint">(groups = filters → depthwise, the MobileNet trick)</span>
+            <input type="number" min={1} value={Number(p.groups ?? 1)} onChange={(e) => set('groups', Number(e.target.value))} />
+          </label>
         </>
       )}
 
       {layer.type === 'activation' && (
         <label>Kind
           <select value={String(p.kind)} onChange={(e) => set('kind', e.target.value)}>
-            <option value="relu">ReLU (most common)</option>
-            <option value="sigmoid">Sigmoid</option>
-            <option value="tanh">Tanh</option>
-            <option value="softmax">Softmax</option>
+            {ACTIVATIONS.map((a) => <option key={a.value} value={a.value}>{a.label}</option>)}
           </select>
         </label>
       )}
 
-      {layer.type === 'maxpool' && (
+      {(layer.type === 'maxpool' || layer.type === 'avgpool') && (
         <>
-          <label>Pool size
+          <label>{layer.type === 'maxpool' ? 'Pool' : 'Average'} size
             <input type="number" value={Number(p.size)} onChange={(e) => set('size', Number(e.target.value))} />
           </label>
           <label>Stride
@@ -84,14 +100,38 @@ export default function PropertiesPanel({ layer, onUpdate, onDelete, onMove }: P
         </label>
       )}
 
+      {layer.type === 'dropout2d' && (
+        <label>Drop whole feature maps (0.0 – 0.9)
+          <input type="number" step="0.05" min="0" max="0.9" value={Number(p.rate)} onChange={(e) => set('rate', Number(e.target.value))} />
+        </label>
+      )}
+
       {layer.type === 'dense' && (
         <label>Units (neurons)
           <input type="number" value={Number(p.units)} onChange={(e) => set('units', Number(e.target.value))} />
         </label>
       )}
 
-      {(layer.type === 'batchnorm' || layer.type === 'flatten') && (
+      {layer.type === 'note' && (
+        <label>Note text
+          <input type="text" value={String(p.text ?? '')} onChange={(e) => set('text', e.target.value)} />
+        </label>
+      )}
+
+      {layer.type === 'batchnorm' && (
         <p className="hint">No settings needed — this layer just works. ✅</p>
+      )}
+
+      {layer.type === 'flatten' && (
+        <p className="hint">No settings — unrolls the 2D grid of features into one list. ✅</p>
+      )}
+
+      {(layer.type === 'start' || layer.type === 'end') && (
+        <p className="hint">A {layer.type === 'start' ? 'green entry' : 'finish'} marker. It shows where data enters and leaves — it is not trained and appears in no calculations. ✅</p>
+      )}
+
+      {isMarker && (
+        <p className="hint">Showing on the canvas only — markers are skipped during training and export.</p>
       )}
     </div>
   )
