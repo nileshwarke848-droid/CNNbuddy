@@ -21,6 +21,11 @@ install.bat         :: Windows (double-click, or run in Command Prompt)
 start.bat           :: Windows
 ```
 
+### macOS — one click 🖱️
+Double-click **`CNNbuddy.app`** in the cloned folder. First click offers to install everything (a Terminal window shows the progress), then opens your browser automatically; later clicks just start CNNbuddy. The Terminal window doubles as the server log — Ctrl+C there stops it.
+> Downloaded the repo as a ZIP via a browser (instead of `git clone`)? macOS may say it "cannot check" the app: right-click it → **Open** → **Open**, once. That's Gatekeeper, not a problem with the app. `git clone` avoids the warning entirely.
+> The app is a launcher for the repo — keep it inside the CNNbuddy folder. Everything it does is visible in `CNNbuddy.app/Contents/MacOS/cnnbuddy` (plain bash, no secrets).
+
 Then open **http://localhost:8000** — that's the whole app. One install, one port, no accounts.
 
 **Requirements:** Python 3.9+ and Node 18+ (the installer checks and tells you what's missing). The heavy lifting is PyTorch's **CPU build (~200 MB, one-time)** — this repo deliberately does **not** pull CUDA libraries, TensorFlow, Docker images, or cloud anything.
