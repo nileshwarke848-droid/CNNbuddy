@@ -9,7 +9,7 @@ export default function LayerPalette({ onAdd }: Props) {
   return (
     <div className="panel">
       <h3>🧱 Layers</h3>
-      <p className="hint">Click to add to your model. Drag to reorder on the canvas.</p>
+      <p className="hint">Click to add to your model. Use ↑ ↓ in Properties to reorder.</p>
       <div className="palette">
         {types.map((t) => {
           const m = LAYER_META[t]
