@@ -1,46 +1,85 @@
 # CNNbuddy 🧠
 
-> Build AI / CNNs visually — drag & drop layers, no coding needed. Trains locally with PyTorch. Exports to Keras/TensorFlow. Your data never leaves your PC.
+> **Build CNNs visually — no code needed.** Drag layers onto a canvas, train on your own PC, then take what you made anywhere: a CNN, a classifier, or **your own AI chatbot/agent you designed yourself**. Your data never leaves your machine.
 
-**Status:** v1.0 — full-stack MVP (visual builder + local training + your own datasets + in-app Guide & FAQ)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-## Quick Start
+## Install it (2 commands)
 
-### 1) Frontend (the app you see)
 ```bash
-cd frontend
-npm install
-npm run dev        # http://localhost:5173
+git clone https://github.com/nileshwarke848-droid/CNNbuddy.git
+cd CNNbuddy
+./install.sh        # macOS / Linux
 ```
 
-### 2) Backend (the PyTorch engine)
-```bash
-cd backend
-pip install -r requirements.txt
-python main.py     # http://localhost:8000
+```bat
+install.bat         :: Windows (double-click, or run in Command Prompt)
 ```
 
-> The UI also runs in **demo mode** without the backend (simulated training) — but start the backend for real PyTorch training. Built-in datasets download automatically on first use (needs internet).
+```bash
+./start.sh          # macOS / Linux
+start.bat           :: Windows
+```
+
+Then open **http://localhost:8000** — that's the whole app. One install, one port, no accounts.
+
+**Requirements:** Python 3.9+ and Node 18+ (the installer checks and tells you what's missing). The heavy lifting is PyTorch's **CPU build (~200 MB, one-time)** — this repo deliberately does **not** pull CUDA libraries, TensorFlow, Docker images, or cloud anything.
+
+> First install takes a few minutes (downloading PyTorch + building the web app). It's a one-time cost and it's honest: everything afterwards runs on your PC, offline, for free.
+
+### What install.sh does
+1. Creates a Python virtualenv in `backend/.venv` and installs **CPU-only PyTorch** + the FastAPI backend.
+2. Installs npm dependencies and **builds the frontend** to static files.
+3. Smoke-tests the pre-made architectures on *your* machine (1 epoch on a tiny synthetic dataset — adds the ✓ badges in the Combiner; skip with `CNNbuddy_SKIP_BENCH=1`).
+4. `./start.sh` then serves app **and** API from one process on port 8000.
 
 ## What you can do
-- 🧱 **Visual builder** — Conv2D, Activation, MaxPool, BatchNorm, Dropout, Flatten, Dense. Click a layer to edit it, ▲▼ to reorder, canvas shows your model live.
-- 📊 **Local training** — CPU or GPU auto-detected. Sliders for epochs / batch size / learning rate / optimizer. Live loss & accuracy graphs.
-- 📁 **Datasets** — built-in MNIST, Fashion-MNIST, CIFAR-10 (one click) + **your own files**:
-  - 📦 Images ZIP or 🗂️ image folder — one subfolder per class (`cats/`, `dogs/` …). Classes auto-detected, 80/20 train/test split.
-  - 📄 CSV — header row, label in the last column. Trains a compact MLP on the numeric features.
-  - Everything is stored locally in `backend/data/` and never leaves your machine.
-- 💾 **Projects** — autosaves in the browser, or Save/Load as `.cnnbuddy.json`.
-- 📤 **Export** — PyTorch `.py` and Keras/TensorFlow `.py`, ready to run anywhere.
-- 📖 **Guide & ❓ FAQ** — built into the app (served by the backend, with offline fallback). Plain-language explanations of every layer, step-by-step tutorial, and troubleshooting for when training goes wrong.
+
+- 🎨 **CNN Maker** — a live diagram of your network. Real tensor shapes flow through each block (`28×28×32 → 14×14×32`), learned filters appear as thumbnails after training. Undo/redo (`Ctrl/Cmd+Z`), `Ctrl/Cmd+K` command palette, 100+ tools & pre-made blocks (Conv, BatchNorm, ResNet skip blocks, MobileNet-style depthwise, VGG…).
+- 🧬 **Combiner** — snap pre-made architectures together into one new model. ✓ marks architectures that passed a measured smoke test on this machine.
+- 🧱 **Layers Editor** — reorder, duplicate, retune every layer precisely; save to **My Models** with automatic versioning (v1, v2, v3…) and a **what-changed diff** between versions.
+- 📊 **Local training** — MNIST / Fashion-MNIST / CIFAR-10 in one click, or **your own files**: image ZIP/folder (one subfolder per class) or CSV (label in the last column). Built-in extras: **🩺 dataset health check** (corrupt files, class imbalance, size gaps), **🔄 augmentation**, **⏯ resume from saved weights**, and a **plain-English verdict** after every run ("memorizing vs learning", plateau, overfitting — in human words).
+- 🔥 **Grad-CAM** — see *which pixels* drove the CNN's decision, right in the app. Needs trained weights + a conv layer.
+- 🤖 **My Agent** — the no-coder's path to their own AI: design a chatbot's personality in plain English, pick a brain (your OpenAI key — stays in your browser — or a **free local model via Ollama**), give it skills (knows CNNs, sees your canvas, can trigger training), chat with it **inside CNNbuddy**… then **download it as a single `my_agent.py`** — zero dependencies, Python 3 only, runs anywhere. *CNNbuddy + ChatGPT (or Ollama) → your own AI agent.*
+- 🎮 **Game Lab** — watch a CNN learn to play Star Catcher from raw pixels (deep Q-learning, no rules). Checkpoints resume across sessions.
+- 💾 **Exports** — runnable **PyTorch** / **Keras** code (real tensor dims), `.pt` weights download, `.cnnbuddy.json` project files.
+- 📖 **Guide** & ❓ **FAQ** — every layer explained in plain words, for people who've never trained anything.
+
+## Honest limitations
+- Built-in datasets need internet **once** (first download); afterwards everything is local. Demo mode (no backend) simulates training so you can explore the UI offline.
+- The Game Lab desktop bridge is **experimental and unverified on real desktops** — it needs `CNNbuddy_ALLOW_DESKTOP=1`, `mss`, `pyautogui` and your explicit opt-in. The built-in game is the supported path.
+- Pre-trained Star Catcher weights aren't bundled; give it ~150 episodes (≈2 min CPU) for decent play.
+- Grad-CAM ships attention maps, not causation — a hint, not a proof.
+- Exported code assumes standard input sizes (MNIST/Fashion 28², CIFAR 32², custom images 64²). Keras export covers the sequential subset — residual/branching blocks are refused with a clear message rather than emitted broken.
+- The ✓ preset badges are 1-epoch **smoke tests on a synthetic toy dataset** — they prove "builds & trains", not leaderboard accuracy.
 
 ## Architecture
-- `frontend/` — React + TypeScript + React Flow canvas (Vite)
-- `backend/` — FastAPI + PyTorch; streams training progress as NDJSON
+- `frontend/` — React + TypeScript + React Flow, custom cream theme; built to `frontend/dist` and served by the backend
+- `backend/` — FastAPI + PyTorch; training streams NDJSON; the whole app runs from one process on `:8000`
+- `scripts/` — `make_toy_dataset.py` (deterministic synthetic set), `benchmark_presets.py` (1-epoch smoke test of every preset)
+- No database, no telemetry, no accounts, no cloud. State lives in your browser + `backend/data/` (gitignored).
+
+## Manual setup (if you prefer not to use the scripts)
+```bash
+# backend
+python3 -m venv backend/.venv && source backend/.venv/bin/activate   # Windows: backend\.venv\Scripts\activate
+pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.4.1" "torchvision>=0.19.1"   # CPU-only
+pip install -r backend/requirements.txt
+python backend/main.py          # serves API (and the built app, if present) on :8000
+
+# frontend
+cd frontend
+npm ci
+npm run build                   # production build; ./start.sh serves this on :8000
+npm run dev                     # OR: dev mode with hot reload on :5173 (proxies /api → :8000)
+```
 
 ## Roadmap
 - [x] Phase 1: Visual builder + local training + custom datasets + Guide/FAQ
-- [ ] Phase 2: Groups + peer-to-peer compute sharing
-- [ ] Phase 3: More layers, templates, desktop packaging (Tauri)
+- [x] Phase 1.1: CNN Inspector (weights on canvas) + Game Lab (RL) + export fixes
+- [x] Phase 1.2: One-command install (`./install.sh` / `install.bat`), single-port run, My Agent (no-code custom AI), ResNet blocks, Grad-CAM, dataset health, undo/redo, command palette, run verdicts, model versioning & diffs
+- [ ] Phase 2: Groups + peer-to-peer compute sharing; desktop packaging (Tauri); verified desktop-game bridge
+- [ ] Phase 3: More layers, templates, model hub
 
 See [PLAN.md](./PLAN.md) for the full plan.
 

@@ -1,9 +1,13 @@
 """Training loop — streams epoch results as JSON lines."""
 import json
+import os
 import torch
 import torch.nn as nn
 from .model import build_model
 from .datasets import get_builtin, get_custom, get_csv
+
+MODEL_DIR = os.path.join(os.path.dirname(__file__), "..", "data")
+MODEL_PATH = os.path.join(MODEL_DIR, "model.pt")
 
 
 def build_mlp(in_features: int, num_classes: int):
@@ -16,18 +20,32 @@ def build_mlp(in_features: int, num_classes: int):
 
 def train_stream(layers: list, settings: dict):
     dataset = settings.get("dataset", "mnist")
-    epochs = int(settings.get("epochs", 5))
-    batch_size = int(settings.get("batchSize", 32))
-    lr = float(settings.get("learningRate", 0.001))
+    try:
+        epochs = int(settings.get("epochs", 5))
+        batch_size = int(settings.get("batchSize", 32))
+        lr = float(settings.get("learningRate", 0.001))
+    except (TypeError, ValueError):
+        yield json.dumps({"type": "error", "message": "Training settings aren't numbers — epochs, batch size and learning rate must be numeric. Check the values in the Train panel."}) + "\n"
+        return
     opt_name = settings.get("optimizer", "adam")
+    resume = bool(settings.get("resume", False))
+    augment = bool(settings.get("augment", False))
+    if epochs < 1:
+        yield json.dumps({"type": "error", "message": "Epochs must be at least 1 — set it to something like 5 and press Train again."}) + "\n"
+        return
+    if epochs > 1000:
+        yield json.dumps({"type": "log", "message": f"Epochs {epochs} is a lot — clamped to 1000 so the run can't starve your PC."}) + "\n"
+        epochs = 1000
+    batch_size = min(max(batch_size, 1), 512)
+    lr = min(max(lr, 1e-7), 1.0)
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    yield json.dumps({"type": "log", "message": f"Using device: {device}"})
+    yield json.dumps({"type": "log", "message": f"Using device: {device}"}) + "\n"
 
     try:
         if dataset.startswith("custom:"):
             name = dataset.split(":", 1)[1]
-            train_loader, test_loader, num_classes, in_channels, input_size = get_custom(name, batch_size)
+            train_loader, test_loader, num_classes, in_channels, input_size = get_custom(name, batch_size, augment=augment)
             is_csv = False
         elif dataset.startswith("csv:"):
             name = dataset.split(":", 1)[1]
@@ -37,26 +55,49 @@ def train_stream(layers: list, settings: dict):
             train_loader, test_loader, num_classes, in_channels, input_size = get_builtin(dataset, batch_size)
             is_csv = False
     except Exception as e:
-        yield json.dumps({"type": "error", "message": f"Dataset error: {e}"})
+        yield json.dumps({"type": "error", "message": f"Dataset error: {e}"}) + "\n"
         return
 
-    if is_csv:
-        model = build_mlp(in_features=in_channels, num_classes=num_classes).to(device)
-        yield json.dumps({"type": "log", "message": f"CSV mode: training a compact MLP on {in_channels} numeric features (CNNs are built for images). The canvas layout is ignored for CSVs."})
-    else:
-        model = build_model(layers, num_classes=num_classes, in_channels=in_channels, input_size=input_size).to(device)
-    yield json.dumps({"type": "log", "message": f"Model built: {sum(p.numel() for p in model.parameters()):,} parameters"})
+    try:
+        model = None
+        if is_csv:
+            model = build_mlp(in_features=in_channels, num_classes=num_classes).to(device)
+            yield json.dumps({"type": "log", "message": f"CSV mode: training a compact MLP on {in_channels} numeric features (CNNs are built for images). The canvas layout is ignored for CSVs."}) + "\n"
+        else:
+            model = build_model(layers, num_classes=num_classes, in_channels=in_channels, input_size=input_size).to(device)
+    except Exception as e:
+        yield json.dumps({"type": "error", "message": f"Could not build the model: {e}"}) + "\n"
+        return
+    if resume and not is_csv:
+        if not os.path.isfile(MODEL_PATH):
+            yield json.dumps({"type": "log", "message": "Resume requested, but no saved weights exist yet — training from scratch."}) + "\n"
+        else:
+            try:
+                sd = torch.load(MODEL_PATH, map_location=device, weights_only=True)
+                model.load_state_dict(sd, strict=True)
+                yield json.dumps({"type": "log", "message": "Resumed from your saved weights — training continues where it left off."}) + "\n"
+            except Exception:
+                yield json.dumps({"type": "error", "message": "Saved weights don't match this architecture. Untick 'Resume' to train from scratch, or restore the exact same layers."}) + "\n"
+                return
+    yield json.dumps({"type": "log", "message": f"Model built: {sum(p.numel() for p in model.parameters()):,} parameters"}) + "\n"
 
     criterion = nn.CrossEntropyLoss()
     optimizer = torch.optim.Adam(model.parameters(), lr=lr) if opt_name == "adam" else torch.optim.SGD(model.parameters(), lr=lr)
 
+    has_bn = any(isinstance(m, (nn.BatchNorm1d, nn.BatchNorm2d)) for m in model.modules())
+    singles_skipped = 0
     val_acc = 0.0
-    for epoch in range(1, epochs + 1):
+    try:
+      for epoch in range(1, epochs + 1):
         model.train()
         running_loss = 0.0
         correct = 0
         total = 0
         for inputs, labels in train_loader:
+            if inputs.size(0) == 1 and has_bn:
+                # BatchNorm cannot compute batch statistics from a single sample
+                singles_skipped += 1
+                continue
             inputs, labels = inputs.to(device), labels.to(device)
             optimizer.zero_grad()
             outputs = model(inputs)
@@ -68,7 +109,7 @@ def train_stream(layers: list, settings: dict):
             total += labels.size(0)
 
         if total == 0:
-            yield json.dumps({"type": "error", "message": "Dataset produced no batches. Check the file format."})
+            yield json.dumps({"type": "error", "message": "Dataset produced no batches. Check the file format."}) + "\n"
             return
 
         train_loss = running_loss / total
@@ -93,6 +134,18 @@ def train_stream(layers: list, settings: dict):
                 "accuracy": round(float(train_acc), 4),
                 "valAccuracy": round(float(val_acc), 4),
             }
-        })
+        }) + "\n"
 
-    yield json.dumps({"type": "done", "accuracy": round(float(val_acc), 4)})
+    except Exception as e:
+        yield json.dumps({"type": "error", "message": f"Training stopped: {e}"}) + "\n"
+        return
+
+    if singles_skipped:
+        yield json.dumps({"type": "log", "message": f"Note: skipped {singles_skipped} single-sample batch(es) — BatchNorm needs at least 2 samples per batch."}) + "\n"
+
+    if is_csv:
+        yield json.dumps({"type": "done", "accuracy": round(float(val_acc), 4), "saved": False}) + "\n"
+    else:
+        os.makedirs(MODEL_DIR, exist_ok=True)
+        torch.save(model.state_dict(), MODEL_PATH)
+        yield json.dumps({"type": "done", "accuracy": round(float(val_acc), 4), "saved": MODEL_PATH}) + "\n"

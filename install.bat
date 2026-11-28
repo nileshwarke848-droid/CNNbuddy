@@ -1,0 +1,85 @@
+@echo off
+REM CNNbuddy — one-shot installer for Windows.
+REM   git clone https://github.com/nileshwarke848-droid/CNNbuddy.git
+REM   cd CNNbuddy
+REM   install.bat
+REM Then: start.bat  (opens http://localhost:8000)
+setlocal EnableExtensions
+cd /d "%~dp0"
+
+echo.
+echo ==========================================================
+echo  CNNbuddy installer - visual CNN builder, runs on this PC
+echo ==========================================================
+echo.
+
+where python >nul 2>&1 || goto :nopython
+python --version
+where node >nul 2>&1 || goto :nonode
+node --version
+where npm >nul 2>&1 || goto :nonode
+echo [ok] Python and Node found
+
+echo.
+echo [1/4] Creating the engine (one-time, CPU-only PyTorch ~200 MB)...
+python -m venv backend\.venv || goto :error
+backend\.venv\Scripts\python.exe -m pip install --upgrade pip --quiet
+backend\.venv\Scripts\pip.exe install --quiet --index-url https://download.pytorch.org/whl/cpu "torch>=2.4.1" "torchvision>=0.19.1" || goto :error
+backend\.venv\Scripts\pip.exe install --quiet -r backend\requirements.txt || goto :error
+echo [ok] Backend ready
+
+echo.
+echo [2/4] Building the web app...
+cd frontend
+call npm ci --no-audit --no-fund
+if errorlevel 1 call npm install --no-audit --no-fund
+call npm run build || goto :error
+cd ..
+echo [ok] Web app built
+
+echo.
+echo [3/4] Preparing the tiny synthetic demo dataset...
+backend\.venv\Scripts\python.exe scripts\make_toy_dataset.py
+
+echo.
+echo [4/4] Optional smoke test of pre-made architectures (~1 min)...
+if /I "%CNNbuddy_SKIP_BENCH%"=="1" (
+  echo [skip] CNNbuddy_SKIP_BENCH=1
+) else (
+  start "cnnbuddy-smoketest" /min backend\.venv\Scripts\python.exe backend\main.py
+  timeout /t 6 /nobreak >nul
+  backend\.venv\Scripts\python.exe scripts\benchmark_presets.py || echo [warn] benchmark skipped - fine, the Combiner just hides the checkmarks
+  taskkill /fi "WINDOWTITLE eq cnnbuddy-smoketest" /f >nul 2>&1
+)
+
+echo.
+echo ==========================================================
+echo  DONE. CNNbuddy is installed.
+echo.
+echo  Run it:    start.bat
+echo  Then open: http://localhost:8000
+echo.
+echo  Everything stays on this PC - your data never leaves it.
+echo ==========================================================
+echo.
+pause
+exit /b 0
+
+:nopython
+echo.
+echo [ERROR] Python not found. Install Python 3.9+ from https://www.python.org/downloads/
+echo         IMPORTANT: tick "Add python.exe to PATH" in the installer.
+pause
+exit /b 1
+
+:nonode
+echo.
+echo [ERROR] Node.js not found. Install the LTS from https://nodejs.org/ (green button).
+pause
+exit /b 1
+
+:error
+echo.
+echo [ERROR] Something failed above. Re-running install.bat is safe (it never deletes your data).
+pause
+exit /b 1

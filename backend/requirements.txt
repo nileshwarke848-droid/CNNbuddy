@@ -1,7 +1,14 @@
-fastapi==0.115.0
-uvicorn==0.30.6
-torch==2.4.1
-torchvision==0.19.1
-numpy==1.26.4
-pydantic==2.9.2
-python-multipart==0.0.9
+# Tested versions (this app is developed against these): fastapi 0.165.0, uvicorn 0.54.0,
+# torch 2.15.0, torchvision 0.29.2, numpy 2.4.6, pydantic 2.x, python-multipart 0.0.34, Pillow 13.0.0.
+# Minimums are kept permissive so the app installs on a wide range of machines.
+fastapi>=0.115.0
+uvicorn>=0.30.6
+torch>=2.4.1
+torchvision>=0.19.1
+numpy>=1.26.4
+pydantic>=2.9.2
+python-multipart>=0.0.9
+Pillow>=10.0.0
+# Tip: for the smallest install (CPU-only, ~200 MB instead of ~3 GB of CUDA wheels):
+#   pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.4.1" "torchvision>=0.19.1"
+# (./install.sh does this for you)

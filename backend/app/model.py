@@ -3,6 +3,52 @@ import torch
 import torch.nn as nn
 
 
+def _activation(kind: str):
+    table = {
+        "relu": nn.ReLU,
+        "leaky_relu": lambda: nn.LeakyReLU(0.1),
+        "elu": nn.ELU,
+        "selu": nn.SELU,
+        "gelu": nn.GELU,
+        "silu": nn.SiLU,
+        "swish": nn.SiLU,
+        "mish": nn.Mish,
+        "sigmoid": nn.Sigmoid,
+        "tanh": nn.Tanh,
+        "softmax": lambda: nn.Softmax(dim=1),
+        "hardtanh": nn.Hardtanh,
+        "prelu": nn.PReLU,
+    }
+    factory = table.get(kind)
+    if factory is None:
+        return nn.ReLU()
+    return factory()
+
+
+class ResidualBlock(nn.Module):
+    """Basic ResNet block: two 3×3 convs + identity (or 1×1) skip connection."""
+
+    def __init__(self, cin: int, filters: int, stride: int = 1):
+        super().__init__()
+        self.conv1 = nn.Conv2d(cin, filters, 3, stride=stride, padding=1, bias=False)
+        self.bn1 = nn.BatchNorm2d(filters)
+        self.conv2 = nn.Conv2d(filters, filters, 3, stride=1, padding=1, bias=False)
+        self.bn2 = nn.BatchNorm2d(filters)
+        self.relu = nn.ReLU()
+        self.downsample = None
+        if stride != 1 or cin != filters:
+            self.downsample = nn.Sequential(
+                nn.Conv2d(cin, filters, 1, stride=stride, bias=False),
+                nn.BatchNorm2d(filters),
+            )
+
+    def forward(self, x):
+        identity = self.downsample(x) if self.downsample is not None else x
+        out = self.relu(self.bn1(self.conv1(x)))
+        out = self.bn2(self.conv2(out))
+        return self.relu(out + identity)
+
+
 def build_model(layers: list, num_classes: int = 10, in_channels: int = 1, input_size: int = 28):
     """layers: list of dicts {type, params}"""
     modules = []
@@ -19,28 +65,42 @@ def build_model(layers: list, num_classes: int = 10, in_channels: int = 1, input
             k = int(p.get("kernel", 3))
             s = int(p.get("stride", 1))
             pad = int(p.get("padding", 1))
-            modules.append(nn.Conv2d(channels, out_ch, k, stride=s, padding=pad))
+            groups = int(p.get("groups", 1))
+            if groups > 1 and channels % groups != 0:
+                raise ValueError(
+                    f"Grouped/depthwise conv needs input channels ({channels}) divisible by groups ({groups}). "
+                    f"Add a Pointwise (1x1) conv first to expand channels, or lower groups to a divisor of {channels}.")
+            modules.append(nn.Conv2d(channels, out_ch, k, stride=s, padding=pad, groups=groups))
             channels = out_ch
             spatial = (spatial + 2 * pad - k) // s + 1
         elif t == "activation":
             kind = str(p.get("kind", "relu")).lower()
-            if kind == "relu":
-                modules.append(nn.ReLU())
-            elif kind == "sigmoid":
-                modules.append(nn.Sigmoid())
-            elif kind == "tanh":
-                modules.append(nn.Tanh())
-            elif kind == "softmax":
-                modules.append(nn.Softmax(dim=1))
+            modules.append(_activation(kind))
         elif t == "maxpool":
             size = int(p.get("size", 2))
             stride = int(p.get("stride", 2))
             modules.append(nn.MaxPool2d(size, stride=stride))
             spatial = (spatial - size) // stride + 1
+        elif t == "avgpool":
+            size = int(p.get("size", 2))
+            stride = int(p.get("stride", 2))
+            modules.append(nn.AvgPool2d(size, stride=stride))
+            spatial = (spatial - size) // stride + 1
+        elif t == "resblock":
+            f = int(p.get("filters", 32))
+            stride = int(p.get("stride", 1))
+            modules.append(ResidualBlock(channels, f, stride))
+            channels = f
+            spatial = (spatial - 1) // stride + 1
         elif t == "batchnorm":
-            modules.append(nn.BatchNorm2d(channels))
+            if flat_size is not None:
+                modules.append(nn.BatchNorm1d(flat_size))
+            else:
+                modules.append(nn.BatchNorm2d(channels))
         elif t == "dropout":
             modules.append(nn.Dropout(float(p.get("rate", 0.3))))
+        elif t == "dropout2d":
+            modules.append(nn.Dropout2d(float(p.get("rate", 0.25))))
         elif t == "flatten":
             modules.append(nn.Flatten())
             flat_size = channels * spatial * spatial

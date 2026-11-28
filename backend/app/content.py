@@ -17,6 +17,12 @@ GUIDE = {
         {"icon": "🧻", "name": "Flatten", "plain": "Unrolls the 2D grid of features into one long list, so the Dense layers can consume it.", "tip": "You need exactly one Flatten between the conv stack and the dense stack."},
         {"icon": "🧠", "name": "Dense", "plain": "The decision maker. Looks at everything the previous layers found and makes the final classification (digit? shirt? car?).", "tip": "Last layer should have as many units as you have classes (e.g. 10 for MNIST)."},
     ],
+    "gamelab": [
+        {"icon": "🎮", "title": "What the Game Lab is", "body": "A practice arena where a small CNN learns to play Star Catcher from pixels alone. No labeled data — it earns points for catching stars and is punished for missing. This is reinforcement learning."},
+        {"icon": "▶️", "title": "How to run it", "body": "Open Game Lab in the sidebar, pick the number of episodes (start with 250) and press Start Training. It runs in the background — you can keep editing your CNN or train a classifier while it plays."},
+        {"icon": "📈", "title": "What to watch", "body": "Average reward over the last 20 episodes (it climbs as the CNN learns), epsilon (how exploratory it is — falls over time), and the star-catch frames. Checkpoints save automatically to your PC."},
+        {"icon": "📦", "title": "When it plays well", "body": "Export the trained policy as PyTorch or Keras/TensorFlow code and use it anywhere. The experimental desktop bridge (off by default, needs CNNbuddy_ALLOW_DESKTOP=1) can let it see and control a real desktop window."},
+    ],
     "troubleshooting": [
         {"problem": "Loss is not going down", "fix": "Lower the learning rate (try 0.0001), or check your dataset actually has labels. Huge learning rates make training diverge."},
         {"problem": "Accuracy jumps around wildly", "fix": "Add a BatchNorm layer after Conv2D, and reduce the learning rate."},
@@ -38,13 +44,15 @@ FAQ = [
     {"q": "What can I export?", "a": "PyTorch: a ready-to-run .py you can train and fine-tune anywhere. Keras/TensorFlow: the same architecture for the Keras ecosystem. Your model definition always travels with you — no lock-in."},
     {"q": "Can I train on my own CSV spreadsheet?", "a": "Yes. Upload a CSV where the last column is the label you want to predict. CNNbuddy trains a simple multilayer network on the numeric features (CNNs are designed for images)."},
     {"q": "What's the difference between the built-in datasets?", "a": "MNIST: 70,000 grayscale handwritten digits, easiest start. Fashion-MNIST: same size, clothes photos. CIFAR-10: 60,000 color photos (animals & vehicles) — the real test."},
+    {"q": "What is the Game Lab?", "a": "A practice arena where a CNN learns to play Star Catcher from pixels alone — no hand-written rules, no labeled data, just points for catching and punishment for missing. It trains in the background and keeps improving while you sleep; checkpoints save to your PC."},
+    {"q": "How do I see the actual CNN — not just a list?", "a": "Switch to the Canvas. Each block is a live view of the network: what it does, the tensor shape flowing through (e.g. 28×28×32 → 14×14×32), and once you train, its real learned filters shown as thumbnails right on the canvas, plus the live parameter count up top."},
     {"q": "What is Groups / shared compute?", "a": "Coming in Phase 2: teammates form a group, combine their GPUs, and train one model together — peer to peer, without uploading data to anyone."},
     {"q": "Something broke / it crashed. What now?", "a": "Check the terminal where the backend runs — Python prints the exact error there. Most issues on first run are a missing dependency (pip install -r requirements.txt) or port 8000 already in use."},
 ]
 
 ABOUT = {
     "name": "CNNbuddy",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "tagline": "Build AI / CNNs visually — no coding needed.",
     "stack": ["React + TypeScript", "React Flow canvas", "FastAPI + PyTorch", "Local-only, privacy-first"],
     "license": "MIT",

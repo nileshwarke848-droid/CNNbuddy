@@ -11,8 +11,8 @@ export default function FaqView({ items }: { items: FaqItem[] }) {
       </div>
       <div className="faq-list">
         {items.map((item, i) => (
-          <div key={i} className={`faq-item ${open === i ? 'open' : ''}`}>
-            <button className="faq-q" onClick={() => setOpen(open === i ? -1 : i)}>
+          <div key={i} className={`faq-item ${open === i ? 'open' : ''}`} data-open={open === i}>
+            <button className="faq-q" aria-expanded={open === i} onClick={() => setOpen(open === i ? -1 : i)}>
               <span>{item.q}</span>
               <span className="faq-chev">{open === i ? '−' : '+'}</span>
             </button>

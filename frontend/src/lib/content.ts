@@ -16,6 +16,12 @@ export const FALLBACK_GUIDE = {
     { icon: '🧻', name: 'Flatten', plain: 'Unrolls the 2D feature grid into one long list for the dense layers.', tip: 'Exactly one Flatten between conv and dense stacks.' },
     { icon: '🧠', name: 'Dense', plain: 'The decision maker — combines everything found earlier into the final classification.', tip: 'Last Dense should have one unit per class.' },
   ],
+  gamelab: [
+    { icon: '🎮', title: 'What the Game Lab is', body: 'A practice arena where a small CNN learns to play Star Catcher from pixels alone. No labeled data — it earns points for catching stars and is punished for missing. This is reinforcement learning.' },
+    { icon: '▶️', title: 'How to run it', body: 'Open Game Lab in the sidebar, pick the number of episodes (start with 250) and press Start Training. It runs in the background — you can keep editing your CNN or train a classifier while it plays.' },
+    { icon: '📈', title: 'What to watch', body: 'Average reward over the last 20 episodes (it climbs as the CNN learns), epsilon (how exploratory it is — falls over time), and the star-catch frames. Checkpoints save automatically to your PC.' },
+    { icon: '📦', title: 'When it plays well', body: 'Export the trained policy as PyTorch or Keras/TensorFlow code and use it anywhere. The experimental desktop bridge (off by default, needs CNNbuddy_ALLOW_DESKTOP=1) can let it see and control a real desktop window.' },
+  ],
   troubleshooting: [
     { problem: 'Loss is not going down', fix: 'Lower the learning rate (try 0.0001), or check your dataset labels.' },
     { problem: 'Accuracy jumps around wildly', fix: 'Add BatchNorm after Conv2D and reduce the learning rate.' },
@@ -36,11 +42,13 @@ export const FALLBACK_FAQ = [
   { q: 'CPU or GPU?', a: 'CNNbuddy auto-uses your NVIDIA GPU if PyTorch detects one, otherwise CPU. MNIST on CPU is a few minutes.' },
   { q: 'What can I export?', a: 'PyTorch .py (research) and Keras/TensorFlow .py (deployment) — the same architecture, no lock-in.' },
   { q: 'Can I train on my own CSV spreadsheet?', a: 'Yes. Upload a CSV whose last column is the label. CNNbuddy trains a compact MLP on the numeric features (CNNs are designed for images).' },
+  { q: 'What is the Game Lab?', a: 'A practice arena where a CNN learns to play Star Catcher from pixels alone — no hand-written rules, no labeled data, just points for catching and punishment for missing. It trains in the background and keeps improving while you sleep; checkpoints save to your PC.' },
+  { q: 'How do I see the actual CNN — not just a list?', a: 'Switch to the Canvas. Each block is a live view of the network: what it does, the tensor shapes flowing through (e.g. 28×28×32 → 14×14×32), and once you train, its real learned filters shown as thumbnails right on the canvas, plus the live parameter count up top.' },
   { q: 'What is Groups / shared compute?', a: 'Coming in Phase 2: form a group, combine GPUs peer-to-peer, train one model together — without uploading your data anywhere.' },
   { q: 'Something broke / it crashed. What now?', a: 'Check the backend terminal — Python prints the exact error there. Most first-run issues are missing dependencies or port 8000 in use.' },
 ]
 
-export const FALLBACK_ABOUT = { name: 'CNNbuddy', version: '1.0.0', tagline: 'Build AI / CNNs visually — no coding needed.', stack: ['React + TypeScript', 'React Flow canvas', 'FastAPI + PyTorch', 'Local-only, privacy-first'], license: 'MIT' }
+export const FALLBACK_ABOUT = { name: 'CNNbuddy', version: '1.1.0', tagline: 'Build AI / CNNs visually — no coding needed.', stack: ['React + TypeScript', 'React Flow canvas', 'FastAPI + PyTorch', 'Local-only, privacy-first'], license: 'MIT' }
 
 export type GuideData = typeof FALLBACK_GUIDE
 export type FaqItem = { q: string; a: string }
