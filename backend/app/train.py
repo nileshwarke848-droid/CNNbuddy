@@ -3,7 +3,15 @@ import json
 import torch
 import torch.nn as nn
 from .model import build_model
-from .datasets import get_builtin
+from .datasets import get_builtin, get_custom, get_csv
+
+
+def build_mlp(in_features: int, num_classes: int):
+    return nn.Sequential(
+        nn.Linear(in_features, 64), nn.ReLU(), nn.Dropout(0.2),
+        nn.Linear(64, 64), nn.ReLU(), nn.Dropout(0.2),
+        nn.Linear(64, num_classes),
+    )
 
 
 def train_stream(layers: list, settings: dict):
@@ -17,17 +25,32 @@ def train_stream(layers: list, settings: dict):
     yield json.dumps({"type": "log", "message": f"Using device: {device}"})
 
     try:
-        train_loader, test_loader, num_classes, in_channels, input_size = get_builtin(dataset, batch_size)
+        if dataset.startswith("custom:"):
+            name = dataset.split(":", 1)[1]
+            train_loader, test_loader, num_classes, in_channels, input_size = get_custom(name, batch_size)
+            is_csv = False
+        elif dataset.startswith("csv:"):
+            name = dataset.split(":", 1)[1]
+            train_loader, test_loader, num_classes, in_channels, input_size = get_csv(name, 64)
+            is_csv = True
+        else:
+            train_loader, test_loader, num_classes, in_channels, input_size = get_builtin(dataset, batch_size)
+            is_csv = False
     except Exception as e:
         yield json.dumps({"type": "error", "message": f"Dataset error: {e}"})
         return
 
-    model = build_model(layers, num_classes=num_classes, in_channels=in_channels, input_size=input_size).to(device)
+    if is_csv:
+        model = build_mlp(in_features=in_channels, num_classes=num_classes).to(device)
+        yield json.dumps({"type": "log", "message": f"CSV mode: training a compact MLP on {in_channels} numeric features (CNNs are built for images). The canvas layout is ignored for CSVs."})
+    else:
+        model = build_model(layers, num_classes=num_classes, in_channels=in_channels, input_size=input_size).to(device)
     yield json.dumps({"type": "log", "message": f"Model built: {sum(p.numel() for p in model.parameters()):,} parameters"})
 
     criterion = nn.CrossEntropyLoss()
     optimizer = torch.optim.Adam(model.parameters(), lr=lr) if opt_name == "adam" else torch.optim.SGD(model.parameters(), lr=lr)
 
+    val_acc = 0.0
     for epoch in range(1, epochs + 1):
         model.train()
         running_loss = 0.0
@@ -44,10 +67,13 @@ def train_stream(layers: list, settings: dict):
             correct += (outputs.argmax(1) == labels).sum().item()
             total += labels.size(0)
 
+        if total == 0:
+            yield json.dumps({"type": "error", "message": "Dataset produced no batches. Check the file format."})
+            return
+
         train_loss = running_loss / total
         train_acc = correct / total
 
-        # Validation
         model.eval()
         val_correct = 0
         val_total = 0

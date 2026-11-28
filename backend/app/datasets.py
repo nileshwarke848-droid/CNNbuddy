@@ -1,7 +1,19 @@
 """Dataset loaders for CNNbuddy — built-in + user files."""
+import csv
+import io
 import os
-from torch.utils.data import DataLoader
+import random
+import re
+import shutil
+from typing import List, Tuple
+
+from torch.utils.data import DataLoader, random_split
+import torch
 from torchvision import datasets, transforms
+
+CUSTOM_ROOT = os.path.join(os.path.dirname(__file__), "..", "data", "custom")
+CSV_ROOT = os.path.join(os.path.dirname(__file__), "..", "data", "csv")
+IMG_EXTS = (".jpg", ".jpeg", ".png", ".bmp", ".webp")
 
 
 def get_builtin(name: str, batch_size: int = 32, download: bool = True):
@@ -15,11 +27,9 @@ def get_builtin(name: str, batch_size: int = 32, download: bool = True):
         cls = datasets.MNIST if name == "mnist" else datasets.FashionMNIST
         train = cls(root="./data", train=True, download=download, transform=tf)
         test = cls(root="./data", train=False, download=download, transform=tf)
-        return (
-            DataLoader(train, batch_size=batch_size, shuffle=True),
-            DataLoader(test, batch_size=batch_size),
-            10, 1, 28
-        )
+        return (DataLoader(train, batch_size=batch_size, shuffle=True),
+                DataLoader(test, batch_size=batch_size),
+                10, 1, 28)
     elif name == "cifar10":
         tf = transforms.Compose([
             transforms.ToTensor(),
@@ -27,22 +37,166 @@ def get_builtin(name: str, batch_size: int = 32, download: bool = True):
         ])
         train = datasets.CIFAR10(root="./data", train=True, download=download, transform=tf)
         test = datasets.CIFAR10(root="./data", train=False, download=download, transform=tf)
-        return (
-            DataLoader(train, batch_size=batch_size, shuffle=True),
-            DataLoader(test, batch_size=batch_size),
-            10, 3, 32
-        )
+        return (DataLoader(train, batch_size=batch_size, shuffle=True),
+                DataLoader(test, batch_size=batch_size),
+                10, 3, 32)
     else:
         raise ValueError(f"Unknown dataset: {name}. Use mnist, fashion, or cifar10.")
 
 
+def _custom_dir(name: str) -> str:
+    return os.path.join(CUSTOM_ROOT, name)
+
+
+def list_custom() -> List[dict]:
+    out = []
+    if not os.path.isdir(CUSTOM_ROOT):
+        return out
+    for name in sorted(os.listdir(CUSTOM_ROOT)):
+        root = _custom_dir(name)
+        if not os.path.isdir(root):
+            continue
+        scanned = scan_user_folder(root)
+        out.append({"id": f"custom:{name}", "name": name, "kind": "images",
+                    "desc": f"Your images — {scanned['total']} images, {len(scanned['classes'])} classes",
+                    "classes": scanned["classes"], "counts": scanned["counts"], "total": scanned["total"]})
+    return out
+
+
+def list_csv() -> List[dict]:
+    out = []
+    if not os.path.isdir(CSV_ROOT):
+        return out
+    for fn in sorted(os.listdir(CSV_ROOT)):
+        if fn.lower().endswith(".csv"):
+            name = fn[:-4]
+            path = os.path.join(CSV_ROOT, fn)
+            with open(path, newline="", encoding="utf-8", errors="ignore") as f:
+                rows = sum(1 for _ in f) - 1
+            out.append({"id": f"csv:{name}", "name": name, "kind": "csv",
+                        "desc": f"Your CSV — {max(rows,0)} rows (label = last column)"})
+    return out
+
+
 def scan_user_folder(folder: str):
     """Scan a user folder: subfolder name = class label."""
+    if not os.path.isdir(folder):
+        return {"classes": [], "counts": {}, "total": 0}
     classes = sorted([d for d in os.listdir(folder) if os.path.isdir(os.path.join(folder, d))])
-    counts = {}
-    total = 0
+    counts, total = {}, 0
     for c in classes:
-        files = [f for f in os.listdir(os.path.join(folder, c)) if f.lower().endswith((".jpg", ".jpeg", ".png", ".bmp", ".webp"))]
+        files = [f for f in os.listdir(os.path.join(folder, c)) if f.lower().endswith(IMG_EXTS)]
         counts[c] = len(files)
         total += len(files)
     return {"classes": classes, "counts": counts, "total": total}
+
+
+def get_custom(name: str, batch_size: int = 32):
+    """ImageFolder on backend/data/custom/<name> with an 80/20 train/test split."""
+    root = _custom_dir(name)
+    scanned = scan_user_folder(root)
+    if scanned["total"] == 0:
+        raise ValueError(f"No images found in custom dataset '{name}'. Expected one subfolder per class.")
+    tf = transforms.Compose([
+        transforms.Resize((64, 64)),
+        transforms.ToTensor(),
+        transforms.Normalize((0.5, 0.5, 0.5), (0.5, 0.5, 0.5)),
+    ])
+    full = datasets.ImageFolder(root, transform=tf)
+    n_test = max(1, int(0.2 * len(full)))
+    n_train = len(full) - n_test
+    gen = torch.Generator().manual_seed(42)
+    train_set, test_set = random_split(full, [n_train, n_test], generator=gen)
+    return (DataLoader(train_set, batch_size=batch_size, shuffle=True),
+            DataLoader(test_set, batch_size=batch_size),
+            len(full.classes), 3, 64)
+
+
+def get_csv(name: str, batch_size: int = 64):
+    """Return a torch TensorDataset for a CSV (label = last column, header row required)."""
+    path = os.path.join(CSV_ROOT, f"{name}.csv")
+    if not os.path.isfile(path):
+        raise ValueError(f"CSV dataset '{name}' not found.")
+    with open(path, newline="", encoding="utf-8", errors="ignore") as f:
+        rows = list(csv.reader(f))
+    if len(rows) < 3:
+        raise ValueError("CSV needs a header row and at least 2 data rows.")
+    header, data = rows[0], rows[1:]
+    n_cols = len(header)
+    if n_cols < 2:
+        raise ValueError("CSV needs at least one feature column and a label column.")
+
+    xs, ys = [], []
+    label_map = {}
+    for r in data:
+        if len(r) != n_cols:
+            continue
+        try:
+            feats = [float(v) for v in r[:-1]]
+        except ValueError:
+            continue  # skip non-numeric feature rows
+        label_raw = r[-1].strip()
+        if label_raw not in label_map:
+            label_map[label_raw] = len(label_map)
+        xs.append(feats)
+        ys.append(label_map[label_raw])
+
+    if len(xs) < 2:
+        raise ValueError("CSV has no usable numeric rows.")
+    if len(label_map) < 2:
+        raise ValueError("CSV label column has fewer than 2 classes.")
+
+    feat_mean = [sum(c[i] for c in xs) / len(xs) for i in range(n_cols - 1)]
+    feat_std = []
+    for i in range(n_cols - 1):
+        var = sum((c[i] - feat_mean[i]) ** 2 for c in xs) / len(xs)
+        feat_std.append(var ** 0.5 or 1.0)
+    xs = [[(v - feat_mean[i]) / feat_std[i] for i, v in enumerate(row)] for row in xs]
+
+    idx = list(range(len(xs)))
+    random.Random(42).shuffle(idx)
+    n_test = max(1, int(0.2 * len(idx)))
+    test_idx, train_idx = set(idx[:n_test]), set(idx[n_test:])
+
+    X = torch.tensor(xs, dtype=torch.float32)
+    Y = torch.tensor(ys, dtype=torch.long)
+    from torch.utils.data import TensorDataset
+    train_set = TensorDataset(X[list(train_idx)], Y[list(train_idx)])
+    test_set = TensorDataset(X[list(test_idx)], Y[list(test_idx)])
+    return (DataLoader(train_set, batch_size=batch_size, shuffle=True),
+            DataLoader(test_set, batch_size=batch_size),
+            len(label_map), n_cols - 1, len(label_map))
+
+
+def safe_slug(name: str) -> str:
+    slug = re.sub(r"[^A-Za-z0-9_-]+", "_", (name or "").strip()).strip("_")
+    if not slug:
+        raise ValueError("Dataset name is required.")
+    return slug[:64]
+
+
+def safe_join(root: str, rel: str) -> str:
+    rel = rel.replace("\\", "/")
+    parts = [p for p in rel.split("/") if p not in ("", ".", "..")]
+    dest = os.path.join(root, *parts)
+    if not os.path.abspath(dest).startswith(os.path.abspath(root)):
+        raise ValueError("Unsafe path in upload")
+    return dest
+
+
+def normalize_custom_root(root: str) -> None:
+    """If an upload wrapped everything in a single outer folder (e.g. mydata/reds/1.jpg),
+    move its contents up so root/<class>/<img> holds."""
+    scanned = scan_user_folder(root)
+    if scanned["total"] > 0:
+        return
+    entries = [e for e in os.listdir(root) if os.path.isdir(os.path.join(root, e))]
+    if len(entries) != 1:
+        return
+    inner = os.path.join(root, entries[0])
+    inner_entries = os.listdir(inner)
+    if not any(os.path.isdir(os.path.join(inner, e)) for e in inner_entries):
+        return
+    for e in inner_entries:
+        shutil.move(os.path.join(inner, e), os.path.join(root, e))
+    os.rmdir(inner)
