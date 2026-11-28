@@ -14,6 +14,7 @@ echo ==========================================================
 echo.
 
 where python >nul 2>&1 || goto :nopython
+python -c "import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)" || goto :nopython
 python --version
 where node >nul 2>&1 || goto :nonode
 node --version

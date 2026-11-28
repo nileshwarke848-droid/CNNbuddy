@@ -13,7 +13,7 @@ echo    Open:  http://localhost:8000
 echo    Stop:  press Ctrl+C in this window
 echo.
 
-start "" http://localhost:8000
+start "" cmd /c "timeout /t 4 /nobreak >nul & start \"\" http://localhost:8000"
 backend\.venv\Scripts\python.exe backend\main.py
 exit /b 0
 

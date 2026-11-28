@@ -156,6 +156,30 @@ export function defaultModel(): LayerNode[] {
   ]
 }
 
+/* Offline quick-export support. The backend exporters are the authority; these
+   are for the plain subset, and they REFUSE loudly instead of emitting wrong code. */
+const TORCH_ACT: Record<string, string> = {
+  relu: 'ReLU', leaky_relu: 'LeakyReLU', elu: 'ELU', selu: 'SELU', gelu: 'GELU',
+  silu: 'SiLU', mish: 'Mish', sigmoid: 'Sigmoid', tanh: 'Tanh', softmax: 'Softmax',
+  hardtanh: 'Hardtanh', prelu: 'PReLU',
+}
+const KERAS_ACT: Record<string, string> = {
+  relu: 'relu', leaky_relu: 'leaky_relu', elu: 'elu', selu: 'selu', gelu: 'gelu',
+  silu: 'silu', mish: 'mish', sigmoid: 'sigmoid', tanh: 'tanh', softmax: 'softmax',
+  hardtanh: 'hard_tanh',
+}
+const flatDim = (sh: string) => sh.split('×').reduce((acc, t) => acc * (Number(t) || 0), 1)
+const needsFlatten = (ls: LayerNode[], idx: number) => {
+  const before = ls.slice(0, idx)
+  if (before.some((x) => x.type === 'flatten')) return false
+  return idx === 0 || before.some((x) => x.type === 'conv2d' || x.type === 'maxpool' || x.type === 'avgpool')
+}
+const dimOf = (sh: string) => (sh.includes('×') ? flatDim(sh) : Number(sh))
+const QUICK_EXPORT_UNSUPPORTED = (ls: LayerNode[]) =>
+  ls.some((l) => l.type === 'resblock')
+    ? "🧬 Residual Blocks need the skip-connection graph — quick export cannot emit them. Start the backend (cd backend && python main.py) and press Export again; it will emit the PyTorch twin with the skip connections intact."
+    : null
+
 export function generatePythonCode(layers: LayerNode[], dataset: string = 'mnist'): string {
   const meta = datasetMeta(dataset)
   const steps = simulateShapes(layers, meta)
@@ -168,20 +192,34 @@ export function generatePythonCode(layers: LayerNode[], dataset: string = 'mnist
   lines.push(`input_size = ${meta.inputSize}`)
   lines.push(`num_classes = ${meta.numClasses}`)
   lines.push('')
+  const unsupported = QUICK_EXPORT_UNSUPPORTED(layers)
+  if (unsupported) throw new Error(unsupported)
   lines.push('model = nn.Sequential(')
   for (const [i, l] of layers.entries()) {
     if (l.type === 'conv2d') {
       const cin = i === 0 || layers.slice(0, i).every(x => x.type !== 'conv2d') ? meta.inChannels : Number(layers.slice(0, i).reverse().find(x => x.type === 'conv2d')!.params.filters)
-      lines.push(`    nn.Conv2d(${cin}, ${l.params.filters}, ${l.params.kernel}, stride=${l.params.stride}, padding=${l.params.padding}),`)
+      const groups = Number(l.params.groups ?? 1)
+      lines.push(`    nn.Conv2d(${cin}, ${l.params.filters}, ${l.params.kernel}, stride=${l.params.stride}, padding=${l.params.padding}${groups > 1 ? `, groups=${groups}` : ''}),`)
+    } else if (l.type === 'activation') {
+      const kind = String(l.params.kind).toLowerCase()
+      const nn = TORCH_ACT[kind]
+      if (!nn) throw new Error(`Quick export doesn't know the "${kind}" gate — use relu/tanh/sigmoid/gelu/silu or export through the backend.`)
+      lines.push(`    nn.${nn}(),`)
+    } else if (l.type === 'maxpool') lines.push(`    nn.MaxPool2d(${l.params.size}, stride=${l.params.stride}),`)
+    else if (l.type === 'avgpool') lines.push(`    nn.AvgPool2d(${l.params.size}, stride=${l.params.stride}),`)
+    else if (l.type === 'batchnorm') {
+      const c = Number(steps[i]?.inShape.split('×').pop() ?? 0) || 32
+      lines.push(`    nn.BatchNorm2d(${c}),`)
     }
-    if (l.type === 'activation') lines.push(`    nn.${String(l.params.kind).toUpperCase()}(),`)
-    if (l.type === 'maxpool') lines.push(`    nn.MaxPool2d(${l.params.size}, stride=${l.params.stride}),`)
-    if (l.type === 'batchnorm') lines.push(`    nn.BatchNorm2d(${Number(steps[i]?.inShape.split('×').pop() ?? 32)}),`)
-    if (l.type === 'dropout') lines.push(`    nn.Dropout(${l.params.rate}),`)
-    if (l.type === 'flatten') lines.push('    nn.Flatten(),')
-    if (l.type === 'dense') {
-      lines.push(`    nn.Linear(${steps[i].inShape}, ${l.params.units}),`)
+    else if (l.type === 'dropout') lines.push(`    nn.Dropout(${l.params.rate}),`)
+    else if (l.type === 'dropout2d') lines.push(`    nn.Dropout2d(${l.params.rate}),`)
+    else if (l.type === 'flatten') lines.push('    nn.Flatten(),')
+    else if (l.type === 'dense') {
+      const sh = String(steps[i]?.inShape ?? '')
+      if (needsFlatten(layers, i)) lines.push('    nn.Flatten(),')
+      lines.push(`    nn.Linear(${dimOf(sh)}, ${l.params.units}),`)
     }
+    // start / end / note: canvas markers — no code emitted
   }
   const lastDense = [...layers].reverse().find(l => l.type === 'dense')
   const tail = lastDense ? Number(lastDense.params.units) : meta.numClasses
@@ -203,22 +241,37 @@ export function generateKerasCode(layers: LayerNode[], dataset: string = 'mnist'
   lines.push('from tensorflow import keras')
   lines.push('from tensorflow.keras import layers')
   lines.push('')
+  const unsupported = QUICK_EXPORT_UNSUPPORTED(layers)
+  if (unsupported) throw new Error(unsupported)
   lines.push('model = keras.Sequential([')
   lines.push(`    layers.Input(shape=${JSON.stringify(meta.shape)}),`)
   for (const [i, l] of layers.entries()) {
     if (l.type === 'conv2d') {
       const pad = Number(l.params.padding) >= 1 ? 'same' : 'valid'
-      lines.push(`    layers.Conv2D(${l.params.filters}, ${l.params.kernel}, strides=${l.params.stride}, padding="${pad}", activation="relu"),`)
-    }
-    if (l.type === 'activation') {
+      const groups = Number(l.params.groups ?? 1)
+      // no hardcoded activation — the canvas speaks for itself
+      lines.push(`    layers.Conv2D(${l.params.filters}, ${l.params.kernel}, strides=${l.params.stride}, padding="${pad}"${groups > 1 ? `, groups=${groups}` : ''}),`)
+    } else if (l.type === 'activation') {
       const act = String(l.params.kind).toLowerCase()
-      if (['relu', 'sigmoid', 'tanh'].includes(act)) lines.push(`    layers.Activation("${act}"),`)
+      if (act === 'prelu') {
+        lines.push('    layers.PReLU(),')
+      } else {
+        const k = KERAS_ACT[act]
+        if (!k) throw new Error(`Quick export doesn't know the "${act}" gate — use relu/tanh/sigmoid/gelu/silu or export through the backend.`)
+        lines.push(`    layers.Activation("${k}"),`)
+      }
+    } else if (l.type === 'maxpool') lines.push(`    layers.MaxPooling2D(pool_size=${l.params.size}, strides=${l.params.stride}),`)
+    else if (l.type === 'avgpool') lines.push(`    layers.AveragePooling2D(pool_size=${l.params.size}, strides=${l.params.stride}),`)
+    else if (l.type === 'batchnorm') lines.push('    layers.BatchNormalization(),')
+    else if (l.type === 'dropout') lines.push(`    layers.Dropout(${l.params.rate}),`)
+    else if (l.type === 'dropout2d') lines.push(`    layers.SpatialDropout2D(${l.params.rate}),`)
+    else if (l.type === 'flatten') lines.push('    layers.Flatten(),')
+    else if (l.type === 'dense') {
+      const sh = String(steps[i]?.inShape ?? '')
+      if (needsFlatten(layers, i)) lines.push('    layers.Flatten(),')
+      lines.push(`    layers.Dense(${l.params.units}),`)
     }
-    if (l.type === 'maxpool') lines.push(`    layers.MaxPooling2D(pool_size=${l.params.size}, strides=${l.params.stride}),`)
-    if (l.type === 'batchnorm') lines.push('    layers.BatchNormalization(),')
-    if (l.type === 'dropout') lines.push(`    layers.Dropout(${l.params.rate}),`)
-    if (l.type === 'flatten') lines.push('    layers.Flatten(),')
-    if (l.type === 'dense') lines.push(`    layers.Dense(${l.params.units}, activation="relu"),`)
+    // start / end / note: canvas markers — no code emitted
   }
   const lastDense = [...layers].reverse().find(l => l.type === 'dense')
   if (!lastDense || Number(lastDense.params.units) !== meta.numClasses) lines.push(`    layers.Dense(${meta.numClasses}, activation="softmax")`)

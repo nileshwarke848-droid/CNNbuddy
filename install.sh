@@ -32,7 +32,9 @@ ok "Node $(node -v) + npm $(npm -v)"
 
 # ── 1) backend (Python venv, CPU-only PyTorch — the light path) ─
 say "Installing the training engine into backend/.venv (one-time)…"
-python3 -m venv backend/.venv
+if ! python3 -m venv backend/.venv >/dev/null 2>&1; then
+  die "Couldn't create the virtualenv. On Debian/Ubuntu run: sudo apt install python3-venv  (macOS: python3 from python.org already includes it) — then re-run ./install.sh"
+fi
 BACKEND_PIP="backend/.venv/bin/pip"
 "$BACKEND_PIP" install --upgrade pip --quiet
 
@@ -74,7 +76,9 @@ if [ "${CNNbuddy_SKIP_BENCH:-0}" != "1" ]; then
   if ok_wait; then
     "backend/.venv/bin/python" scripts/benchmark_presets.py || warn "Benchmark didn't finish — the Combiner will simply hide the ✓ badges."
   else
-    warn "Backend didn't come up in time — skipping the smoke test."
+    warn "The backend didn't come up — skipping the smoke test."
+    warn "Most common cause on minimal Linux: missing libgomp1 (sudo apt install libgomp1)."
+    warn "On macOS: install Xcode Command Line Tools (xcode-select --install)."
   fi
   kill "$BENCH_PID" 2>/dev/null || true
   wait "$BENCH_PID" 2>/dev/null || true

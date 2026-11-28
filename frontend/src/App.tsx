@@ -563,15 +563,31 @@ export default function App() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ layers, kind, dataset: settings.dataset })
         })
+        if (!res.ok) {
+          let detail = `Backend error ${res.status}`
+          try { const err = await res.json(); if (err?.detail) detail = String(err.detail) } catch {}
+          showToast(`Export failed: ${detail}`)
+          return
+        }
         const data = await res.json()
+        if (!data?.code || !data?.filename) {
+          showToast('Export failed — the backend returned no code. Check its log.')
+          return
+        }
         download(data.filename, data.code)
         showToast(`Exported ${data.filename}`)
         return
-      } catch {}
+      } catch {
+        showToast('Export failed — backend unreachable, using quick export…')
+      }
     }
-    const code = kind === 'pytorch' ? generatePythonCode(layers, settings.dataset) : generateKerasCode(layers, settings.dataset)
-    download(kind === 'pytorch' ? 'model_pytorch.py' : 'model_keras.py', code)
-    showToast('Code exported')
+    try {
+      const code = kind === 'pytorch' ? generatePythonCode(layers, settings.dataset) : generateKerasCode(layers, settings.dataset)
+      download(kind === 'pytorch' ? 'model_pytorch.py' : 'model_keras.py', code)
+      showToast('Code exported (quick export — the backend exporter is the reference)')
+    } catch (err: any) {
+      showToast(`Can't export: ${err?.message ?? err}`)
+    }
   }
 
   const paramsLabel = weights && weights.layers.length > 0 ? `${(weights.params / 1e6) >= 1 ? (weights.params / 1e6).toFixed(2) + 'M' : Math.round(weights.params / 1000) + 'K'} params` : null

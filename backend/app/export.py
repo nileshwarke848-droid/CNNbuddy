@@ -122,7 +122,10 @@ def export_pytorch_code(layers, dataset: str = "mnist") -> str:
                 "softmax": "nn.Softmax(dim=1)", "hardtanh": "nn.Hardtanh()", "prelu": "nn.PReLU()",
             }
             act_kind = str(p.get("kind", "relu")).lower()
-            lines.append(f"    {kind_map.get(act_kind, 'nn.ReLU()')},  # {act_kind}")
+            if act_kind in kind_map:
+                lines.append(f"    {kind_map[act_kind]},")
+            else:
+                lines.append(f"    nn.ReLU(),  # WARNING: '{act_kind}' unknown to the exporter — substituted ReLU, check your gates!")
         elif kind == "maxpool":
             lines.append(f"    nn.MaxPool2d({int(p.get('size', 2))}, stride={int(p.get('stride', 2))}),")
         elif kind == "avgpool":
