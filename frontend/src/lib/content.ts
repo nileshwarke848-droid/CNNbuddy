@@ -36,11 +36,13 @@ export const FALLBACK_FAQ = [
   { q: 'CPU or GPU?', a: 'CNNbuddy auto-uses your NVIDIA GPU if PyTorch detects one, otherwise CPU. MNIST on CPU is a few minutes.' },
   { q: 'What can I export?', a: 'PyTorch .py (research) and Keras/TensorFlow .py (deployment) — the same architecture, no lock-in.' },
   { q: 'Can I train on my own CSV spreadsheet?', a: 'Yes. Upload a CSV whose last column is the label. CNNbuddy trains a compact MLP on the numeric features (CNNs are designed for images).' },
+  { q: 'What is the Game Lab?', a: 'A practice arena where a CNN learns to play Star Catcher from pixels alone — no hand-written rules, no labeled data, just points for catching and punishment for missing. It trains in the background and keeps improving while you sleep; checkpoints save to your PC.' },
+  { q: 'How do I see the actual CNN — not just a list?', a: 'Switch to the Canvas. Each block is a live view of the network: what it does, the tensor shapes flowing through (e.g. 28×28×32 → 14×14×32), and once you train, its real learned filters shown as thumbnails and its weight statistics in the sidebar.' },
   { q: 'What is Groups / shared compute?', a: 'Coming in Phase 2: form a group, combine GPUs peer-to-peer, train one model together — without uploading your data anywhere.' },
   { q: 'Something broke / it crashed. What now?', a: 'Check the backend terminal — Python prints the exact error there. Most first-run issues are missing dependencies or port 8000 in use.' },
 ]
 
-export const FALLBACK_ABOUT = { name: 'CNNbuddy', version: '1.0.0', tagline: 'Build AI / CNNs visually — no coding needed.', stack: ['React + TypeScript', 'React Flow canvas', 'FastAPI + PyTorch', 'Local-only, privacy-first'], license: 'MIT' }
+export const FALLBACK_ABOUT = { name: 'CNNbuddy', version: '1.1.0', tagline: 'Build AI / CNNs visually — no coding needed.', stack: ['React + TypeScript', 'React Flow canvas', 'FastAPI + PyTorch', 'Local-only, privacy-first'], license: 'MIT' }
 
 export type GuideData = typeof FALLBACK_GUIDE
 export type FaqItem = { q: string; a: string }

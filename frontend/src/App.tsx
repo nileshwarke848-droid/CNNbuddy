@@ -8,11 +8,13 @@ import {
   addEdge,
   useNodesState,
   useEdgesState,
-  Connection
+  Connection,
+  NodeTypes
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 
 import { LayerNode, LayerType, LAYER_META, defaultModel, uid, TrainSettings, TrainPoint, generatePythonCode, generateKerasCode } from './lib/types'
+import { datasetMeta, simulateShapes } from './lib/simulate'
 import { FALLBACK_GUIDE, FALLBACK_FAQ, FALLBACK_ABOUT, GuideData, FaqItem } from './lib/content'
 import LayerPalette from './components/LayerPalette'
 import PropertiesPanel from './components/PropertiesPanel'
@@ -20,23 +22,14 @@ import TrainingPanel from './components/TrainingPanel'
 import ResultsChart from './components/ResultsChart'
 import GuideView from './components/GuideView'
 import FaqView from './components/FaqView'
+import GameLab from './components/GameLab'
+import CNNNode from './components/CNNNode'
 import { CustomDataset } from './components/CustomDatasets'
 
 const API = '/api'
 const STORAGE_KEY = 'cnnbuddy.project'
 
-/* Soft pastel layer colors */
-const PASTEL: Record<LayerType, string> = {
-  conv2d: '#8B7BC7',
-  activation: '#D9A441',
-  maxpool: '#5FA8A0',
-  batchnorm: '#6BAF7A',
-  dropout: '#C96F6F',
-  flatten: '#7A8BC7',
-  dense: '#C47BA0'
-}
-
-type View = 'canvas' | 'guide' | 'faq'
+type View = 'canvas' | 'game' | 'guide' | 'faq'
 
 const defaultSettings: TrainSettings = {
   dataset: 'mnist',
@@ -46,17 +39,34 @@ const defaultSettings: TrainSettings = {
   optimizer: 'adam'
 }
 
+function sanitizeLayers(value: unknown): LayerNode[] | null {
+  if (!Array.isArray(value) || value.length === 0) return null
+  const out: LayerNode[] = []
+  for (const raw of value) {
+    if (!raw || typeof raw !== 'object') continue
+    const t = (raw as any).type
+    if (!Object.keys(LAYER_META).includes(t)) continue
+    const meta = LAYER_META[t as LayerType]
+    const params = typeof (raw as any).params === 'object' && (raw as any).params !== null ? { ...(raw as any).params } : { ...meta.defaults }
+    out.push({ id: String((raw as any).id ?? uid()), type: t as LayerType, label: String((raw as any).label ?? meta.label), params })
+  }
+  return out.length > 0 ? out : null
+}
+
 function loadStoredProject() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (!raw) return null
     const data = JSON.parse(raw)
-    if (!Array.isArray(data.layers) || data.layers.length === 0) return null
-    return data
+    const layers = sanitizeLayers(data.layers)
+    if (!layers) return null
+    return { ...data, layers }
   } catch {
     return null
   }
 }
+
+const nodeTypes: NodeTypes = { cnn: CNNNode }
 
 export default function App() {
   const stored = useMemo(() => loadStoredProject(), [])
@@ -76,6 +86,8 @@ export default function App() {
   const [guide, setGuide] = useState<GuideData>(FALLBACK_GUIDE)
   const [faq, setFaq] = useState<FaqItem[]>(FALLBACK_FAQ)
   const [about, setAbout] = useState(FALLBACK_ABOUT)
+  const [weights, setWeights] = useState<{ trained: boolean; params: number; layers: any[] } | null>(null)
+  const [weightsLoading, setWeightsLoading] = useState(false)
 
   /* Connectivity + content from backend */
   useEffect(() => {
@@ -93,9 +105,7 @@ export default function App() {
       if (!res.ok) return
       const data = await res.json()
       setDatasets([...(data.custom || []), ...(data.csv || [])])
-    } catch {
-      /* backend offline — nothing to list */
-    }
+    } catch { /* backend offline */ }
   }, [])
 
   useEffect(() => { if (backendOnline) refreshDatasets() }, [backendOnline, refreshDatasets])
@@ -112,30 +122,77 @@ export default function App() {
 
   const showToast = (msg: string) => {
     setToast(msg)
-    setTimeout(() => setToast(''), 2500)
+    setTimeout(() => setToast(''), 2800)
   }
 
   const log = (msg: string) => setLogs((l) => [...l, `[${new Date().toLocaleTimeString()}] ${msg}`])
+
+  /* Simulated tensor shapes flow through the network */
+  const shapeSteps = useMemo(() => simulateShapes(layers, datasetMeta(settings.dataset)), [layers, settings.dataset])
+
+  /* Weights lookup by canvas layer index */
+  const weightsByIndex = useMemo(() => {
+    const map = new Map<number, any>()
+    for (const w of weights?.layers ?? []) {
+      if (typeof w.layerIndex === 'number' && w.layerIndex >= 0) map.set(w.layerIndex, w)
+    }
+    return map
+  }, [weights])
+
+  const loadWeights = useCallback(async (targetLayers: LayerNode[] = layers) => {
+    if (!backendOnline) { showToast('Backend offline — weights need the Python engine'); return }
+    setWeightsLoading(true)
+    try {
+      const res = await fetch(`${API}/weights`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ layers: targetLayers, dataset: settings.dataset })
+      })
+      if (!res.ok) throw new Error('weights unavailable')
+      setWeights(await res.json())
+    } catch {
+      setWeights(null)
+    } finally {
+      setWeightsLoading(false)
+    }
+  }, [backendOnline, layers, settings.dataset])
+
+  /* Initial + after-train weights */
+  useEffect(() => { if (backendOnline) loadWeights() /* eslint-disable-next-line */ }, [backendOnline])
+
+  const chipsFor = (l: LayerNode): string[] => {
+    const p = l.params
+    switch (l.type) {
+      case 'conv2d': return [`${p.filters} filters`, `${p.kernel}×${p.kernel}`, `stride ${p.stride}`, `pad ${p.padding}`]
+      case 'activation': return [String(p.kind).toUpperCase()]
+      case 'maxpool': return [`${p.size}×${p.size}`, `stride ${p.stride}`]
+      case 'batchnorm': return ['normalize']
+      case 'dropout': return [`keep ${(1 - Number(p.rate)).toFixed(1)}`]
+      case 'flatten': return ['grid → list']
+      case 'dense': return [`${p.units} units`]
+      default: return []
+    }
+  }
 
   const nodes: Node[] = useMemo(
     () =>
       layers.map((l, i) => ({
         id: l.id,
-        data: { label: `${LAYER_META[l.type].icon} ${l.label}` },
-        position: { x: 140, y: i * 88 },
-        style: {
-          background: PASTEL[l.type],
-          color: 'white',
-          borderRadius: 999,
-          fontWeight: 600,
-          fontSize: 13,
-          width: 170,
-          textAlign: 'center' as const,
-          border: selectedId === l.id ? '3px solid #2B2620' : '2px solid transparent',
-          boxShadow: '0 2px 8px rgba(43,38,32,0.12)'
-        }
+        type: 'cnn',
+        data: {
+          icon: LAYER_META[l.type].icon,
+          label: l.label,
+          chips: chipsFor(l),
+          inShape: shapeSteps[i]?.inShape,
+          outShape: shapeSteps[i]?.outShape,
+          filters: weightsByIndex.get(i)?.filters,
+          trained: weights?.trained,
+          selected: selectedId === l.id
+        },
+        position: { x: 60, y: i * 118 }
       })),
-    [layers, selectedId]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [layers, shapeSteps, selectedId, weightsByIndex, weights?.trained]
   )
 
   const edges: Edge[] = useMemo(
@@ -144,15 +201,25 @@ export default function App() {
         id: `e-${layers[i].id}-${l.id}`,
         source: layers[i].id,
         target: l.id,
-        animated: true
+        animated: true,
+        label: shapeSteps[i]?.outShape !== shapeSteps[i]?.inShape ? shapeSteps[i]?.outShape : undefined,
+        labelStyle: { fontFamily: 'ui-monospace, monospace', fontSize: 8.5, fill: '#9A9284' },
+        labelBgStyle: { fill: '#FAF6EF', fillOpacity: 0.9 },
+        labelBgPadding: [4, 2] as [number, number],
+        style: { stroke: '#C9BBA3', strokeWidth: 2 }
       })),
-    [layers]
+    [layers, shapeSteps]
   )
 
   const [rfNodes, setRfNodes, onNodesChange] = useNodesState(nodes)
   const [rfEdges, setRfEdges, onEdgesChange] = useEdgesState(edges)
 
-  useEffect(() => { setRfNodes(nodes) }, [nodes, setRfNodes])
+  useEffect(() => {
+    setRfNodes((prev) => {
+      const pos = new Map(prev.map((n) => [n.id, n.position]))
+      return nodes.map((n) => ({ ...n, position: pos.get(n.id) ?? n.position }))
+    })
+  }, [nodes, setRfNodes])
   useEffect(() => { setRfEdges(edges) }, [edges, setRfEdges])
 
   const onConnect = useCallback(
@@ -165,15 +232,18 @@ export default function App() {
     const node: LayerNode = { id: uid(), type, label: meta.label, params: { ...meta.defaults } }
     setLayers((prev) => [...prev, node])
     setSelectedId(node.id)
+    setWeights(null)
     showToast(`${meta.label} added`)
   }
 
   const updateLayer = (id: string, params: Record<string, number | string>) => {
     setLayers((prev) => prev.map((l) => (l.id === id ? { ...l, params } : l)))
+    setWeights(null)
   }
 
   const deleteLayer = (id: string) => {
     setLayers((prev) => prev.filter((l) => l.id !== id))
+    setWeights(null)
     if (selectedId === id) setSelectedId(null)
   }
 
@@ -186,6 +256,7 @@ export default function App() {
       ;[copy[idx], copy[swap]] = [copy[swap], copy[idx]]
       return copy
     })
+    setWeights(null)
   }
 
   const selectedLayer = layers.find((l) => l.id === selectedId) || null
@@ -197,6 +268,7 @@ export default function App() {
     setHistory([])
     setLogs([])
     setSelectedId(null)
+    setWeights(null)
     localStorage.removeItem(STORAGE_KEY)
     showToast('New project started')
   }
@@ -219,6 +291,7 @@ export default function App() {
   const train = async () => {
     setTraining(true)
     setHistory([])
+    let sawError = false
     try {
       const res = await fetch(`${API}/train`, {
         method: 'POST',
@@ -241,13 +314,24 @@ export default function App() {
               setHistory((h) => [...h, data.point])
               log(`Epoch ${data.point.epoch} — loss ${data.point.loss}, acc ${(data.point.accuracy * 100).toFixed(1)}%`)
             }
-            if (data.type === 'done') log(`Training complete! Final accuracy ${(data.accuracy * 100).toFixed(1)}%`)
-            if (data.type === 'error') log(data.message)
+            if (data.type === 'done') {
+              log(`Training complete! Final accuracy ${(data.accuracy * 100).toFixed(1)}% — weights saved on this PC`)
+              showToast('Trained ✔ — real weights loaded into the canvas')
+              loadWeights()
+            }
+            if (data.type === 'error') {
+              sawError = true
+              log(`Error: ${data.message}`)
+              showToast(`Training failed: ${data.message}`)
+            }
           } catch {}
         }
       }
-    } catch {
-      await simulateTraining()
+    } catch (err: any) {
+      if (!sawError) {
+        log('Backend unreachable — running demo mode (simulated training)')
+        await simulateTraining()
+      }
     } finally {
       setTraining(false)
     }
@@ -270,9 +354,12 @@ export default function App() {
     file.text().then((text) => {
       try {
         const data = JSON.parse(text)
-        setLayers(data.layers)
-        setSettings(data.settings)
-        setProjectName(data.name || 'Loaded Project')
+        const parsed = sanitizeLayers(data.layers)
+        if (!parsed) { showToast('Not a valid CNNbuddy project'); return }
+        setLayers(parsed)
+        if (data.settings && typeof data.settings === 'object') setSettings({ ...defaultSettings, ...data.settings })
+        setProjectName(String(data.name ?? 'Loaded Project'))
+        setWeights(null)
         showToast('Project loaded')
       } catch {
         showToast('Invalid project file')
@@ -296,7 +383,7 @@ export default function App() {
         const res = await fetch(`${API}/export`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ layers, kind })
+          body: JSON.stringify({ layers, kind, dataset: settings.dataset })
         })
         const data = await res.json()
         download(data.filename, data.code)
@@ -304,10 +391,12 @@ export default function App() {
         return
       } catch {}
     }
-    const code = kind === 'pytorch' ? generatePythonCode(layers) : generateKerasCode(layers)
+    const code = kind === 'pytorch' ? generatePythonCode(layers, settings.dataset) : generateKerasCode(layers, settings.dataset)
     download(kind === 'pytorch' ? 'model_pytorch.py' : 'model_keras.py', code)
     showToast('Code exported')
   }
+
+  const paramsLabel = weights ? `${(weights.params / 1e6) >= 1 ? (weights.params / 1e6).toFixed(2) + 'M' : Math.round(weights.params / 1000) + 'K'} params` : null
 
   return (
     <div className="app">
@@ -327,7 +416,8 @@ export default function App() {
 
         <div className="nav-section">
           <h4>Workspace</h4>
-          <div className={`nav-item ${view === 'canvas' ? 'active' : ''}`} onClick={() => setView('canvas')}>🎨 Canvas</div>
+          <div className={`nav-item ${view === 'canvas' ? 'active' : ''}`} onClick={() => setView('canvas')}>🎨 CNN Canvas</div>
+          <div className={`nav-item ${view === 'game' ? 'active' : ''}`} onClick={() => setView('game')}>🎮 Game Lab</div>
           <div className={`nav-item ${view === 'guide' ? 'active' : ''}`} onClick={() => setView('guide')}>📖 Guide</div>
           <div className={`nav-item ${view === 'faq' ? 'active' : ''}`} onClick={() => setView('faq')}>❓ FAQ</div>
           <div className="nav-item disabled">👥 Groups <span className="soon-pill">Soon</span></div>
@@ -371,31 +461,46 @@ export default function App() {
             <aside className="left">
               <LayerPalette onAdd={addLayer} />
               <div className="panel model-summary">
-                <h3>Your model</h3>
-                <p className="hint">{layers.length} layers — click one to edit it.</p>
+                <h3>The CNN <span style={{ fontWeight: 400, color: 'var(--ink-3)' }}>· {layers.length} layers</span></h3>
                 <ol>
-                  {layers.map((l) => (
+                  {layers.map((l, i) => (
                     <li key={l.id} onClick={() => setSelectedId(l.id)} className={selectedId === l.id ? 'active' : ''}>
-                      {LAYER_META[l.type].icon} {l.label}
+                      <span>{LAYER_META[l.type].icon} {l.label}</span>
+                      <span className="shape">{shapeSteps[i]?.outShape}</span>
                     </li>
                   ))}
                 </ol>
+                <div className="tip" style={{ marginTop: 10 }}>
+                  <strong>This is your network.</strong> Top to bottom — images enter at the top, the answer comes out at the bottom.
+                </div>
               </div>
             </aside>
 
             <main className="canvas-wrap">
               <div className="canvas-header">
-                <span>Canvas — click a layer to edit it</span>
-                <button onClick={() => setLayers(defaultModel())}>Reset to starter CNN</button>
+                <span className="canvas-header-left">
+                  {paramsLabel && <span className="params-pill">⬡ {paramsLabel}</span>}
+                  {weights && (weights.trained
+                    ? <span className="trained-badge">trained weights</span>
+                    : <span className="untrained-badge">untrained</span>)}
+                </span>
+                <span className="canvas-header-right">
+                  <button className="weights-btn" onClick={() => loadWeights()} disabled={!backendOnline || weightsLoading}>
+                    {weightsLoading ? '⏳ Loading…' : '↻ Weights'}
+                  </button>
+                  <button onClick={() => setLayers(defaultModel())}>Reset to starter CNN</button>
+                </span>
               </div>
               <ReactFlow
                 nodes={rfNodes}
                 edges={rfEdges}
+                nodeTypes={nodeTypes}
                 onNodesChange={onNodesChange}
                 onEdgesChange={onEdgesChange}
                 onConnect={onConnect}
                 onNodeClick={(_, node) => setSelectedId(node.id)}
                 fitView
+                minZoom={0.4}
               >
                 <Background color="#E8E0D0" gap={20} />
                 <Controls />
@@ -418,6 +523,8 @@ export default function App() {
             </aside>
           </div>
         )}
+
+        {view === 'game' && <GameLab backendOnline={backendOnline} onNotify={showToast} />}
 
         {view === 'guide' && (
           <div className="view-scroll">

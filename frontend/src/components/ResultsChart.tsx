@@ -31,6 +31,7 @@ export default function ResultsChart({ data, logs }: Props) {
               <Legend />
               <Line type="monotone" dataKey="loss" stroke="#C96F6F" strokeWidth={2} name="Loss" dot={false} />
               <Line type="monotone" dataKey="accuracy" stroke="#2E7D4F" strokeWidth={2} name="Accuracy" dot={false} />
+              <Line type="monotone" dataKey="valAccuracy" stroke="#8B7BC7" strokeWidth={2} strokeDasharray="5 4" name="Val Accuracy" dot={false} />
             </LineChart>
           </ResponsiveContainer>
         </div>

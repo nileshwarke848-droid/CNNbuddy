@@ -1,9 +1,13 @@
 """Training loop — streams epoch results as JSON lines."""
 import json
+import os
 import torch
 import torch.nn as nn
 from .model import build_model
 from .datasets import get_builtin, get_custom, get_csv
+
+MODEL_DIR = os.path.join(os.path.dirname(__file__), "..", "data")
+MODEL_PATH = os.path.join(MODEL_DIR, "model.pt")
 
 
 def build_mlp(in_features: int, num_classes: int):
@@ -95,4 +99,9 @@ def train_stream(layers: list, settings: dict):
             }
         })
 
-    yield json.dumps({"type": "done", "accuracy": round(float(val_acc), 4)})
+    if is_csv:
+        yield json.dumps({"type": "done", "accuracy": round(float(val_acc), 4), "saved": False})
+    else:
+        os.makedirs(MODEL_DIR, exist_ok=True)
+        torch.save(model.state_dict(), MODEL_PATH)
+        yield json.dumps({"type": "done", "accuracy": round(float(val_acc), 4), "saved": MODEL_PATH})

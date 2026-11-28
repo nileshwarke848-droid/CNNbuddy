@@ -24,6 +24,7 @@ export default function TrainingPanel({ settings, onChange, training, onTrain, b
   }
 
   const handleDelete = async (kind: string, name: string) => {
+    if (!window.confirm(`Delete dataset "${name}"? This cannot be undone.`)) return
     await fetch(`/api/datasets/${kind}/${encodeURIComponent(name)}`, { method: 'DELETE' })
     await onDatasetsChanged()
     if (settings.dataset === `${kind}:${name}`) set('dataset', 'mnist')

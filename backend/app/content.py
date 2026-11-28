@@ -38,13 +38,15 @@ FAQ = [
     {"q": "What can I export?", "a": "PyTorch: a ready-to-run .py you can train and fine-tune anywhere. Keras/TensorFlow: the same architecture for the Keras ecosystem. Your model definition always travels with you — no lock-in."},
     {"q": "Can I train on my own CSV spreadsheet?", "a": "Yes. Upload a CSV where the last column is the label you want to predict. CNNbuddy trains a simple multilayer network on the numeric features (CNNs are designed for images)."},
     {"q": "What's the difference between the built-in datasets?", "a": "MNIST: 70,000 grayscale handwritten digits, easiest start. Fashion-MNIST: same size, clothes photos. CIFAR-10: 60,000 color photos (animals & vehicles) — the real test."},
+    {"q": "What is the Game Lab?", "a": "A practice arena where a CNN learns to play Star Catcher from pixels alone — no hand-written rules, no labeled data, just points for catching and punishment for missing. It trains in the background and keeps improving while you sleep; checkpoints save to your PC."},
+    {"q": "How do I see the actual CNN — not just a list?", "a": "Switch to the Canvas. Each block is a live view of the network: what it does, the tensor shape flowing through (e.g. 28×28×32 → 14×14×32), and once you train, its real learned filters shown as thumbnails and weight stats in the sidebar."},
     {"q": "What is Groups / shared compute?", "a": "Coming in Phase 2: teammates form a group, combine their GPUs, and train one model together — peer to peer, without uploading data to anyone."},
     {"q": "Something broke / it crashed. What now?", "a": "Check the terminal where the backend runs — Python prints the exact error there. Most issues on first run are a missing dependency (pip install -r requirements.txt) or port 8000 already in use."},
 ]
 
 ABOUT = {
     "name": "CNNbuddy",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "tagline": "Build AI / CNNs visually — no coding needed.",
     "stack": ["React + TypeScript", "React Flow canvas", "FastAPI + PyTorch", "Local-only, privacy-first"],
     "license": "MIT",

@@ -168,6 +168,25 @@ def get_csv(name: str, batch_size: int = 64):
             len(label_map), n_cols - 1, len(label_map))
 
 
+def custom_num_classes(dataset: str) -> int:
+    """Real class count for a custom:/csv: dataset id (falls back to 10)."""
+    try:
+        if dataset.startswith("custom:"):
+            name = dataset.split(":", 1)[1]
+            n = len(scan_user_folder(_custom_dir(name))["classes"])
+            return max(1, n)
+        if dataset.startswith("csv:"):
+            name = dataset.split(":", 1)[1]
+            path = os.path.join(CSV_ROOT, f"{name}.csv")
+            with open(path, newline="", encoding="utf-8", errors="ignore") as f:
+                rows = list(csv.reader(f))
+            labels = {r[-1].strip() for r in rows[1:] if r}
+            return max(2, len(labels))
+    except Exception:
+        pass
+    return 10
+
+
 def safe_slug(name: str) -> str:
     slug = re.sub(r"[^A-Za-z0-9_-]+", "_", (name or "").strip()).strip("_")
     if not slug:
