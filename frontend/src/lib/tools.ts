@@ -168,7 +168,7 @@ export const TOOLS: Tool[] = [
   { id: 'exp_keras', label: 'Export Keras .py', icon: '🚀', cat: 'export', color: C.export, kind: 'action', action: 'export_keras', desc: 'Same model for the Keras/TensorFlow ecosystem' },
   { id: 'exp_script', label: 'Export Train Script .py', icon: '🏋️', cat: 'export', color: C.export, kind: 'action', action: 'export_script', desc: 'Runnable training script — your layers plus the Train-panel settings, baked in' },
   { id: 'exp_ddp', label: 'Export DDP Train Script .py', icon: '🌐', cat: 'export', color: C.export, kind: 'action', action: 'export_ddp', desc: 'Multi-PC training over your LAN: 2–5 nodes, torchrun + DistributedDataParallel, data never leaves each node' },
-  { id: 'exp_pipe', label: 'Export Pipeline Train Script .py', icon: '🧩', cat: 'export', color: C.export, kind: 'action', action: 'export_pipe', desc: 'Model split across PCs — each node builds only its layers; size weak/strong machines via CNNbuddy_STAGE_LAYERS. Weights, grads and optimizer state divided' },
+  { id: 'exp_pipe', label: 'Export Pipeline Train Script .py', icon: '🧩', cat: 'export', color: C.export, kind: 'action', action: 'export_pipe', desc: 'Model split across PCs — each node builds only its layers; split is auto-benchmarked per PC (weak PCs → fewer layers), overridable via CNNbuddy_STAGE_LAYERS. Weights, grads and optimizer state divided' },
   { id: 'exp_save', label: 'Save Project .json', icon: '💾', cat: 'export', color: C.export, kind: 'action', action: 'save', desc: 'Download your project — re-import any time' },
   { id: 'exp_inspect', label: 'Inspect in Layers Editor', icon: '🧱', cat: 'export', color: C.export, kind: 'action', action: 'layers-editor', desc: 'Open the table editor to tweak and reorder' },
 

@@ -715,7 +715,7 @@ export default function App() {
               <button onClick={() => setExportAsk('keras')}>Export Keras</button>
               <button onClick={exportScript} title="Runnable training script with your layers and Train-panel settings baked in">Train Script</button>
               <button onClick={exportDdpScript} title="Multi-PC training over your LAN — torchrun + DistributedDataParallel. Honest speeds, data never leaves each node">🌐 DDP Script</button>
-              <button onClick={exportPipeScript} title="The model itself split across PCs — weak machines get fewer layers (CNNbuddy_STAGE_LAYERS). For models too big for one PC; slower than DDP">🧩 Pipe Script</button>
+              <button onClick={exportPipeScript} title="The model itself split across PCs — each node auto-benchmarks and gets a slice sized for its hardware (weak PCs fewer layers; override via CNNbuddy_STAGE_LAYERS). For models too big for one PC; slower than DDP">🧩 Pipe Script</button>
             </div>
           )}
         </header>

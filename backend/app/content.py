@@ -24,7 +24,7 @@ GUIDE = {
         {"icon": "📦", "title": "When it plays well", "body": "Export the trained policy as PyTorch or Keras/TensorFlow code and use it anywhere. The experimental desktop bridge (off by default, needs CNNbuddy_ALLOW_DESKTOP=1) can let it see and control a real desktop window."},
     ],
     "hardware": [
-        {"icon": "🖥️", "title": "What a LAN of PCs can really do", "body": "Two exports, two honest jobs. For SPEED on models that fit: Export → 🌐 DDP (full replica per node, data sharded, ~1.3–1.8× on five i5s). For a model TOO BIG for one PC: Export → 🧩 Pipe — the network is cut into slices, each PC builds only its layers, and CNNbuddy_STAGE_LAYERS lets weak PCs take fewer layers than strong ones. Weights, gradients and optimizer state are genuinely divided."},
+        {"icon": "🖥️", "title": "What a LAN of PCs can really do", "body": "Two exports, two honest jobs. For SPEED on models that fit: Export → 🌐 DDP (full replica per node, data sharded, ~1.3–1.8× on five i5s). For a model TOO BIG for one PC: Export → 🧩 Pipe — the network is cut into slices, each PC builds only its layers, and the split is AUTOMATIC — every node benchmarks itself for 2 seconds, scores are shared over the LAN, and layer slices are allocated proportionally (weak PCs fewer layers; override with CNNbuddy_STAGE_LAYERS). Weights, gradients and optimizer state are genuinely divided."},
         {"icon": "🧠", "title": "RAM is not actually combined", "body": "RAM is never pooled for arbitrary use. DDP replicates the whole model per node. The 🧩 Pipe export is real pipeline parallelism: each PC holds only its slice of the weights + gradients + optimizer state — a model that does not fit on one machine can train across five — but throughput is not higher (one batch at a time, work in series). FSDP and Petals go further (sharded everything, volunteer clusters) but need GPU-class nodes and fast networks."},
         {"icon": "💾", "title": "Your training data stays on your PC", "body": "DDP: each node loads only its local dataset — classes must match, shards should be roughly equal in size; nothing travels except gradient numbers — the federated-learning promise. Pipe: every node needs the SAME full dataset locally (it shows every sample to every slice, in the same seeded order) — only activations and gradients cross the LAN. Either way, raw data never leaves your machines."},
         {"icon": "🤖", "title": "Nice chatbots without a GPU cluster", "body": "Nobody trains frontier LLMs on five i5s. The realistic path is RAG: give ChatGPT or local Ollama your documents and a personality (My Agent today; a Knowledge Pack is next). Fine-tuning a 7B chat model realistically starts at one decent NVIDIA GPU (e.g. LoRA), not CPU clusters."},
@@ -63,7 +63,7 @@ FAQ = [
 
 ABOUT = {
     "name": "CNNbuddy",
-    "version": "1.5.0",
+    "version": "1.6.0",
     "tagline": "Build AI / CNNs visually — no coding needed.",
     "stack": ["React + TypeScript", "React Flow canvas", "FastAPI + PyTorch", "Local-only, privacy-first"],
     "license": "MIT",
