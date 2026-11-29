@@ -40,7 +40,8 @@ FAQ = [
     {"q": "How should I organize my image dataset?", "a": "One folder per class. For example dogs-vs-cats/train/dog/... and .../cat/... . Zipped or uploaded as a folder, CNNbuddy reads straight from that layout. The number of classes is detected automatically."},
     {"q": "What does \"loss\" and \"accuracy\" mean?", "a": "Accuracy = how often the model guesses right (higher is better). Loss = how wrong it is on average, penalizing confident mistakes heavily (lower is better). Watch accuracy rise and loss fall — that's learning."},
     {"q": "How many epochs should I train?", "a": "Start with 5. If accuracy is still climbing and loss still falling, try 10–20. If accuracy stops improving but loss keeps dropping, you're overfitting — stop earlier."},
-    {"q": "CPU or GPU?", "a": "CNNbuddy automatically uses your NVIDIA GPU if PyTorch detects one, otherwise it trains on CPU. MNIST on CPU takes a couple of minutes for a few epochs."},
+    {"q": "CPU or GPU?", "a": "The installer pulls the CPU-only build of PyTorch (about 200 MB — deliberately small). If you replace it with a CUDA build yourself (pip install torch with the cu121 index), the backend automatically trains on your NVIDIA GPU. MNIST on CPU takes a couple of minutes for a few epochs."},
+    {"q": "How big can my model or dataset get?", "a": "Honestly: this is a single-PC app. Comfortable range is small-to-medium CNNs (millions to tens of millions of parameters) and datasets that fit on your disk. It is not built for billion-parameter models, billions of samples, or billions of users — that needs GPUs, distributed training and streaming/sharded data, a deliberately different stack. One training runs at a time, large ZIPs stream to disk, and everything stays local."},
     {"q": "What can I export?", "a": "PyTorch: a ready-to-run .py you can train and fine-tune anywhere. Keras/TensorFlow: the same architecture for the Keras ecosystem. Your model definition always travels with you — no lock-in."},
     {"q": "Can I train on my own CSV spreadsheet?", "a": "Yes. Upload a CSV where the last column is the label you want to predict. CNNbuddy trains a simple multilayer network on the numeric features (CNNs are designed for images)."},
     {"q": "What's the difference between the built-in datasets?", "a": "MNIST: 70,000 grayscale handwritten digits, easiest start. Fashion-MNIST: same size, clothes photos. CIFAR-10: 60,000 color photos (animals & vehicles) — the real test."},
@@ -52,7 +53,7 @@ FAQ = [
 
 ABOUT = {
     "name": "CNNbuddy",
-    "version": "1.1.0",
+    "version": "1.3.0",
     "tagline": "Build AI / CNNs visually — no coding needed.",
     "stack": ["React + TypeScript", "React Flow canvas", "FastAPI + PyTorch", "Local-only, privacy-first"],
     "license": "MIT",

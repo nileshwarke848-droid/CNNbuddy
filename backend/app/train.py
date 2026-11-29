@@ -1,6 +1,7 @@
 """Training loop — streams epoch results as JSON lines."""
 import json
 import os
+import threading
 import torch
 import torch.nn as nn
 from .model import build_model
@@ -18,7 +19,19 @@ def build_mlp(in_features: int, num_classes: int):
     )
 
 
+_TRAIN_LOCK = threading.Lock()
+
 def train_stream(layers: list, settings: dict):
+    if not _TRAIN_LOCK.acquire(blocking=False):
+        yield json.dumps({"type": "error", "message": "A training run is already in progress on this PC — wait for it to finish before starting another. Two runs at once would fight over the saved weights (model.pt) and your CPU."}) + "\n"
+        return
+    try:
+        yield from _train_stream(layers, settings)
+    finally:
+        _TRAIN_LOCK.release()
+
+
+def _train_stream(layers: list, settings: dict):
     dataset = settings.get("dataset", "mnist")
     try:
         epochs = int(settings.get("epochs", 5))

@@ -1,8 +1,8 @@
 """CNNbuddy backend — FastAPI + PyTorch. Runs 100% locally."""
-import io
 import json
 import os
 import shutil
+import tempfile
 import zipfile
 from urllib.parse import urlparse
 from typing import List, Dict, Any
@@ -23,7 +23,7 @@ from app.model import build_model
 from app.rl.runner import RUNNER, LATEST as RL_LATEST
 from app.rl.desktop_bridge import probe as desktop_probe
 
-app = FastAPI(title="CNNbuddy Backend", version="1.1.0")
+app = FastAPI(title="CNNbuddy Backend", version="1.3.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -94,33 +94,52 @@ async def upload_zip(file: UploadFile = File(...), name: str = Form(...)):
     except ValueError as e:
         raise HTTPException(400, str(e))
     dest = os.path.join(CUSTOM_ROOT, slug)
-    shutil.rmtree(dest, ignore_errors=True)
-    os.makedirs(dest, exist_ok=True)
-    total_bytes = 0
     MAX_BYTES = 512 * 1024 * 1024  # 512 MB
+    tmp_zip = None
+    staging = None
     try:
-        raw = await file.read()
-        total_bytes = len(raw)
-        if total_bytes > MAX_BYTES:
-            raise HTTPException(413, "ZIP is larger than 512 MB — please trim it first.")
-        with zipfile.ZipFile(io.BytesIO(raw)) as zf:
-            for info in zf.infolist():
-                if info.is_dir():
-                    continue
-                if not info.filename.lower().endswith(IMG_EXTS):
-                    continue
-                target = safe_join(dest, info.filename)
-                os.makedirs(os.path.dirname(target), exist_ok=True)
-                with zf.open(info) as src, open(target, "wb") as out:
-                    shutil.copyfileobj(src, out)
-        normalize_custom_root(dest)
-        if scan_user_folder(dest)["total"] == 0:
-            shutil.rmtree(dest, ignore_errors=True)
+        # Stream to a temp file — never hold a 512 MB upload in memory — and
+        # stage extraction next to `dest` so a failed upload can't wipe an
+        # existing dataset of the same name.
+        total_bytes = 0
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".zip") as tmp:
+            tmp_zip = tmp.name
+            while True:
+                chunk = await file.read(8 * 1024 * 1024)
+                if not chunk:
+                    break
+                total_bytes += len(chunk)
+                if total_bytes > MAX_BYTES:
+                    raise HTTPException(413, "ZIP is larger than 512 MB — please trim it first.")
+                tmp.write(chunk)
+        staging = tempfile.mkdtemp(prefix=f".upload_{slug}_", dir=CUSTOM_ROOT)
+        try:
+            with zipfile.ZipFile(tmp_zip) as zf:
+                for info in zf.infolist():
+                    if info.is_dir():
+                        continue
+                    if not info.filename.lower().endswith(IMG_EXTS):
+                        continue
+                    target = safe_join(staging, info.filename)
+                    os.makedirs(os.path.dirname(target), exist_ok=True)
+                    with zf.open(info) as src, open(target, "wb") as out:
+                        shutil.copyfileobj(src, out)
+        except zipfile.BadZipFile:
+            raise HTTPException(400, "That file is not a valid ZIP archive.")
+        normalize_custom_root(staging)
+        if scan_user_folder(staging)["total"] == 0:
             raise HTTPException(400, "No usable images found. CNNbuddy needs one subfolder per class inside the ZIP (e.g. cats/1.jpg, dogs/2.jpg).")
-    except zipfile.BadZipFile:
-        raise HTTPException(400, "That file is not a valid ZIP archive.")
+        shutil.rmtree(dest, ignore_errors=True)
+        os.replace(staging, dest)
+        staging = None
     except ValueError as e:
         raise HTTPException(400, str(e))
+    finally:
+        if tmp_zip and os.path.isfile(tmp_zip):
+            try: os.unlink(tmp_zip)
+            except OSError: pass
+        if staging and os.path.isdir(staging):
+            shutil.rmtree(staging, ignore_errors=True)
     return next((d for d in list_custom() if d["name"] == slug), {"id": f"custom:{slug}", "name": slug})
 
 
@@ -131,32 +150,37 @@ async def upload_images(files: List[UploadFile] = File(...), paths: str = Form("
     except ValueError as e:
         raise HTTPException(400, str(e))
     dest = os.path.join(CUSTOM_ROOT, slug)
-    shutil.rmtree(dest, ignore_errors=True)
-    os.makedirs(dest, exist_ok=True)
+    staging = None
     try:
-        rel_paths = json.loads(paths)
-    except json.JSONDecodeError:
-        rel_paths = []
-    saved = 0
-    for i, f in enumerate(files):
-        rel = rel_paths[i] if i < len(rel_paths) else f.filename
-        if not (rel or "").lower().endswith(IMG_EXTS):
-            continue
         try:
-            target = safe_join(dest, rel)
-        except ValueError:
-            continue
-        os.makedirs(os.path.dirname(target), exist_ok=True)
-        with open(target, "wb") as out:
-            shutil.copyfileobj(f.file, out)
-        saved += 1
-    normalize_custom_root(dest)
-    if saved == 0:
+            rel_paths = json.loads(paths)
+        except json.JSONDecodeError:
+            rel_paths = []
+        staging = tempfile.mkdtemp(prefix=f".upload_{slug}_", dir=CUSTOM_ROOT)
+        saved = 0
+        for i, f in enumerate(files):
+            rel = rel_paths[i] if i < len(rel_paths) else f.filename
+            if not (rel or "").lower().endswith(IMG_EXTS):
+                continue
+            try:
+                target = safe_join(staging, rel)
+            except ValueError:
+                continue
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with open(target, "wb") as out:
+                shutil.copyfileobj(f.file, out)
+            saved += 1
+        normalize_custom_root(staging)
+        if saved == 0:
+            raise HTTPException(400, "No image files found. Expected .jpg/.png/.webp images in class subfolders.")
+        if scan_user_folder(staging)["total"] == 0:
+            raise HTTPException(400, "No usable images found. CNNbuddy needs one subfolder per class (e.g. cats/1.jpg, dogs/2.jpg).")
         shutil.rmtree(dest, ignore_errors=True)
-        raise HTTPException(400, "No image files found. Expected .jpg/.png/.webp images in class subfolders.")
-    if scan_user_folder(dest)["total"] == 0:
-        shutil.rmtree(dest, ignore_errors=True)
-        raise HTTPException(400, "No usable images found. CNNbuddy needs one subfolder per class (e.g. cats/1.jpg, dogs/2.jpg).")
+        os.replace(staging, dest)
+        staging = None
+    finally:
+        if staging and os.path.isdir(staging):
+            shutil.rmtree(staging, ignore_errors=True)
     return next((d for d in list_custom() if d["name"] == slug), {"id": f"custom:{slug}", "name": slug, "total": saved})
 
 

@@ -77,6 +77,14 @@ The shell adds a **system tray** entry: closing the window hides CNNbuddy to the
 - The Windows installer is **unsigned** — expect SmartScreen friction until a code-signing certificate exists.
 - Exported code assumes standard input sizes (MNIST/Fashion 28², CIFAR 32², custom images 64²). Keras export covers the sequential subset — residual/branching blocks are refused with a clear message rather than emitted broken.
 - The ✓ preset badges are 1-epoch **smoke tests on a synthetic toy dataset** — they prove "builds & trains", not leaderboard accuracy.
+- "Scale to billions" is out of scope by design (see 'How big can it scale?') — one PC, one training at a time, local data only.
+
+## How big can it scale? (honest answer)
+- **Built for:** one person, one PC, small-to-medium CNNs — think millions to low tens of millions of parameters, datasets from KBs to a few GB (512 MB ZIP per upload, streaming to disk so a big upload never spikes RAM).
+- **Comfortable examples:** MNIST/Fashion in minutes, CIFAR-10 in tens of minutes, custom image folders with thousands of images — all locally, all private.
+- **Not built for:** billion-parameter models, billions of images/samples, or billions of users/requests. That requires a different stack: CUDA torch + DDP/FSDP across nodes, streaming/sharded data (WebDataset-style), a task queue and model registry, and a replicated API behind a load balancer. This repo deliberately ships the opposite: private, local, single-user.
+- **What *is* engineered to hold up:** one-training-at-a-time lock (no `model.pt` races, no self-DOS of your CPU), streaming uploads with atomic swap (a failed upload never destroys your existing dataset), optional background data-loading workers (`CNNbuddy_NUM_WORKERS=2 ./start.sh` — safe on Windows because the default stays 0), 512 MB caps on image ZIPs / 64 MB on CSVs, CPU-only wheels.
+- **Scaling path if you ever outgrow it:** install a CUDA build of torch on an NVIDIA machine and the backend picks the GPU automatically (installer ships CPU wheels on purpose); then DDP/FSDP and streaming datasets are the real milestones — that's Phase 2+ territory, not a flag to flip.
 
 ## Architecture
 - `frontend/` — React + TypeScript + React Flow, custom cream theme; built to `frontend/dist` and served by the backend (vendor chunks split: react / flow / recharts)
