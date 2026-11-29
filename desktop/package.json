@@ -1,0 +1,13 @@
+{
+  "name": "cnnbuddy-desktop",
+  "version": "1.2.0",
+  "private": true,
+  "description": "CNNbuddy desktop window — an Electron shell for the app that install.bat sets up locally.",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^31.7.6"
+  }
+}

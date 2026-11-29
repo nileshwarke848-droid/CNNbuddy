@@ -28,6 +28,21 @@ Double-click **`CNNbuddy.app`** in the cloned folder. First click offers to inst
 
 Then open **http://localhost:8000** — that's the whole app. One install, one port, no accounts.
 
+### Windows — separate window (optional) 🖥️
+If you want CNNbuddy in its own application window instead of a browser tab (the n8n/Langflow-style feel), run this once after `install.bat`:
+
+```bat
+install-desktop.bat
+```
+
+Then launch it with:
+
+```bat
+start-desktop.bat
+```
+
+This is an Electron shell around the same local install — it starts the backend and opens CNNbuddy without browser chrome. It does **not** bundle PyTorch or TensorFlow; `install.bat` remains the source of truth for the engine. Browser mode (`start.bat`) keeps working either way.
+
 **Requirements:** Python 3.9+ and Node 18+ (the installer checks and tells you what's missing). The heavy lifting is PyTorch's **CPU build (~200 MB, one-time)** — this repo deliberately does **not** pull CUDA libraries, TensorFlow, Docker images, or cloud anything.
 
 > First install takes a few minutes (downloading PyTorch + building the web app). It's a one-time cost and it's honest: everything afterwards runs on your PC, offline, for free.
