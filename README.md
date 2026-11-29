@@ -133,6 +133,7 @@ npm run dev                     # OR: dev mode with hot reload on :5173 (proxies
 - [x] Phase 1.4: DDP multi-PC training export (torchrun/DistributedDataParallel) + honest “What your hardware can build” guide
 - [x] Phase 1.5: Pipeline-parallel export (`train_pipe.py`) — model slices reassemble into one full state_dict; verified against a socket-based distributed test harness
 - [x] Phase 1.6: Pipe split is automatic — nodes self-benchmark and layers are allocated proportionally (largest-remainder); manual override retained
+- [x] Phase 1.7: Reference algorithms for internet-scale groups + honest capacity math (`backend/app/group_scale.py`, `docs/GROUPS_AT_SCALE.md`) — tested reference code, not a live service
 - [ ] Phase 2: True peer-to-peer sharded compute (FSDP/Petals-class — model parts distributed by hardware, data stays local); RAG Knowledge Pack for My Agent; native desktop packaging (Tauri) if Electron's weight becomes a problem; verified desktop-game bridge
 - [ ] Phase 3: More layers, templates, model hub
 
