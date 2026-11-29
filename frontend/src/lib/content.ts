@@ -60,7 +60,7 @@ export const FALLBACK_FAQ = [
   { q: 'Something broke / it crashed. What now?', a: 'Check the backend terminal — Python prints the exact error there. Most first-run issues are missing dependencies or port 8000 in use.' },
 ]
 
-export const FALLBACK_ABOUT = { name: 'CNNbuddy', version: '1.8.0', tagline: 'Build AI / CNNs visually — no coding needed.', stack: ['React + TypeScript', 'React Flow canvas', 'FastAPI + PyTorch', 'Local-only, privacy-first'], license: 'MIT' }
+export const FALLBACK_ABOUT = { name: 'CNNbuddy', version: '1.8.1', tagline: 'Build AI / CNNs visually — no coding needed.', stack: ['React + TypeScript', 'React Flow canvas', 'FastAPI + PyTorch', 'Local-only, privacy-first'], license: 'MIT' }
 
 export type GuideData = typeof FALLBACK_GUIDE
 export type FaqItem = { q: string; a: string }

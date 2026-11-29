@@ -63,7 +63,7 @@ FAQ = [
 
 ABOUT = {
     "name": "CNNbuddy",
-    "version": "1.8.0",
+    "version": "1.8.1",
     "tagline": "Build AI / CNNs visually — no coding needed.",
     "stack": ["React + TypeScript", "React Flow canvas", "FastAPI + PyTorch", "Local-only, privacy-first"],
     "license": "MIT",
