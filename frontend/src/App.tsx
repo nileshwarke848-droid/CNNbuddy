@@ -13,7 +13,7 @@ import {
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 
-import { LayerNode, LayerType, LAYER_META, defaultModel, uid, TrainSettings, TrainPoint, generatePythonCode, generateKerasCode } from './lib/types'
+import { LayerNode, LayerType, LAYER_META, defaultModel, uid, TrainSettings, TrainPoint, generatePythonCode, generateKerasCode, generateTrainingScript } from './lib/types'
 import { datasetMeta, simulateShapes } from './lib/simulate'
 import { FALLBACK_GUIDE, FALLBACK_FAQ, FALLBACK_ABOUT, GuideData, FaqItem } from './lib/content'
 import { loadRegistry, saveToRegistry, cloneLayers, SavedModel } from './lib/registry'
@@ -118,6 +118,7 @@ export default function App() {
   const skipHistoryRef = useRef(false)
   const [undoTick, setUndoTick] = useState(0)
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [exportAsk, setExportAsk] = useState<null | 'pytorch' | 'keras'>(null)
 
   useEffect(() => {
     if (skipHistoryRef.current) {
@@ -289,12 +290,23 @@ export default function App() {
     }
   }
 
+  const invalidAfterFlatten = useMemo(() => {
+    const flat = layers.findIndex((l) => l.type === 'flatten')
+    if (flat === -1) return new Set<string>()
+    const bad = new Set<string>()
+    for (const l of layers.slice(flat + 1)) {
+      if (['conv2d', 'maxpool', 'avgpool', 'resblock', 'dropout2d'].includes(l.type)) bad.add(l.id)
+    }
+    return bad
+  }, [layers])
+
   const nodes: Node[] = useMemo(
     () =>
       layers.map((l, i) => ({
         id: l.id,
         type: 'cnn',
         data: {
+          invalid: invalidAfterFlatten.has(l.id) ? 'After a Flatten the tensor is 1-D — this layer cannot run here. Move it above the Flatten.' : undefined,
           icon: LAYER_META[l.type].icon,
           label: l.label,
           chips: chipsFor(l),
@@ -308,7 +320,7 @@ export default function App() {
         position: { x: 60, y: i * 118 }
       })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [layers, shapeSteps, selectedId, weightsByIndex, weights?.trained]
+    [layers, shapeSteps, selectedId, weightsByIndex, weights?.trained, invalidAfterFlatten]
   )
 
   const edges: Edge[] = useMemo(
@@ -359,8 +371,9 @@ export default function App() {
     if (tool.kind === 'action') {
       switch (tool.action) {
         case 'gamelab': setView('game'); break
-        case 'export_pytorch': exportCode('pytorch'); break
-        case 'export_keras': exportCode('keras'); break
+        case 'export_pytorch': setExportAsk('pytorch'); break
+        case 'export_keras': setExportAsk('keras'); break
+        case 'export_script': exportScript(); break
         case 'save': saveProject(); break
         case 'guide': setView('guide'); break
         case 'combiner': setView('combiner'); break
@@ -555,12 +568,17 @@ export default function App() {
     URL.revokeObjectURL(url)
   }
 
-  const exportCode = async (kind: 'pytorch' | 'keras') => {
-    if (String(settings.dataset).toLowerCase().startsWith('csv:')) {
+  const exportCode = async (kind: 'pytorch' | 'keras', mode: 'backend' | 'quick') => {
+    const ds = String(settings.dataset).toLowerCase()
+    if (ds.startsWith('csv:')) {
       showToast('CSV training ignores the canvas and builds a built-in MLP — there is no CNN to export. Export applies to image datasets.')
       return
     }
-    if (backendOnline) {
+    if (mode === 'backend') {
+      if (!backendOnline) {
+        showToast('Backend export needs the Python backend (start.sh / install.bat). Choose Quick export for the offline subset.')
+        return
+      }
       try {
         const res = await fetch(`${API}/export`, {
           method: 'POST',
@@ -579,18 +597,28 @@ export default function App() {
           return
         }
         download(data.filename, data.code)
-        showToast(`Exported ${data.filename}`)
-        return
+        showToast(`Exported ${data.filename} (backend — the reference exporter)`)
       } catch {
-        showToast('Export failed — backend unreachable, using quick export…')
+        showToast('Export failed — could not reach the backend. Is it still running? Try Quick export.')
       }
+      return
     }
     try {
       const code = kind === 'pytorch' ? generatePythonCode(layers, settings.dataset) : generateKerasCode(layers, settings.dataset)
       download(kind === 'pytorch' ? 'model_pytorch.py' : 'model_keras.py', code)
-      showToast('Code exported (quick export — the backend exporter is the reference)')
+      showToast('Exported via quick export (offline — the backend exporter is the reference)')
     } catch (err: any) {
       showToast(`Can't export: ${err?.message ?? err}`)
+    }
+  }
+
+  const exportScript = () => {
+    try {
+      const code = generateTrainingScript(layers, settings)
+      download('train_model.py', code)
+      showToast('Exported train_model.py — run it anywhere torch + torchvision are installed')
+    } catch (err: any) {
+      showToast(`Can't export training script: ${err?.message ?? err}`)
     }
   }
 
@@ -661,8 +689,9 @@ export default function App() {
                 Load
                 <input type="file" accept=".json" onChange={loadProject} hidden />
               </label>
-              <button onClick={() => exportCode('pytorch')}>Export PyTorch</button>
-              <button onClick={() => exportCode('keras')}>Export Keras</button>
+              <button onClick={() => setExportAsk('pytorch')}>Export PyTorch</button>
+              <button onClick={() => setExportAsk('keras')}>Export Keras</button>
+              <button onClick={exportScript} title="Runnable training script with your layers and Train-panel settings baked in">Train Script</button>
             </div>
           )}
         </header>
@@ -786,6 +815,7 @@ export default function App() {
             <aside className="right">
               <PropertiesPanel layer={selectedLayer} onUpdate={updateLayer} onDelete={deleteLayer} onMove={moveLayer} />
               <TrainingPanel
+                layers={layers}
                 settings={settings}
                 onChange={setSettings}
                 training={training}
@@ -831,11 +861,32 @@ export default function App() {
           onClose={() => setPaletteOpen(false)}
           onTool={(tool) => { handleTool(tool); setPaletteOpen(false) }}
           onNavigate={(v) => setView(v)}
-          onExport={(kind) => { setView('maker'); exportCode(kind) }}
+          onExport={(kind) => { setView('maker'); kind === 'script' ? exportScript() : setExportAsk(kind) }}
           onSave={saveProject}
           onTrain={() => { setView('maker'); train() }}
           onNewProject={newProject}
         />
+      )}
+
+
+      {exportAsk && (
+        <div className="export-overlay" role="dialog" aria-modal="true" aria-label="Choose export mode" onClick={() => setExportAsk(null)}>
+          <div className="export-card" onClick={(e) => e.stopPropagation()}>
+            <h3>Export {exportAsk === 'pytorch' ? 'PyTorch' : 'Keras'} — pick a path</h3>
+            <p className="hint" style={{ marginTop: 2 }}>Both produce a runnable <code>.py</code> — pick per situation.</p>
+            <div className="export-options">
+              <button className="export-option" disabled={!backendOnline} onClick={() => { const k = exportAsk; setExportAsk(null); exportCode(k, 'backend') }}>
+                <span className="export-option-title">🔧 Backend export <em>(reference)</em></span>
+                <span className="export-option-sub">{backendOnline ? 'Handles everything, including Residual Blocks — uses your local backend.' : 'Needs the Python backend running (start.sh / install.bat).'}</span>
+              </button>
+              <button className="export-option" onClick={() => { const k = exportAsk; setExportAsk(null); exportCode(k, 'quick') }}>
+                <span className="export-option-title">⚡ Quick export <em>(offline)</em></span>
+                <span className="export-option-sub">Instant, no backend needed. Plain Sequential subset — Residual Blocks are refused, not faked.</span>
+              </button>
+            </div>
+            <button className="export-cancel" onClick={() => setExportAsk(null)}>Cancel</button>
+          </div>
+        </div>
       )}
 
       {/* ⌘K hint for discoverability */}

@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 5173",
     "build": "tsc && vite build",
-    "preview": "vite preview --host 0.0.0.0 --port 5173"
+    "preview": "vite preview --host 0.0.0.0 --port 5173",
+    "check:quick-export": "esbuild scripts/quick-export-check.ts --bundle --platform=node --format=cjs --outfile=node_modules/.cache/quick-export-check.cjs --loader:.ts=ts && node node_modules/.cache/quick-export-check.cjs"
   },
   "dependencies": {
     "@xyflow/react": "^12.3.0",

@@ -4,7 +4,7 @@
 // that exact same backend and opens it without a browser chrome.
 'use strict';
 
-const { app, BrowserWindow, shell } = require('electron');
+const { app, BrowserWindow, shell, Tray, Menu, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
@@ -18,6 +18,8 @@ const READY_TIMEOUT_MS = 60000;
 
 let backendProcess = null;
 let win = null;
+let tray = null;
+let isQuitting = false;
 
 function repoPath(...parts) {
   return path.join(ROOT, ...parts);
@@ -100,6 +102,48 @@ function startBackend() {
   return log;
 }
 
+function showAndFocusWindow() {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+function loginItemEnabled() {
+  try { return app.getLoginItemSettings().openAtLogin === true; } catch { return false; }
+}
+
+function setLoginItem(enabled) {
+  try { app.setLoginItemSettings({ openAtLogin: enabled }); } catch (err) {
+    console.error(`could not toggle start-with-Windows: ${err}`);
+  }
+}
+
+function setupTray() {
+  if (tray) return;
+  try {
+    const icon = nativeImage.createFromPath(repoPath('assets', 'AppIcon-1024.png')).resize({ width: 16, height: 16 });
+    tray = new Tray(icon);
+    tray.setToolTip('CNNbuddy — local server running');
+    const menu = Menu.buildFromTemplate([
+      { label: 'Open CNNbuddy', click: showAndFocusWindow },
+      {
+        label: 'Start with Windows',
+        type: 'checkbox',
+        checked: loginItemEnabled(),
+        click: (item) => setLoginItem(!!item.checked),
+      },
+      { type: 'separator' },
+      { label: 'Quit CNNbuddy', click: () => { isQuitting = true; app.quit(); } },
+    ]);
+    tray.setContextMenu(menu);
+    tray.on('click', showAndFocusWindow);
+  } catch (err) {
+    console.error(`tray unavailable (${err}) — closing the window will quit instead`);
+    tray = null;
+  }
+}
+
 function killBackendTree() {
   if (!backendProcess || backendProcess.killed) return;
   const pid = backendProcess.pid;
@@ -139,6 +183,13 @@ async function createMainWindow() {
   });
 
   // Open target=_blank / external links in the system browser, never in-app.
+  win.on('close', (event) => {
+    if (isQuitting || !tray) return; // no tray → closing quits normally
+    event.preventDefault();
+    win.hide();
+    try { tray.displayBalloon({ title: 'CNNbuddy', content: 'Still running in the system tray — right-click the icon and choose Quit to stop it.' }); } catch {}
+  });
+
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url)) shell.openExternal(url);
     return { action: 'deny' };
@@ -146,6 +197,8 @@ async function createMainWindow() {
   win.webContents.on('will-navigate', (event, url) => {
     if (url !== APP_URL && !url.startsWith(APP_URL + '/')) event.preventDefault();
   });
+
+  setupTray();
 
   if (!isInstalled()) {
     showErrorPage('CNNbuddy is not installed yet',
@@ -183,6 +236,6 @@ if (!gotLock) {
 
   app.whenReady().then(createMainWindow);
   app.on('window-all-closed', () => app.quit());
-  app.on('before-quit', killBackendTree);
+  app.on('before-quit', () => { isQuitting = true; if (tray) { tray.destroy(); tray = null; } killBackendTree(); });
   app.on('quit', killBackendTree);
 }

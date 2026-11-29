@@ -1,0 +1,2 @@
+# Dev-only dependencies (tests). The app itself needs backend/requirements.txt only.
+pytest>=8.0

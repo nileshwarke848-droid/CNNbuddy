@@ -1,3 +1,5 @@
+import os
+import json
 """Simulate tensor shapes through the CNNbuddy layer stack.
 Used by /api/architecture, the canvas inspector and the code exports."""
 
@@ -91,11 +93,11 @@ def final_linear_size(layers, in_channels=1, input_size=28):
     return flat
 
 
-DATASET_META = {
-    "mnist": {"in_channels": 1, "input_size": 28, "num_classes": 10, "shape": (28, 28, 1)},
-    "fashion": {"in_channels": 1, "input_size": 28, "num_classes": 10, "shape": (28, 28, 1)},
-    "cifar10": {"in_channels": 3, "input_size": 32, "num_classes": 10, "shape": (32, 32, 3)},
-}
+# Single source of truth for built-in datasets — shared/dataset_meta.json,
+# consumed by the frontend too (frontend/src/lib/simulate.ts). Do not edit here.
+_META_PATH = os.path.join(os.path.dirname(__file__), "..", "..", "shared", "dataset_meta.json")
+with open(_META_PATH, encoding="utf-8") as _f:
+    DATASET_META = {k: {**v, "shape": tuple(v["shape"])} for k, v in json.load(_f).items()}
 
 
 def dataset_meta(name: str):

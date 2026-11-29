@@ -1,5 +1,8 @@
 // Tensor shape simulation — mirrors backend/app/shapes.py (runs fully offline).
 import { LayerNode } from './types'
+// Single source of truth for built-in datasets — shared/dataset_meta.json,
+// consumed by the backend too (backend/app/shapes.py). Do not edit here.
+import SHARED_META from '../../../shared/dataset_meta.json'
 
 export interface ShapeStep {
   index: number
@@ -18,10 +21,11 @@ export interface DatasetMeta {
 
 export function datasetMeta(name: string): DatasetMeta {
   const n = (name || 'mnist').toLowerCase()
-  if (n.startsWith('cifar10')) return { inChannels: 3, inputSize: 32, numClasses: 10, shape: [32, 32, 3] }
   if (n.startsWith('custom:')) return { inChannels: 3, inputSize: 64, numClasses: 10, shape: [64, 64, 3] }
   if (n.startsWith('csv:')) return { inChannels: 1, inputSize: 0, numClasses: 10, shape: [1, 1, 1] }
-  return { inChannels: 1, inputSize: 28, numClasses: 10, shape: [28, 28, 1] }
+  const key = (['cifar10', 'fashion', 'mnist'] as const).find(k => n.startsWith(k)) ?? 'mnist'
+  const m = (SHARED_META as Record<string, { in_channels: number; input_size: number; num_classes: number; shape: number[] }>)[key]
+  return { inChannels: m.in_channels, inputSize: m.input_size, numClasses: m.num_classes, shape: m.shape as [number, number, number] }
 }
 
 export function simulateShapes(layers: LayerNode[], meta: DatasetMeta): ShapeStep[] {

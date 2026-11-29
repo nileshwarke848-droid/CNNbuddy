@@ -43,6 +43,10 @@ start-desktop.bat
 
 This is an Electron shell around the same local install — it starts the backend and opens CNNbuddy without browser chrome. It does **not** bundle PyTorch or TensorFlow; `install.bat` remains the source of truth for the engine. Browser mode (`start.bat`) keeps working either way.
 
+The shell adds a **system tray** entry: closing the window hides CNNbuddy to the tray (the local server keeps running); right-click the tray icon → **Quit** to stop everything, or tick **Start with Windows** to launch it at sign-in.
+
+**Build the Windows installer yourself** (NSIS): `cd desktop && npm ci && npm run dist` → `desktop/dist/CNNbuddy-Setup-*.exe`. It's **unsigned** unless you set `CSC_LINK` / `CSC_KEY_PASSWORD` (repo secrets for CI) — SmartScreen will warn on unsigned builds, exactly like any open-source app without a cert. The `Desktop (Windows installer)` GitHub workflow builds it on demand and on `v*` tags.
+
 **Requirements:** Python 3.9+ and Node 18+ (the installer checks and tells you what's missing). The heavy lifting is PyTorch's **CPU build (~200 MB, one-time)** — this repo deliberately does **not** pull CUDA libraries, TensorFlow, Docker images, or cloud anything.
 
 > First install takes a few minutes (downloading PyTorch + building the web app). It's a one-time cost and it's honest: everything afterwards runs on your PC, offline, for free.
@@ -58,11 +62,11 @@ This is an Electron shell around the same local install — it starts the backen
 - 🎨 **CNN Maker** — a live diagram of your network. Real tensor shapes flow through each block (`28×28×32 → 14×14×32`), learned filters appear as thumbnails after training. Undo/redo (`Ctrl/Cmd+Z`), `Ctrl/Cmd+K` command palette, 100+ tools & pre-made blocks (Conv, BatchNorm, ResNet skip blocks, MobileNet-style depthwise, VGG…).
 - 🧬 **Combiner** — snap pre-made architectures together into one new model. ✓ marks architectures that passed a measured smoke test on this machine.
 - 🧱 **Layers Editor** — reorder, duplicate, retune every layer precisely; save to **My Models** with automatic versioning (v1, v2, v3…) and a **what-changed diff** between versions.
-- 📊 **Local training** — MNIST / Fashion-MNIST / CIFAR-10 in one click, or **your own files**: image ZIP/folder (one subfolder per class) or CSV (label in the last column). Built-in extras: **🩺 dataset health check** (corrupt files, class imbalance, size gaps), **🔄 augmentation**, **⏯ resume from saved weights**, and a **plain-English verdict** after every run ("memorizing vs learning", plateau, overfitting — in human words).
+- 📊 **Local training** — MNIST / Fashion-MNIST / CIFAR-10 in one click, or **your own files**: image ZIP/folder (one subfolder per class) or CSV (label in the last column). Built-in extras: **🩺 dataset health check** (corrupt files, class imbalance, size gaps), **🔄 augmentation**, **⏯ resume from saved weights**, and a **🧪 Check model** pre-flight (builds + one dummy forward pass — catches broken layer orders before you burn GPU/CPU minutes), a **plain-English verdict** after every run ("memorizing vs learning", plateau, overfitting — in human words).
 - 🔥 **Grad-CAM** — see *which pixels* drove the CNN's decision, right in the app. Needs trained weights + a conv layer.
 - 🤖 **My Agent** — the no-coder's path to their own AI: design a chatbot's personality in plain English, pick a brain (your OpenAI key — stays in your browser — or a **free local model via Ollama**), give it skills (knows CNNs, sees your canvas, can trigger training), chat with it **inside CNNbuddy**… then **download it as a single `my_agent.py`** — zero dependencies, Python 3 only, runs anywhere. *CNNbuddy + ChatGPT (or Ollama) → your own AI agent.*
 - 🎮 **Game Lab** — watch a CNN learn to play Star Catcher from raw pixels (deep Q-learning, no rules). Checkpoints resume across sessions.
-- 💾 **Exports** — runnable **PyTorch** / **Keras** code (real tensor dims), `.pt` weights download, `.cnnbuddy.json` project files.
+- 💾 **Exports** — runnable **PyTorch** / **Keras** code (real tensor dims), a one-click **runnable training script** (your layers + Train-panel settings baked in), `.pt` weights download, `.cnnbuddy.json` project files. Every export asks which path you want — 🔧 backend (the reference; handles Residual Blocks) or ⚡ quick offline (plain Sequential subset, refuses loudly rather than emitting wrong code).
 - 📖 **Guide** & ❓ **FAQ** — every layer explained in plain words, for people who've never trained anything.
 
 ## Honest limitations
@@ -70,14 +74,32 @@ This is an Electron shell around the same local install — it starts the backen
 - The Game Lab desktop bridge is **experimental and unverified on real desktops** — it needs `CNNbuddy_ALLOW_DESKTOP=1`, `mss`, `pyautogui` and your explicit opt-in. The built-in game is the supported path.
 - Pre-trained Star Catcher weights aren't bundled; give it ~150 episodes (≈2 min CPU) for decent play.
 - Grad-CAM ships attention maps, not causation — a hint, not a proof.
+- The Windows installer is **unsigned** — expect SmartScreen friction until a code-signing certificate exists.
 - Exported code assumes standard input sizes (MNIST/Fashion 28², CIFAR 32², custom images 64²). Keras export covers the sequential subset — residual/branching blocks are refused with a clear message rather than emitted broken.
 - The ✓ preset badges are 1-epoch **smoke tests on a synthetic toy dataset** — they prove "builds & trains", not leaderboard accuracy.
 
 ## Architecture
-- `frontend/` — React + TypeScript + React Flow, custom cream theme; built to `frontend/dist` and served by the backend
+- `frontend/` — React + TypeScript + React Flow, custom cream theme; built to `frontend/dist` and served by the backend (vendor chunks split: react / flow / recharts)
 - `backend/` — FastAPI + PyTorch; training streams NDJSON; the whole app runs from one process on `:8000`
 - `scripts/` — `make_toy_dataset.py` (deterministic synthetic set), `benchmark_presets.py` (1-epoch smoke test of every preset)
+- `shared/dataset_meta.json` — single source of truth for built-in dataset shapes (imported by both the TS canvas and the Python simulator). `scripts/check_simulators.py` proves the two shape simulators agree, case by case.
 - No database, no telemetry, no accounts, no cloud. State lives in your browser + `backend/data/` (gitignored).
+
+## Development
+```bash
+# tests (no torch needed — exporter/shape contracts only)
+pip install -r backend/requirements-dev.txt
+python -m pytest backend/tests -q
+
+# quick-export generator checks (offline, no backend)
+cd frontend && npm run check:quick-export
+
+# shape-simulator parity (TS ↔ Python), 7 layer-stack cases
+python scripts/check_simulators.py
+```
+CI (`.github/workflows/ci.yml`) runs all of the above plus `vite build` and `compileall` on every push. `.github/workflows/desktop.yml` builds the Windows NSIS installer on `v*` tags or via *Run workflow*.
+
+**Reproducible installs.** `.nvmrc` pins Node 20; `backend/requirements.txt` lists the tested versions next to permissive minimums; the CPU-only PyTorch wheels come from the pytorch.org CPU index (see the header comment). Exact pins differ per platform/CPU, so instead of a fake-universal lockfile: on your machine run `pip freeze > backend/requirements-lock.txt` after a green install and keep it for your records.
 
 ## Manual setup (if you prefer not to use the scripts)
 ```bash
@@ -98,7 +120,8 @@ npm run dev                     # OR: dev mode with hot reload on :5173 (proxies
 - [x] Phase 1: Visual builder + local training + custom datasets + Guide/FAQ
 - [x] Phase 1.1: CNN Inspector (weights on canvas) + Game Lab (RL) + export fixes
 - [x] Phase 1.2: One-command install (`./install.sh` / `install.bat`), single-port run, My Agent (no-code custom AI), ResNet blocks, Grad-CAM, dataset health, undo/redo, command palette, run verdicts, model versioning & diffs
-- [ ] Phase 2: Groups + peer-to-peer compute sharing; desktop packaging (Tauri); verified desktop-game bridge
+- [x] Phase 1.3: Optional Windows desktop window (Electron) with tray + Start-with-Windows, NSIS installer workflow; CI (tests, builds, simulator parity)
+- [ ] Phase 2: Groups + peer-to-peer compute sharing; native desktop packaging (Tauri) if Electron's weight becomes a problem; verified desktop-game bridge
 - [ ] Phase 3: More layers, templates, model hub
 
 See [PLAN.md](./PLAN.md) for the full plan.

@@ -1,5 +1,4 @@
 """Export model as PyTorch / Keras Python code — dims computed, not guessed."""
-from .model import build_model  # noqa: F401  (kept for compatibility)
 from .shapes import dataset_meta
 
 
@@ -84,6 +83,11 @@ def _sim(layers, in_channels, input_size):
     return steps, channels, spatial, flat
 
 
+def _guard_csv(dataset: str):
+    if str(dataset).lower().startswith("csv:"):
+        raise ValueError("CSV training ignores the canvas and builds a built-in MLP — there is no CNN to export. Export applies to image datasets.")
+
+
 def _guard_order(layers):
     seen_flat = False
     for l in layers:
@@ -96,6 +100,7 @@ def _guard_order(layers):
 
 
 def export_pytorch_code(layers, dataset: str = "mnist") -> str:
+    _guard_csv(dataset)
     _guard_order(layers)
     meta = dataset_meta(dataset)
     in_ch, size = meta["in_channels"], meta["input_size"]
@@ -181,6 +186,7 @@ def _tail_linear(steps, num_classes):
 
 
 def export_keras_code(layers, dataset: str = "mnist") -> str:
+    _guard_csv(dataset)
     _guard_order(layers)
     if any(l.get("type") == "resblock" for l in layers):
         raise KerasUnsupportedError(

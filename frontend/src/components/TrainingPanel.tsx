@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { TrainSettings } from '../lib/types'
+import { LayerNode, TrainSettings } from '../lib/types'
 import CustomDatasets, { CustomDataset } from './CustomDatasets'
 
 interface HealthReport {
@@ -16,6 +16,7 @@ interface HealthReport {
 }
 
 interface Props {
+  layers: LayerNode[]
   settings: TrainSettings
   onChange: (s: TrainSettings) => void
   training: boolean
@@ -26,7 +27,8 @@ interface Props {
   onNotify: (msg: string) => void
 }
 
-export default function TrainingPanel({ settings, onChange, training, onTrain, backendOnline, datasets, onDatasetsChanged, onNotify }: Props) {
+export default function TrainingPanel({ layers, settings, onChange, training, onTrain, backendOnline, datasets, onDatasetsChanged, onNotify }: Props) {
+  const [checking, setChecking] = useState(false)
   const [health, setHealth] = useState<HealthReport | null>(null)
   const [healthLoading, setHealthLoading] = useState(false)
 
@@ -42,6 +44,29 @@ export default function TrainingPanel({ settings, onChange, training, onTrain, b
     await onDatasetsChanged()
     set('dataset', id)
     onNotify('Dataset uploaded ✔')
+  }
+
+
+  const checkModel = async () => {
+    if (!backendOnline) { onNotify('Model check needs the Python backend running (start.sh)'); return }
+    setChecking(true)
+    try {
+      const res = await fetch('/api/check-model', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ layers, dataset: settings.dataset }),
+      })
+      const data = await res.json().catch(() => null)
+      if (data?.ok) {
+        onNotify(`✅ Model check passed — ${Number(data.params ?? 0).toLocaleString()} params, output ${(data.outputShape ?? []).join('×')}`)
+      } else {
+        onNotify(`Model check failed: ${data?.error ?? `backend error ${res.status}`}`)
+      }
+    } catch {
+      onNotify('Model check failed — could not reach the backend')
+    } finally {
+      setChecking(false)
+    }
   }
 
   const handleDelete = async (kind: string, name: string) => {
@@ -160,6 +185,10 @@ export default function TrainingPanel({ settings, onChange, training, onTrain, b
         <input type="checkbox" checked={!!settings.resume} onChange={(e) => set('resume', e.target.checked)} />
         ⏯ <strong>Resume from saved weights</strong>
       </label>
+
+      <button className="check-btn" onClick={checkModel} disabled={checking || training || !backendOnline} title="Build the model and run one dummy forward pass — catches broken layer orders before you spend time training">
+        {checking ? '⏳ Checking…' : '🧪 Check model first'}
+      </button>
 
       <button className="train-btn" onClick={onTrain} disabled={training}>
         {training ? '⏳ Training…' : '▶ Train Model'}

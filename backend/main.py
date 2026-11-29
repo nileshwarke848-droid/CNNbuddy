@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import zipfile
+from urllib.parse import urlparse
 from typing import List, Dict, Any
 
 from fastapi import FastAPI, File, UploadFile, HTTPException, Form
@@ -18,6 +19,7 @@ from app.datasets import dataset_health, list_custom, list_csv, safe_slug, safe_
 from app.export import export_pytorch_code, export_keras_code, KerasUnsupportedError
 from app.content import GUIDE, FAQ, ABOUT
 from app.shapes import simulate_shapes, dataset_meta
+from app.model import build_model
 from app.rl.runner import RUNNER, LATEST as RL_LATEST
 from app.rl.desktop_bridge import probe as desktop_probe
 
@@ -165,7 +167,10 @@ async def upload_csv(file: UploadFile = File(...), name: str = Form(...)):
     except ValueError as e:
         raise HTTPException(400, str(e))
     os.makedirs(CSV_ROOT, exist_ok=True)
+    MAX_CSV_BYTES = 64 * 1024 * 1024  # 64 MB — plenty for tabular data, refuses abuse
     raw = await file.read()
+    if len(raw) > MAX_CSV_BYTES:
+        raise HTTPException(413, "CSV is larger than 64 MB — please trim it first.")
     text = raw.decode("utf-8", errors="ignore")
     lines = [l for l in text.splitlines() if l.strip()]
     if len(lines) < 3:
@@ -214,6 +219,34 @@ def export(req: ExportRequest):
         raise HTTPException(400, str(e))
     except ValueError as e:
         raise HTTPException(400, str(e))
+
+
+class CheckRequest(BaseModel):
+    layers: List[Dict[str, Any]]
+    dataset: str = "mnist"
+
+
+@app.post("/api/check-model")
+def check_model(req: CheckRequest):
+    """Pre-flight: build the model and run one dummy forward pass.
+    Returns {ok, params?, outputShape?, error?} — always 200, the error is data."""
+    ds = (req.dataset or "mnist").lower()
+    if ds.startswith("csv:"):
+        return {"ok": False, "error": "CSV training ignores the canvas and builds a built-in MLP — there is no canvas model to check."}
+    try:
+        import torch
+        meta = dataset_meta(req.dataset)
+        model = build_model(req.layers, num_classes=meta["num_classes"],
+                            in_channels=meta["in_channels"], input_size=meta["input_size"])
+        model.eval()
+        size = meta["input_size"] or 64
+        x = torch.zeros(2, meta["in_channels"], size, size)
+        with torch.no_grad():
+            out = model(x)
+        return {"ok": True, "params": sum(p.numel() for p in model.parameters()),
+                "outputShape": list(out.shape)}
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
 
 
 @app.post("/api/architecture")
@@ -281,6 +314,9 @@ def agent_chat(req: AgentChatRequest):
     base = (req.base_url or "https://api.openai.com").rstrip("/")
     if not base.startswith(("http://", "https://")):
         raise HTTPException(400, "base_url must start with http:// or https://")
+    host = (urlparse(base).hostname or "").strip().lower()
+    if host == "metadata.google.internal" or host.startswith("169.254.") or host in ("169.254.169.254", "100.100.100.200", "fd00:ec2::254"):
+        raise HTTPException(400, "That address is a cloud metadata endpoint — refusing to send your API key there. Point base_url at your provider or a local model (e.g. http://localhost:11434).")
     key = (req.api_key or "").strip()
     if not key and "openai.com" in base:
         raise HTTPException(400, "Missing API key — paste your OpenAI key (stored only in your browser) or switch to a local model like Ollama.")
