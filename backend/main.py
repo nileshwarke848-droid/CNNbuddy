@@ -23,7 +23,7 @@ from app.model import build_model
 from app.rl.runner import RUNNER, LATEST as RL_LATEST
 from app.rl.desktop_bridge import probe as desktop_probe
 
-app = FastAPI(title="CNNbuddy Backend", version="1.7.0")
+app = FastAPI(title="CNNbuddy Backend", version="1.8.0")
 
 app.add_middleware(
     CORSMiddleware,

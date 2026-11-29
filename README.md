@@ -134,6 +134,7 @@ npm run dev                     # OR: dev mode with hot reload on :5173 (proxies
 - [x] Phase 1.5: Pipeline-parallel export (`train_pipe.py`) — model slices reassemble into one full state_dict; verified against a socket-based distributed test harness
 - [x] Phase 1.6: Pipe split is automatic — nodes self-benchmark and layers are allocated proportionally (largest-remainder); manual override retained
 - [x] Phase 1.7: Reference algorithms for internet-scale groups + honest capacity math (`backend/app/group_scale.py`, `docs/GROUPS_AT_SCALE.md`) — tested reference code, not a live service
+- [x] Phase 1.8: P2P gossip reference core — stability-gated peer discovery, Ed25519 signed append-only feeds (per-author 'blockchains'), anti-entropy sync (`backend/app/p2p.py`, `docs/P2P_GOSSIP_MESSAGES.md`) — tested reference code; LAN-only gossip is the realistic Phase 2
 - [ ] Phase 2: True peer-to-peer sharded compute (FSDP/Petals-class — model parts distributed by hardware, data stays local); RAG Knowledge Pack for My Agent; native desktop packaging (Tauri) if Electron's weight becomes a problem; verified desktop-game bridge
 - [ ] Phase 3: More layers, templates, model hub
 
