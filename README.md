@@ -67,7 +67,8 @@ The shell adds a **system tray** entry: closing the window hides CNNbuddy to the
 - 🤖 **My Agent** — the no-coder's path to their own AI: design a chatbot's personality in plain English, pick a brain (your OpenAI key — stays in your browser — or a **free local model via Ollama**), give it skills (knows CNNs, sees your canvas, can trigger training), chat with it **inside CNNbuddy**… then **download it as a single `my_agent.py`** — zero dependencies, Python 3 only, runs anywhere. *CNNbuddy + ChatGPT (or Ollama) → your own AI agent.*
 - 🎮 **Game Lab** — watch a CNN learn to play Star Catcher from raw pixels (deep Q-learning, no rules). Checkpoints resume across sessions.
 - 💾 **Exports** — runnable **PyTorch** / **Keras** code (real tensor dims), a one-click **runnable training script** (your layers + Train-panel settings baked in), `.pt` weights download, `.cnnbuddy.json` project files. Every export asks which path you want — 🔧 backend (the reference; handles Residual Blocks) or ⚡ quick offline (plain Sequential subset, refuses loudly rather than emitting wrong code).
-- 📖 **Guide** & ❓ **FAQ** — every layer explained in plain words, for people who've never trained anything.
+- 🌐 **Multi-PC training export** — `train_ddp.py`: 2–5 PCs on one LAN train the *same* CNN together (torchrun + DistributedDataParallel; each node keeps a full model copy and its own local data; gradients sync over LAN; ~1.3–1.8×, not 5×). RAM is not pooled — real model sharding (FSDP/Petals) is documented honestly in the Guide.
+- 📖 **Guide** & ❓ **FAQ** — every layer explained in plain words, plus a **“What your hardware can build”** section with honest answers about chatbots, image/video generation, and friend-groups compute — for people who've never trained anything.
 
 ## Honest limitations
 - Built-in datasets need internet **once** (first download); afterwards everything is local. Demo mode (no backend) simulates training so you can explore the UI offline.
@@ -129,7 +130,8 @@ npm run dev                     # OR: dev mode with hot reload on :5173 (proxies
 - [x] Phase 1.1: CNN Inspector (weights on canvas) + Game Lab (RL) + export fixes
 - [x] Phase 1.2: One-command install (`./install.sh` / `install.bat`), single-port run, My Agent (no-code custom AI), ResNet blocks, Grad-CAM, dataset health, undo/redo, command palette, run verdicts, model versioning & diffs
 - [x] Phase 1.3: Optional Windows desktop window (Electron) with tray + Start-with-Windows, NSIS installer workflow; CI (tests, builds, simulator parity)
-- [ ] Phase 2: Groups + peer-to-peer compute sharing; native desktop packaging (Tauri) if Electron's weight becomes a problem; verified desktop-game bridge
+- [x] Phase 1.4: DDP multi-PC training export (torchrun/DistributedDataParallel) + honest “What your hardware can build” guide
+- [ ] Phase 2: True peer-to-peer sharded compute (FSDP/Petals-class — model parts distributed by hardware, data stays local); RAG Knowledge Pack for My Agent; native desktop packaging (Tauri) if Electron's weight becomes a problem; verified desktop-game bridge
 - [ ] Phase 3: More layers, templates, model hub
 
 See [PLAN.md](./PLAN.md) for the full plan.

@@ -13,7 +13,7 @@ import {
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 
-import { LayerNode, LayerType, LAYER_META, defaultModel, uid, TrainSettings, TrainPoint, generatePythonCode, generateKerasCode, generateTrainingScript } from './lib/types'
+import { LayerNode, LayerType, LAYER_META, defaultModel, uid, TrainSettings, TrainPoint, generatePythonCode, generateKerasCode, generateTrainingScript, generateDdpTrainingScript } from './lib/types'
 import { datasetMeta, simulateShapes } from './lib/simulate'
 import { FALLBACK_GUIDE, FALLBACK_FAQ, FALLBACK_ABOUT, GuideData, FaqItem } from './lib/content'
 import { loadRegistry, saveToRegistry, cloneLayers, SavedModel } from './lib/registry'
@@ -374,6 +374,7 @@ export default function App() {
         case 'export_pytorch': setExportAsk('pytorch'); break
         case 'export_keras': setExportAsk('keras'); break
         case 'export_script': exportScript(); break
+        case 'export_ddp': exportDdpScript(); break
         case 'save': saveProject(); break
         case 'guide': setView('guide'); break
         case 'combiner': setView('combiner'); break
@@ -612,6 +613,16 @@ export default function App() {
     }
   }
 
+  const exportDdpScript = () => {
+    try {
+      const code = generateDdpTrainingScript(layers, settings)
+      download('train_ddp.py', code)
+      showToast('Exported train_ddp.py — the header comment has the exact torchrun command per node')
+    } catch (err: any) {
+      showToast(`Can't export DDP script: ${err?.message ?? err}`)
+    }
+  }
+
   const exportScript = () => {
     try {
       const code = generateTrainingScript(layers, settings)
@@ -692,6 +703,7 @@ export default function App() {
               <button onClick={() => setExportAsk('pytorch')}>Export PyTorch</button>
               <button onClick={() => setExportAsk('keras')}>Export Keras</button>
               <button onClick={exportScript} title="Runnable training script with your layers and Train-panel settings baked in">Train Script</button>
+              <button onClick={exportDdpScript} title="Multi-PC training over your LAN — torchrun + DistributedDataParallel. Honest speeds, data never leaves each node">🌐 DDP Script</button>
             </div>
           )}
         </header>
@@ -861,7 +873,7 @@ export default function App() {
           onClose={() => setPaletteOpen(false)}
           onTool={(tool) => { handleTool(tool); setPaletteOpen(false) }}
           onNavigate={(v) => setView(v)}
-          onExport={(kind) => { setView('maker'); kind === 'script' ? exportScript() : setExportAsk(kind) }}
+          onExport={(kind) => { setView('maker'); kind === 'script' ? exportScript() : kind === 'ddp' ? exportDdpScript() : setExportAsk(kind) }}
           onSave={saveProject}
           onTrain={() => { setView('maker'); train() }}
           onNewProject={newProject}

@@ -1,5 +1,5 @@
 // Offline quick-export checks — runs without the backend (CI-friendly).
-import { generatePythonCode, generateKerasCode } from '../src/lib/types'
+import { generatePythonCode, generateKerasCode, generateDdpTrainingScript } from '../src/lib/types'
 
 const starter: any[] = [
   { id: '1', type: 'conv2d', label: 'Conv2D', params: { filters: 32, kernel: 3, stride: 1, padding: 1 } },
@@ -73,3 +73,12 @@ assert(script.includes('BATCH_SIZE = 64'), 'script bakes batch size')
 assert(script.includes('datasets.FashionMNIST'), 'script maps fashion→FashionMNIST')
 assert(script.includes('nn.Flatten()'), 'script keeps auto-flatten')
 // python syntax is verified in CI via py_compile of the emitted file when torch tooling is present
+
+// DDP export smoke checks
+const ddp = generateDdpTrainingScript(noFlatten as any, { dataset: 'mnist', epochs: 3, batchSize: 16, learningRate: 0.001, optimizer: 'adam' } as any)
+assert(ddp.includes('dist.init_process_group'), 'ddp initializes the process group')
+assert(ddp.includes('DistributedSampler'), 'ddp shards builtin data across nodes')
+assert(ddp.includes('torchrun'), 'ddp explains torchrun')
+const ddpCustom = generateDdpTrainingScript(noFlatten as any, { dataset: 'custom:cats_dogs', epochs: 3, batchSize: 16, learningRate: 0.001, optimizer: 'adam' } as any)
+assert(ddpCustom.includes('ImageFolder'), 'ddp custom uses local ImageFolder shards')
+assert(ddpCustom.includes('CNNbuddy_NUM_CLASSES'), 'ddp custom requires class count env')

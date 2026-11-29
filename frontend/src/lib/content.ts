@@ -22,6 +22,16 @@ export const FALLBACK_GUIDE = {
     { icon: '📈', title: 'What to watch', body: 'Average reward over the last 20 episodes (it climbs as the CNN learns), epsilon (how exploratory it is — falls over time), and the star-catch frames. Checkpoints save automatically to your PC.' },
     { icon: '📦', title: 'When it plays well', body: 'Export the trained policy as PyTorch or Keras/TensorFlow code and use it anywhere. The experimental desktop bridge (off by default, needs CNNbuddy_ALLOW_DESKTOP=1) can let it see and control a real desktop window.' },
   ],
+    hardware: [
+        {"icon": "🖥️", "title": "What a LAN of PCs can really do", "body": "2–5 machines can train the same CNN together today: Export → 🌐 DDP Train Script, then run torchrun on each (coordinator = node_rank 0). Every node keeps a full model copy plus its own data shard; gradients sync over your LAN. Expect roughly 1.3×–1.8× on five CPUs — not 5×."},
+        {"icon": "🧠", "title": "RAM is not actually combined", "body": "DistributedDataParallel replicates the whole model per node. True model-sharding — each PC holding only part of the model — is FSDP / pipeline parallelism (PyTorch FSDP, Petals, DiLoCo): real research tooling that needs fast networks and identical environments. CNNbuddy ships the honest, working version: DDP for CNNs."},
+        {"icon": "💾", "title": "Your training data stays on your PC", "body": "Each node loads only its local dataset — classes must match, shards should be roughly equal in size. Nothing travels between machines except gradient numbers. That is the federated-learning promise, preserved in the DDP export."},
+        {"icon": "🤖", "title": "Nice chatbots without a GPU cluster", "body": "Nobody trains frontier LLMs on five i5s. The realistic path is RAG: give ChatGPT or local Ollama your documents and a personality (My Agent today; a Knowledge Pack is next). Fine-tuning a 7B chat model realistically starts at one decent NVIDIA GPU (e.g. LoRA), not CPU clusters."},
+        {"icon": "🎨", "title": "Image & video generation", "body": "Training diffusion image models wants hundreds of GB of images and GPU-weeks; video generation is research-lab territory. Realistic options: call an image/video generation API or a Stable Diffusion PC as an agent skill (planned), or export your CNN and serve it."},
+        {"icon": "🌐", "title": "OpenClaw-type agents (LLM + tools)", "body": "Yes, today: My Agent builds your own agent — an LLM brain (ChatGPT with your key, or free local Ollama) plus tools: it knows CNNs, sees your canvas, can trigger training, and downloads as my_agent.py. CNNbuddy wires the brain you chose; it does not mint frontier weights."},
+        {"icon": "🧭", "title": "The honest group-compute toolkit", "body": "Today in CNNbuddy: DDP export for CNNs. The next rungs, honestly labeled: PyTorch FSDP (shards model+optimizer across GPU nodes), Petals (pipeline-parallel LLMs across volunteers), DiLoCo (low-communication federated pretraining), FedAvg (federated rounds). For LLM-scale work, bring GPUs — CPUs cap out fast."},
+        {"icon": "✅", "title": "Bottom line", "body": "CNNs: yes — one PC or several on a LAN. Chatbots over your data: yes, via RAG on existing models. Local image/video generation models: no. “Any size, limitless”: no — your network, RAM and GPUs decide, not enthusiasm. CNNbuddy gives you the version that actually runs, and shows you where the wall is."},
+    ],
   troubleshooting: [
     { problem: 'Loss is not going down', fix: 'Lower the learning rate (try 0.0001), or check your dataset labels.' },
     { problem: 'Accuracy jumps around wildly', fix: 'Add BatchNorm after Conv2D and reduce the learning rate.' },
@@ -39,16 +49,17 @@ export const FALLBACK_FAQ = [
   { q: 'How should I organize my image dataset?', a: 'One folder per class, e.g. dogs/cats, dog/, cat/. Zipped or uploaded as a folder, CNNbuddy reads straight from that layout. Classes are detected automatically.' },
   { q: 'What does "loss" and "accuracy" mean?', a: 'Accuracy = how often the model guesses right. Loss = how wrong it is on average. Accuracy should rise, loss should fall.' },
   { q: 'How many epochs should I train?', a: 'Start with 5. If still improving, try 10–20. If loss keeps dropping but accuracy stalls, stop earlier — you are overfitting.' },
-  { q: 'CPU or GPU?', a: 'CNNbuddy auto-uses your NVIDIA GPU if PyTorch detects one, otherwise CPU. MNIST on CPU is a few minutes.' },
+  { q: 'CPU or GPU?', a: 'The installer ships the small CPU-only PyTorch build. If you swap in a CUDA build yourself, the backend auto-uses your NVIDIA GPU. MNIST on CPU is a few minutes.' },
+  { q: 'How big can my model or dataset get?', a: 'Honestly: this is a single-PC app. Small-to-medium CNNs (millions–tens of millions of parameters) on datasets that fit your disk. Not billion-parameter models — that needs GPUs, DDP/FSDP and streaming data, a different stack this repo deliberately does not ship.' },
   { q: 'What can I export?', a: 'PyTorch .py (research) and Keras/TensorFlow .py (deployment) — the same architecture, no lock-in.' },
   { q: 'Can I train on my own CSV spreadsheet?', a: 'Yes. Upload a CSV whose last column is the label. CNNbuddy trains a compact MLP on the numeric features (CNNs are designed for images).' },
   { q: 'What is the Game Lab?', a: 'A practice arena where a CNN learns to play Star Catcher from pixels alone — no hand-written rules, no labeled data, just points for catching and punishment for missing. It trains in the background and keeps improving while you sleep; checkpoints save to your PC.' },
   { q: 'How do I see the actual CNN — not just a list?', a: 'Switch to the Canvas. Each block is a live view of the network: what it does, the tensor shapes flowing through (e.g. 28×28×32 → 14×14×32), and once you train, its real learned filters shown as thumbnails right on the canvas, plus the live parameter count up top.' },
-  { q: 'What is Groups / shared compute?', a: 'Coming in Phase 2: form a group, combine GPUs peer-to-peer, train one model together — without uploading your data anywhere.' },
+  { q: 'What is Groups / shared compute?', a: 'Honest status: the DDP export shipped — Export → 🌐 DDP Train Script gives 2–5 PCs on one LAN a torchrun-ready script (full model copy per node, gradients averaged over LAN; expect ~1.3–1.8×, not 5×). True peer-to-peer GPU pooling with sharded models (FSDP/Petals-class) is Phase 2 and not in the app yet.' },
   { q: 'Something broke / it crashed. What now?', a: 'Check the backend terminal — Python prints the exact error there. Most first-run issues are missing dependencies or port 8000 in use.' },
 ]
 
-export const FALLBACK_ABOUT = { name: 'CNNbuddy', version: '1.1.0', tagline: 'Build AI / CNNs visually — no coding needed.', stack: ['React + TypeScript', 'React Flow canvas', 'FastAPI + PyTorch', 'Local-only, privacy-first'], license: 'MIT' }
+export const FALLBACK_ABOUT = { name: 'CNNbuddy', version: '1.4.0', tagline: 'Build AI / CNNs visually — no coding needed.', stack: ['React + TypeScript', 'React Flow canvas', 'FastAPI + PyTorch', 'Local-only, privacy-first'], license: 'MIT' }
 
 export type GuideData = typeof FALLBACK_GUIDE
 export type FaqItem = { q: string; a: string }
