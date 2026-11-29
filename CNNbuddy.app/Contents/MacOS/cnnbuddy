@@ -1,0 +1,64 @@
+#!/bin/bash
+# CNNbuddy — double-clickable macOS launcher.
+# Lives inside the repo (CNNbuddy.app next to install.sh / start.sh).
+# First double-click: offers to install, sets everything up, opens the browser.
+# Later double-clicks: just starts the app and opens the browser.
+set -u
+
+APP_PATH="$0"
+REPO="$(cd "$(dirname "$APP_PATH")/../../.." && pwd)"
+
+die_dialog() {
+  osascript -e "display dialog \"$1\" with title \"CNNbuddy\" buttons {\"OK\"} default button \"OK\" with icon caution" >/dev/null 2>&1
+  exit 1
+}
+
+# The app must stay inside the cloned repo — it IS the launcher for it.
+if [ ! -f "$REPO/install.sh" ] || [ ! -f "$REPO/start.sh" ]; then
+  die_dialog "CNNbuddy.app must stay inside the CNNbuddy folder (next to install.sh and start.sh).\n\nMove it back into that folder, then double-click again."
+fi
+
+# Finder launch has no terminal — re-launch ourselves inside Terminal so logs are visible.
+if [ ! -t 1 ]; then
+  ESC="$(printf '%s' "$APP_PATH" | sed "s/'/'\\\\''/g")"
+  osascript >/dev/null 2>&1 <<OSA
+tell application "Terminal"
+  activate
+  do script "'$ESC'"
+end tell
+OSA
+  exit 0
+fi
+
+# ── we're inside Terminal from here on ────────────────────────────
+cd "$REPO"
+
+if [ ! -x backend/.venv/bin/python ] || [ ! -f frontend/dist/index.html ]; then
+  echo "🧠 First run — installing CNNbuddy (this can take a few minutes)…"
+  echo
+  if ! ./install.sh; then
+    echo
+    echo "❌ Install didn't finish. Read the messages above — common fix: install Python 3.9+ (python.org) and Node 18+ (nodejs.org), then double-click CNNbuddy again."
+    read -r -p "Press Enter to close " _
+    exit 1
+  fi
+  echo
+fi
+
+echo "🧠 CNNbuddy is starting…"
+echo "   (close this window with Ctrl+C to stop)"
+echo
+
+# open the browser as soon as our server answers — even if install just ran
+(
+  for _ in $(seq 1 600); do
+    if curl -sf http://127.0.0.1:8000/ 2>/dev/null | grep -qi cnnbuddy; then
+      open http://localhost:8000
+      exit 0
+    fi
+    sleep 2
+  done
+) &
+
+# foreground: the server (exec so Ctrl+C stops it directly)
+exec ./start.sh

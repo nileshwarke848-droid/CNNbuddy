@@ -1,0 +1,70 @@
+# Groups at a Billion — the honest architecture
+
+**Status: reference library + design.** This is not a running group chat, and it cannot become one inside CNNbuddy. It exists so that the algorithms and the math are real instead of hand-waved — and so the "why" is written down next to the code.
+
+The user-facing pitch — "a WhatsApp-like thing where you can create groups and join ones; groups can go as large as millions to billions, just for safety" — decomposes into: **create/join semantics**, **delivery fanout**, **membership storage/replication**, **abuse safety**, and a **capacity budget**. Below is what each takes at each order of magnitude, and where the wall is.
+
+## 1. The wall, first (so the rest makes sense)
+
+A 1e9-member bidirectional chat is not expensive, it is **impossible**: one 200-byte message to a billion members is **200 GB of deliveries**; at one message per minute that is ~28 Tbps sustained. WhatsApp themselves cap groups at ~1,024 members, Telegram at ~200,000 (supergroups) — and those are broadcast-leaning at the top end, not everyone talking at once.
+
+The resolution used by every real system: **large "groups" are broadcasts with a member counter, not conversations.** Everything at scale is fanout, never mesh. The build below is the machinery for that.
+
+## 2. The four algorithms (implemented in `backend/app/group_scale.py`, tested in `backend/tests/test_group_scale.py`)
+
+### 2.1 Fanout tree (`fanout_tree`)
+Message sender talks to ≤ F relays (default 8); each relay forwards to ≤ F; depth = `ceil(log_F(n))`. For n = 1e9 and F = 8, depth = **30** — the sender does O(F) work, the network does O(n) deliveries, and the recipients receive exactly once per hop they'd need anyway. The sender-side cost of a global message drops from 1e9 sends to 8.
+
+### 2.2 Consistent hashing (`HashRing`)
+Group IDs hash onto a ring with 150 virtual nodes per shard, so `group → shard` assignment survives adding/removing shards with ~1/n key movement (verified: adding the 9th shard to 8 moves < 25% of keys; only the removed shard's keys move on removal). This is how membership/history storage scales horizontally without a global reshuffle.
+
+### 2.3 CRDT observed-remove set (`OrSet`)
+Membership as an OR-Set: adds mint unique tags; removes tombstone observed tags; merge is associative/commutative/idempotent. Two datacenters can add and remove members concurrently and **converge without coordination** — this is the only sane way membership works across regions or offline-first clients. Key semantic: `remove` kills only the adds you *saw*.
+
+### 2.4 Join-storm rate limiting (`join_storm_ok`)
+Sliding-window guard: max R joins per 60 s per group per ingress source. At billions of registered users, the failure mode is not slowness — it is a melted membership-service and a spam cannon. Rate limits are not optional plumbing here; they are the product.
+
+## 3. Capacity math (run `capacity_plan` yourself)
+
+| members | shards (10k each) | bandwidth per 1 KB msg | E2E | reality |
+|---|---|---|---|---|
+| 1,000 | 1 | 1 MB | yes (sender keys) | real group chat |
+| 200,000 | 20 | 200 MB | borderline | Telegram supergroup territory |
+| 1,000,000 | 100 | 1 GB | no | broadcast channel + replies via replies-to-one thread |
+| 1,000,000,000 | 100,000 | 1 TB | never | CDN broadcast; "members" = subscribers; editorial moderation |
+
+Formulas (all in `capacity_plan`): `fanout_bytes = members × msgs/s × bytes`; `shards = ceil(members/10_000)`; `app nodes ≥ fanout_bytes ÷ 3.125 GB/s` (25 Gbps per node, optimistic); history storage is stored **once per shard**, not per member.
+
+## 4. Safety at billion scale ("just for safety", taken seriously)
+
+- **Rate limits everywhere**: joins (above), sends/member/minute, admin changes, invites.
+- **Abuse**: hash+similarity filters for forwarded scam media, per-shard quarantine lane, strike scoring on phone/device fingerprints (privacy-preserving), hard cap on new-member broadcast power (zero broadcast rights for accounts under N days old — kills spam cannons cold).
+- **Moderation economics**: rough rule of thumb — 1 trained moderator per ~50k daily-active *writers* in a civil-service-grade ops org. A 1e9-member group needs channel semantics + machine-first moderation; there is no human team that reads 1e9 people's messages.
+- **E2EE honesty**: per-member fanout is O(members) encryptions + O(members) key distribution per rekey. WhatsApp does it with sender keys up to ~1k. Above that, "encrypted" means TLS-in-transit, not E2E. Saying so is not optional if you ship this.
+- **Admin segmentation**: a group this size needs ranked roles (owner > moderators > coaches > members) enforced server-side, not client-enforced flags.
+- **Legal/abuse**: one jurisdiction's takedown reaching all shards via the same consistent ring; audit log of admin actions; per-region data residency if you ever carry EU users (GDPR applies to the whole stack, including the logs).
+
+## 5. What production would actually require
+
+| Thing | Scale |
+|---|---|
+| App/fanout servers | thousands of nodes + anycast |
+| Media storage | object storage + CDN egress (media, not text, is the real cost) |
+| Membership service | OR-Set CRDT over etcd-style consensus per shard |
+| Realtime push | per-platform push gateways (FCM/APNs) — this alone is a big org |
+| Ops | SRE on-call, abuse queue, compliance, on-call legal |
+| Money | media-heavy billion-member broadcast: **$ millions/month**, mostly bandwidth |
+
+This is Meta's / Telegram's infra, not a weekend fork. The algorithms in this repo get you the *data-structure correctness* for free; they do not conjure the fleet.
+
+## 6. Why not in CNNbuddy (and what CNNbuddy does about groups)
+
+CNNbuddy is local-first and offline by design. A live group service contradicts that promise. The honest path inside the app:
+
+- **Phase 1.5–1.6 shipped**: `🧩 Pipe` / `🌐 DDP` exports — LAN groups of machines training one model (see Guide → "What your hardware can build").
+- **This document + `backend/app/group_scale.py`**: the correct algorithms, tested, ready for Phase 2 wiring (a small local relay + OR-Set membership for a LAN/friend group is realistic).
+- **Phase 2 could be**: LAN-only group creation/join between your own PCs with CRDT membership and fanout over your LAN — genuinely useful, honestly scoped, ~weeks of work. Internet-scale is out of scope but no longer undefined.
+
+## 7. Reading list for the real thing
+
+WhatsApp's design (sender keys, 1024 cap), Telegram MTProto (supergroups, channels), Signal's group protocol (sender keys, 1000 cap), Discord (guild sharding), Hivemind/Petals (volunteer distributed compute + fault tolerance), SWIM gossip for failure detection, and the CRDT OR-Set paper (Shapiro et al., 2011).

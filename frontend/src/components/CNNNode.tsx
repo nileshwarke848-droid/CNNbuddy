@@ -12,6 +12,7 @@ interface CnnNodeData extends FilterThumbs {
   outShape?: string
   trained?: boolean
   selected?: boolean
+  invalid?: string
   [key: string]: unknown
 }
 
@@ -43,7 +44,7 @@ function FilterThumb({ grid }: { grid: number[][] }) {
 export default memo(function CNNNode({ data }: NodeProps) {
   const d = data as CnnNodeData
   return (
-    <div className={`cnn-node ${d.selected ? 'cnn-node-selected' : ''}`}>
+    <div className={`cnn-node ${d.selected ? 'cnn-node-selected' : ''} ${d.invalid ? 'cnn-node-invalid' : ''}`} title={d.invalid}>
       <div className="cnn-node-accent" style={{ background: d.color ?? '#C9BBA3' }} />
       <Handle type="target" position={Position.Top} className="cnn-handle" />
       <div className="cnn-node-head">

@@ -1,0 +1,44 @@
+# How CNNbuddy works inside (the map)
+
+For beginners with curiosity. Every term in brackets = plain meaning.
+
+## The three residents
+
+```
+Your browser  ←→  your backend  ↔  your disk
+(the face)        (the engine)
+```
+
+1. **Frontend** [the face: the web page] — a single-page app [one page that rewrites itself instead of loading new pages] built with React [the library that draws it] + TypeScript [JavaScript with type labels that catch mistakes early]. It holds: the canvas (React Flow [a diagramming library that gives you blocks you can wire together]), the graphs (Recharts [the charting library]), the Guide/FAQ, the command palette (`⌘K` / `Ctrl+K`), My Agent's chat.
+2. **Backend** [the engine room] — a FastAPI app [FastAPI = a Python web framework for APIs; API = the contract of what the frontend may ask the backend to do]. It runs PyTorch [the library that actually does the math of neural networks] on your CPU (or GPU if you install a CUDA [NVIDIA's GPU math platform] build).
+3. **Disk** — datasets, weights, your projects. In `backend/data/` (when you run training) and in **your browser's local storage** (Canvas state, settings, your OpenAI key if you use ChatGPT as a brain — it never goes anywhere else).
+
+## The life of a training run (the heartbeat)
+
+1. You press ▶ Train. The browser POSTs to `/api/train/stream` [sends the request to the backend saying "train this"].
+2. The backend runs the loop: for each **batch** [a group of, say, 32 pictures] → forward pass [the network guesses] → loss [scores how wrong] → backward pass [computes which knobs to adjust] → update. Each epoch [one full pass over the dataset] prints one line.
+3. Those lines stream back as **NDJSON** (newline-delimited JSON [one JSON object per line]) and the browser appends them to the graphs live.
+4. Afterwards the backend writes verdicts (learning vs memorizing), optionally saves weights [the learned numbers] to `backend/data/`.
+
+## One process, one port
+
+`./start.sh` runs everything on **:8000** — the backend serves the built frontend **and** the API from one Python process. No nginx [a web server], no Docker [a container manager — deliberately not used], nothing else. That's why install can be 2 commands.
+
+## The two worlds must never disagree
+
+Some things exist twice: the backend serves the Guide/FAQ text, and the frontend embeds a **fallback copy** (`frontend/src/lib/content.ts`) so the UI still works with no backend (demo mode). Both copies are edited together — see `CONTRIBUTING.md`. The same applies to **simulator parity**: TypeScript and Python each compute tensor shapes for the canvas — `scripts/check_simulators.py` proves they agree on 7 tricky stacks, every run.
+
+## What the files are (5-line tour)
+
+- `backend/main.py` — the API server: routes for training, uploads, datasets, guide, health check.
+- `backend/app/train.py` — the training loop + graphs; guarded by a one-at-a-time lock.
+- `backend/app/datasets.py` — built-in datasets + your custom folders/CSVs.
+- `backend/app/group_scale.py` — tested reference algorithms for groups at scale (see [GROUPS_AT_SCALE.md](./GROUPS_AT_SCALE.md)).
+- `backend/app/p2p.py` — tested reference P2P gossip core (see [P2P_GOSSIP_MESSAGES.md](./P2P_GOSSIP_MESSAGES.md)).
+- `frontend/src/lib/types.ts` — layer definitions + the code generators (PyTorch/Keras/training scripts/DDP/pipeline exports).
+- `frontend/src/components/GuideView.tsx` — the Guide the app renders.
+- `shared/dataset_meta.json` — the single truth for dataset shapes.
+
+## Deliberate non-architecture (things we refuse to add)
+
+No database [there's nothing to query — it's one user's PC], no auth/login [there's nobody else to log in as], no message queue [one training at a time by design], no microservices [one process is the feature], no cloud sync [your data is yours], no telemetry [trust > analytics].

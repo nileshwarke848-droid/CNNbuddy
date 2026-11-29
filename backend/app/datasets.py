@@ -14,6 +14,13 @@ from torchvision import datasets, transforms
 CUSTOM_ROOT = os.path.join(os.path.dirname(__file__), "..", "data", "custom")
 CSV_ROOT = os.path.join(os.path.dirname(__file__), "..", "data", "csv")
 IMG_EXTS = (".jpg", ".jpeg", ".png", ".bmp", ".webp")
+# Data loading happens on the main process by default (safe on Windows + frozen apps).
+# Opt in to background workers on Linux/macOS: CNNbuddy_NUM_WORKERS=2 ./start.sh
+_NUM_WORKERS = max(0, int(os.environ.get("CNNbuddy_NUM_WORKERS", "0") or "0"))
+_PIN = torch.cuda.is_available()
+
+def _loader_kwargs():
+    return {"num_workers": _NUM_WORKERS, "pin_memory": _PIN}
 
 
 def get_builtin(name: str, batch_size: int = 32, download: bool = True):
@@ -27,8 +34,8 @@ def get_builtin(name: str, batch_size: int = 32, download: bool = True):
         cls = datasets.MNIST if name == "mnist" else datasets.FashionMNIST
         train = cls(root="./data", train=True, download=download, transform=tf)
         test = cls(root="./data", train=False, download=download, transform=tf)
-        return (DataLoader(train, batch_size=batch_size, shuffle=True),
-                DataLoader(test, batch_size=batch_size),
+        return (DataLoader(train, batch_size=batch_size, shuffle=True, **_loader_kwargs()),
+                DataLoader(test, batch_size=batch_size, **_loader_kwargs()),
                 10, 1, 28)
     elif name == "cifar10":
         tf = transforms.Compose([
@@ -37,8 +44,8 @@ def get_builtin(name: str, batch_size: int = 32, download: bool = True):
         ])
         train = datasets.CIFAR10(root="./data", train=True, download=download, transform=tf)
         test = datasets.CIFAR10(root="./data", train=False, download=download, transform=tf)
-        return (DataLoader(train, batch_size=batch_size, shuffle=True),
-                DataLoader(test, batch_size=batch_size),
+        return (DataLoader(train, batch_size=batch_size, shuffle=True, **_loader_kwargs()),
+                DataLoader(test, batch_size=batch_size, **_loader_kwargs()),
                 10, 3, 32)
     else:
         raise ValueError(f"Unknown dataset: {name}. Use mnist, fashion, or cifar10.")
@@ -117,16 +124,19 @@ def get_custom(name: str, batch_size: int = 32, augment: bool = False):
         train_tf = test_tf
     full_test = datasets.ImageFolder(root, transform=test_tf)
     train_full = datasets.ImageFolder(root, transform=train_tf)
-    n_test = max(1, int(0.2 * len(full_test)))
-    n_train = len(full_test) - n_test
+    n_total = len(full_test)
+    if n_total < 2:
+        raise ValueError("Custom dataset needs at least 2 images before training (one is held back for testing).")
+    n_test = min(max(1, int(0.2 * n_total)), n_total - 1)
+    n_train = n_total - n_test
     gen = torch.Generator().manual_seed(42)
     perm = torch.randperm(len(full_test), generator=gen).tolist()
     test_idx, train_idx = perm[:n_test], perm[n_test:]
     from torch.utils.data import Subset
     train_set = Subset(train_full, train_idx)
     test_set = Subset(full_test, test_idx)
-    return (DataLoader(train_set, batch_size=batch_size, shuffle=True),
-            DataLoader(test_set, batch_size=batch_size),
+    return (DataLoader(train_set, batch_size=batch_size, shuffle=True, **_loader_kwargs()),
+            DataLoader(test_set, batch_size=batch_size, **_loader_kwargs()),
             len(full_test.classes), 3, 64)
 
 
@@ -187,7 +197,7 @@ def get_csv(name: str, batch_size: int = 64):
     test_set = TensorDataset(X[list(test_idx)], Y[list(test_idx)])
     return (DataLoader(train_set, batch_size=batch_size, shuffle=True),
             DataLoader(test_set, batch_size=batch_size),
-            len(label_map), n_cols - 1, len(label_map))
+            len(label_map), n_cols - 1, n_cols - 1)
 
 
 _NUM_CACHE: dict = {}

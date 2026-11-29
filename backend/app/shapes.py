@@ -1,3 +1,5 @@
+import os
+import json
 """Simulate tensor shapes through the CNNbuddy layer stack.
 Used by /api/architecture, the canvas inspector and the code exports."""
 
@@ -19,7 +21,8 @@ def simulate_shapes(layers, in_channels=1, input_size=28):
             channels = filters
             spatial = (spatial + 2 * pad - k) // s + 1
         elif t == "activation":
-            rec.update(inShape=f"{spatial}×{spatial}×{channels}", outShape=f"{spatial}×{spatial}×{channels}")
+            shape = str(flat) if flat is not None else f"{spatial}×{spatial}×{channels}"
+            rec.update(inShape=shape, outShape=shape)
         elif t == "maxpool":
             size, stride = int(p.get("size", 2)), int(p.get("stride", 2))
             ns = (spatial - size) // stride + 1
@@ -43,7 +46,8 @@ def simulate_shapes(layers, in_channels=1, input_size=28):
         elif t in ("start", "end", "note"):
             rec.update(inShape="·", outShape="·")
         elif t == "batchnorm":
-            rec.update(inShape=f"{spatial}×{spatial}×{channels}", outShape=f"{spatial}×{spatial}×{channels}")
+            shape = str(flat) if flat is not None else f"{spatial}×{spatial}×{channels}"
+            rec.update(inShape=shape, outShape=shape)
         elif t == "dropout":
             rec.update(inShape=(f"{spatial}×{spatial}×{channels}" if flat is None else str(flat)),
                        outShape=(f"{spatial}×{spatial}×{channels}" if flat is None else str(flat)))
@@ -89,11 +93,11 @@ def final_linear_size(layers, in_channels=1, input_size=28):
     return flat
 
 
-DATASET_META = {
-    "mnist": {"in_channels": 1, "input_size": 28, "num_classes": 10, "shape": (28, 28, 1)},
-    "fashion": {"in_channels": 1, "input_size": 28, "num_classes": 10, "shape": (28, 28, 1)},
-    "cifar10": {"in_channels": 3, "input_size": 32, "num_classes": 10, "shape": (32, 32, 3)},
-}
+# Single source of truth for built-in datasets — shared/dataset_meta.json,
+# consumed by the frontend too (frontend/src/lib/simulate.ts). Do not edit here.
+_META_PATH = os.path.join(os.path.dirname(__file__), "..", "..", "shared", "dataset_meta.json")
+with open(_META_PATH, encoding="utf-8") as _f:
+    DATASET_META = {k: {**v, "shape": tuple(v["shape"])} for k, v in json.load(_f).items()}
 
 
 def dataset_meta(name: str):

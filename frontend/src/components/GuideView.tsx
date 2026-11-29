@@ -48,7 +48,23 @@ export default function GuideView({ guide, about }: { guide: GuideData; about: t
         </>
       )}
 
-      <h2 className="view-h2">4 · When training goes wrong</h2>
+      {guide.hardware && guide.hardware.length > 0 && (
+        <>
+          <h2 className="view-h2">4 · What your hardware can build (the honest answers)</h2>
+          <div className="layer-grid">
+            {guide.hardware.map((h, i) => (
+              <div key={i} className="layer-card">
+                <div className="layer-icon">{h.icon}</div>
+                <div className="layer-name">{h.title}</div>
+                <p className="layer-plain">{h.body}</p>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+
+
+      <h2 className="view-h2">5 · When training goes wrong</h2>
       <div className="trouble-grid">
         {guide.troubleshooting.map((t, i) => (
           <div key={i} className="trouble-card">

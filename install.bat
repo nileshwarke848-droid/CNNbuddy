@@ -14,6 +14,7 @@ echo ==========================================================
 echo.
 
 where python >nul 2>&1 || goto :nopython
+python -c "import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)" || goto :nopython
 python --version
 where node >nul 2>&1 || goto :nonode
 node --version
@@ -46,10 +47,15 @@ echo [4/4] Optional smoke test of pre-made architectures (~1 min)...
 if /I "%CNNbuddy_SKIP_BENCH%"=="1" (
   echo [skip] CNNbuddy_SKIP_BENCH=1
 ) else (
-  start "cnnbuddy-smoketest" /min backend\.venv\Scripts\python.exe backend\main.py
-  timeout /t 6 /nobreak >nul
-  backend\.venv\Scripts\python.exe scripts\benchmark_presets.py || echo [warn] benchmark skipped - fine, the Combiner just hides the checkmarks
-  taskkill /fi "WINDOWTITLE eq cnnbuddy-smoketest" /f >nul 2>&1
+  python -c "import socket; s=socket.socket(); s.settimeout(0.4); s.connect(('127.0.0.1', 8000))" >nul 2>&1
+  if not errorlevel 1 (
+    echo [skip] Port 8000 is already in use - smoke test skipped, your other app keeps running.
+  ) else (
+    start "cnnbuddy-smoketest" /min backend\.venv\Scripts\python.exe backend\main.py
+    timeout /t 6 /nobreak >nul
+    backend\.venv\Scripts\python.exe scripts\benchmark_presets.py || echo [warn] benchmark skipped - fine, the Combiner just hides the checkmarks
+    taskkill /fi "WINDOWTITLE eq cnnbuddy-smoketest" /f >nul 2>&1
+  )
 )
 
 echo.

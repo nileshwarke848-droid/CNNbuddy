@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { LayerNode } from '../lib/types'
 
 interface Props {
@@ -21,7 +21,6 @@ export default function GradCamPanel({ layers, dataset, backendOnline }: Props) 
   const [result, setResult] = useState<CamResult | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
-  const inputRef = useRef<HTMLInputElement>(null)
 
   const pick = (f: File | null) => {
     setFile(f)
@@ -64,7 +63,6 @@ export default function GradCamPanel({ layers, dataset, backendOnline }: Props) 
 
       <div className="gradcam-controls">
         <input
-          ref={inputRef}
           type="file"
           accept="image/*"
           hidden

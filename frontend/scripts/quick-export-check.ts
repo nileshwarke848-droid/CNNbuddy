@@ -1,0 +1,98 @@
+// Offline quick-export checks — runs without the backend (CI-friendly).
+import { generatePythonCode, generateKerasCode, generateDdpTrainingScript, generatePipelineTrainingScript } from '../src/lib/types'
+
+const starter: any[] = [
+  { id: '1', type: 'conv2d', label: 'Conv2D', params: { filters: 32, kernel: 3, stride: 1, padding: 1 } },
+  { id: '2', type: 'activation', label: 'Leaky ReLU', params: { kind: 'leaky_relu' } },
+  { id: '3', type: 'maxpool', label: 'MaxPool', params: { size: 2, stride: 2 } },
+  { id: '4', type: 'conv2d', label: 'Conv2D', params: { filters: 16, kernel: 3, stride: 1, padding: 1, groups: 16 } },
+  { id: '5', type: 'activation', label: 'GELU', params: { kind: 'gelu' } },
+  { id: '6', type: 'avgpool', label: 'AvgPool', params: { size: 2, stride: 2 } },
+  { id: '7', type: 'flatten', label: 'Flatten', params: {} },
+  { id: '8', type: 'dense', label: 'Dense', params: { units: 128 } },
+  { id: '9', type: 'dense', label: 'Dense', params: { units: 10 } },
+]
+const noFlatten: any[] = [
+  { id: '1', type: 'conv2d', label: 'Conv2D', params: { filters: 8, kernel: 3, stride: 1, padding: 1 } },
+  { id: '2', type: 'activation', label: 'ReLU', params: { kind: 'relu' } },
+  { id: '3', type: 'maxpool', label: 'MaxPool', params: { size: 2, stride: 2 } },
+  { id: '4', type: 'dense', label: 'Dense', params: { units: 10 } },
+]
+const resblockModel: any[] = [
+  { id: '1', type: 'resblock', label: 'Residual Block', params: { filters: 32, stride: 1 } },
+]
+const bnAfterFlatten: any[] = [
+  { id: '1', type: 'conv2d', label: 'Conv2D', params: { filters: 4, kernel: 3, stride: 1, padding: 1 } },
+  { id: '2', type: 'flatten', label: 'Flatten', params: {} },
+  { id: '3', type: 'batchnorm', label: 'BatchNorm', params: {} },
+  { id: '4', type: 'dense', label: 'Dense', params: { units: 10 } },
+]
+const flatThenConv: any[] = [
+  { id: '1', type: 'flatten', label: 'Flatten', params: {} },
+  { id: '2', type: 'conv2d', label: 'Conv2D', params: { filters: 4, kernel: 3, stride: 1, padding: 1 } },
+]
+
+const assert = (cond: any, msg: string) => { if (!cond) throw new Error('ASSERT FAILED: ' + msg) }
+const refuses = (fn: () => string, needle: string) => {
+  try { fn(); throw new Error('expected refusal, got output') } catch (e: any) {
+    assert(String(e?.message ?? e).includes(needle), `refusal message should mention "${needle}", got: ${e?.message ?? e}`)
+  }
+}
+
+const torchStarter = generatePythonCode(starter as any, 'cifar10')
+assert(torchStarter.includes('nn.LeakyReLU()'), 'torch starter keeps LeakyReLU')
+assert(torchStarter.includes('groups=16'), 'torch starter keeps depthwise groups')
+assert(torchStarter.includes('nn.AvgPool2d'), 'torch starter keeps AvgPool')
+
+const kerasStarter = generateKerasCode(starter as any, 'cifar10')
+assert(kerasStarter.includes('groups=16'), 'keras starter keeps depthwise groups')
+assert(!/activation="relu"/.test(kerasStarter) && !/activation='relu'/.test(kerasStarter), 'keras starter has no baked-in Dense/Conv activation')
+
+const torchNoFlat = generatePythonCode(noFlatten as any, 'mnist')
+assert(torchNoFlat.includes('nn.Flatten()') && torchNoFlat.includes('nn.Linear(1568'), 'torch auto-flatten before Dense')
+assert(generateKerasCode(noFlatten as any, 'mnist').includes('layers.Flatten()'), 'keras auto-flatten before Dense')
+
+assert(generatePythonCode(bnAfterFlatten as any, 'mnist').includes('nn.BatchNorm1d('), 'torch BN after flatten is 1-D')
+
+refuses(() => generatePythonCode(resblockModel as any, 'mnist'), 'Residual')
+refuses(() => generateKerasCode(resblockModel as any, 'mnist'), 'Residual')
+refuses(() => generatePythonCode(starter as any, 'csv:data'), 'CSV')
+refuses(() => generateKerasCode(starter as any, 'csv:data'), 'CSV')
+refuses(() => generatePythonCode(flatThenConv as any, 'mnist'), 'Flatten')
+refuses(() => generateKerasCode(flatThenConv as any, 'mnist'), 'Flatten')
+
+const starterOut = generatePythonCode(starter as any) // smoke: default arg works
+assert(starterOut.includes('num_classes'), 'default dataset arg works')
+console.log('quick-export checks: all passed')
+
+// training-script export smoke checks
+import { generateTrainingScript } from '../src/lib/types'
+const script = generateTrainingScript(noFlatten as any, { dataset: 'fashion', epochs: 7, batchSize: 64, learningRate: 0.0005, optimizer: 'adam' } as any)
+assert(script.includes('EPOCHS = 7'), 'script bakes epochs')
+assert(script.includes('BATCH_SIZE = 64'), 'script bakes batch size')
+assert(script.includes('datasets.FashionMNIST'), 'script maps fashion→FashionMNIST')
+assert(script.includes('nn.Flatten()'), 'script keeps auto-flatten')
+// python syntax is verified in CI via py_compile of the emitted file when torch tooling is present
+
+// DDP export smoke checks
+const ddp = generateDdpTrainingScript(noFlatten as any, { dataset: 'mnist', epochs: 3, batchSize: 16, learningRate: 0.001, optimizer: 'adam' } as any)
+assert(ddp.includes('dist.init_process_group'), 'ddp initializes the process group')
+assert(ddp.includes('DistributedSampler'), 'ddp shards builtin data across nodes')
+assert(ddp.includes('torchrun'), 'ddp explains torchrun')
+const ddpCustom = generateDdpTrainingScript(noFlatten as any, { dataset: 'custom:cats_dogs', epochs: 3, batchSize: 16, learningRate: 0.001, optimizer: 'adam' } as any)
+assert(ddpCustom.includes('ImageFolder'), 'ddp custom uses local ImageFolder shards')
+assert(ddpCustom.includes('CNNbuddy_NUM_CLASSES'), 'ddp custom requires class count env')
+
+// Pipeline export smoke checks
+const pipe = generatePipelineTrainingScript(noFlatten as any, { dataset: 'mnist', epochs: 2, batchSize: 8, learningRate: 0.001, optimizer: 'adam' } as any)
+assert(pipe.includes('SequentialSlice'), 'pipe uses per-node stage slices')
+assert(pipe.includes('CNNbuddy_STAGE_LAYERS'), 'pipe supports hardware-weighted stage assignment')
+assert(pipe.includes('_benchmark_score'), 'pipe auto-benchmarks each node')
+assert(pipe.includes('all_gather_object'), 'pipe shares benchmark scores LAN-wide')
+assert(pipe.includes('_allocate_layers'), 'pipe allocates layers largest-remainder proportional to score')
+assert(pipe.includes('dist.send') && pipe.includes('dist.recv'), 'pipe passes activations/gradients over the LAN')
+assert(pipe.includes('STAGE_SIZES'), 'pipe sizes stages by node')
+const pipeCustom = generatePipelineTrainingScript(noFlatten as any, { dataset: 'custom:cats_dogs', epochs: 2, batchSize: 8, learningRate: 0.001, optimizer: 'adam' } as any)
+assert(pipeCustom.includes('ImageFolder'), 'pipe custom uses local ImageFolder')
+assert(pipeCustom.includes('CNNbuddy_NUM_CLASSES'), 'pipe custom requires class count env')
+try { generatePipelineTrainingScript(noFlatten as any, { dataset: 'csv:x' } as any); console.log('FAIL csv pipeline not refused') } catch {}

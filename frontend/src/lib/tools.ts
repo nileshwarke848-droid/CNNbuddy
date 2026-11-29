@@ -8,7 +8,7 @@
 import { LayerType } from './types'
 
 export type ToolKind = 'core' | 'composite' | 'marker' | 'action' | 'soon'
-export type ToolAction = 'gamelab' | 'export_pytorch' | 'export_keras' | 'save' | 'guide' | 'combiner' | 'layers-editor' | 'new_project'
+export type ToolAction = 'gamelab' | 'export_pytorch' | 'export_keras' | 'export_script' | 'export_ddp' | 'export_pipe' | 'save' | 'guide' | 'combiner' | 'layers-editor' | 'new_project'
 
 export interface ToolLayerSpec { type: LayerType; label: string; params: Record<string, number | string> }
 export interface Tool {
@@ -166,6 +166,9 @@ export const TOOLS: Tool[] = [
   /* ── Export & deploy (advisory actions) ───────────────────── */
   { id: 'exp_pytorch', label: 'Export PyTorch .py', icon: '🐍', cat: 'export', color: C.export, kind: 'action', action: 'export_pytorch', desc: 'Ready-to-run PyTorch file with your architecture' },
   { id: 'exp_keras', label: 'Export Keras .py', icon: '🚀', cat: 'export', color: C.export, kind: 'action', action: 'export_keras', desc: 'Same model for the Keras/TensorFlow ecosystem' },
+  { id: 'exp_script', label: 'Export Train Script .py', icon: '🏋️', cat: 'export', color: C.export, kind: 'action', action: 'export_script', desc: 'Runnable training script — your layers plus the Train-panel settings, baked in' },
+  { id: 'exp_ddp', label: 'Export DDP Train Script .py', icon: '🌐', cat: 'export', color: C.export, kind: 'action', action: 'export_ddp', desc: 'Multi-PC training over your LAN: 2–5 nodes, torchrun + DistributedDataParallel, data never leaves each node' },
+  { id: 'exp_pipe', label: 'Export Pipeline Train Script .py', icon: '🧩', cat: 'export', color: C.export, kind: 'action', action: 'export_pipe', desc: 'Model split across PCs — each node builds only its layers; split is auto-benchmarked per PC (weak PCs → fewer layers), overridable via CNNbuddy_STAGE_LAYERS. Weights, grads and optimizer state divided' },
   { id: 'exp_save', label: 'Save Project .json', icon: '💾', cat: 'export', color: C.export, kind: 'action', action: 'save', desc: 'Download your project — re-import any time' },
   { id: 'exp_inspect', label: 'Inspect in Layers Editor', icon: '🧱', cat: 'export', color: C.export, kind: 'action', action: 'layers-editor', desc: 'Open the table editor to tweak and reorder' },
 

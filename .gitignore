@@ -6,3 +6,9 @@ __pycache__/
 data/
 *.egg-info/
 .DS_Store
+
+# pipeline/DDP export shard outputs
+cnnbuddy_model_stage*.pt
+train_ddp.py
+train_pipe.py
+train_model.py

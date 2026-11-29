@@ -6,7 +6,7 @@ interface Props {
   onClose: () => void
   onTool: (tool: Tool) => void
   onNavigate: (view: View) => void
-  onExport: (kind: 'pytorch' | 'keras') => void
+  onExport: (kind: 'pytorch' | 'keras' | 'script' | 'ddp' | 'pipe') => void
   onSave: () => void
   onTrain: () => void
   onNewProject: () => void
@@ -44,6 +44,9 @@ export default function CommandPalette(props: Props) {
       { id: 'act-save', label: 'Save project (.cnnbuddy.json)', hint: 'Action', icon: '💾', run: () => props.onSave(), keywords: 'save download project' },
       { id: 'act-export-pt', label: 'Export PyTorch code', hint: 'Action', icon: '🐍', run: () => props.onExport('pytorch'), keywords: 'export pytorch python pt' },
       { id: 'act-export-keras', label: 'Export Keras code', hint: 'Action', icon: '🚀', run: () => props.onExport('keras'), keywords: 'export keras tensorflow tf' },
+      { id: 'act-export-script', label: 'Export runnable training script', hint: 'Action', icon: '🏋️', run: () => props.onExport('script'), keywords: 'export train script runnable pytorch training' },
+      { id: 'act-export-ddp', label: 'Export DDP multi-PC training script', hint: 'Action', icon: '🌐', run: () => props.onExport('ddp'), keywords: 'export ddp distribute multi pc lan nodes distributed torchrun group friends' },
+      { id: 'act-export-pipe', label: 'Export Pipeline multi-PC script (model split across nodes)', hint: 'Action', icon: '🧩', run: () => props.onExport('pipe'), keywords: 'export pipeline pipe shard split parts model multi pc lan stage layers weak strong gpus combine ram big model' },
       { id: 'act-new', label: 'New blank project', hint: 'Action', icon: '➕', run: () => props.onNewProject(), keywords: 'new blank project clear' },
     ]
     const tools: Item[] = TOOLS.filter((t) => t.kind !== 'soon').map((t) => ({

@@ -1,0 +1,35 @@
+{
+  "name": "cnnbuddy-desktop",
+  "version": "1.8.1",
+  "private": true,
+  "description": "CNNbuddy desktop window \u2014 an Electron shell for the app that install.bat sets up locally.",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis"
+  },
+  "devDependencies": {
+    "electron": "^31.7.6",
+    "electron-builder": "^24.13.3"
+  },
+  "build": {
+    "appId": "com.cnnbuddy.app",
+    "productName": "CNNbuddy",
+    "files": [
+      "main.js",
+      "package.json"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": "nsis",
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "CNNbuddy"
+    }
+  }
+}

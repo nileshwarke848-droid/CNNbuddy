@@ -21,7 +21,8 @@ def _activation(kind: str):
     }
     factory = table.get(kind)
     if factory is None:
-        return nn.ReLU()
+        known = ", ".join(sorted(table))
+        raise ValueError(f"Unknown activation kind '{kind}'. Known: {known}.")
     return factory()
 
 
@@ -60,6 +61,8 @@ def build_model(layers: list, num_classes: int = 10, in_channels: int = 1, input
     for layer in layers:
         t = layer.get("type")
         p = layer.get("params", {})
+        if flat_size is not None and t in ("conv2d", "maxpool", "avgpool", "resblock", "dropout2d"):
+            raise ValueError(f"'{t}' can't come after a Flatten — only Dense/Dropout/BatchNorm below it. Move it above the Flatten.")
         if t == "conv2d":
             out_ch = int(p.get("filters", 32))
             k = int(p.get("kernel", 3))
