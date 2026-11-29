@@ -1,5 +1,5 @@
 // Offline quick-export checks — runs without the backend (CI-friendly).
-import { generatePythonCode, generateKerasCode, generateDdpTrainingScript } from '../src/lib/types'
+import { generatePythonCode, generateKerasCode, generateDdpTrainingScript, generatePipelineTrainingScript } from '../src/lib/types'
 
 const starter: any[] = [
   { id: '1', type: 'conv2d', label: 'Conv2D', params: { filters: 32, kernel: 3, stride: 1, padding: 1 } },
@@ -82,3 +82,14 @@ assert(ddp.includes('torchrun'), 'ddp explains torchrun')
 const ddpCustom = generateDdpTrainingScript(noFlatten as any, { dataset: 'custom:cats_dogs', epochs: 3, batchSize: 16, learningRate: 0.001, optimizer: 'adam' } as any)
 assert(ddpCustom.includes('ImageFolder'), 'ddp custom uses local ImageFolder shards')
 assert(ddpCustom.includes('CNNbuddy_NUM_CLASSES'), 'ddp custom requires class count env')
+
+// Pipeline export smoke checks
+const pipe = generatePipelineTrainingScript(noFlatten as any, { dataset: 'mnist', epochs: 2, batchSize: 8, learningRate: 0.001, optimizer: 'adam' } as any)
+assert(pipe.includes('SequentialSlice'), 'pipe uses per-node stage slices')
+assert(pipe.includes('CNNbuddy_STAGE_LAYERS'), 'pipe supports hardware-weighted stage assignment')
+assert(pipe.includes('dist.send') && pipe.includes('dist.recv'), 'pipe passes activations/gradients over the LAN')
+assert(pipe.includes('STAGE_SIZES'), 'pipe sizes stages by node')
+const pipeCustom = generatePipelineTrainingScript(noFlatten as any, { dataset: 'custom:cats_dogs', epochs: 2, batchSize: 8, learningRate: 0.001, optimizer: 'adam' } as any)
+assert(pipeCustom.includes('ImageFolder'), 'pipe custom uses local ImageFolder')
+assert(pipeCustom.includes('CNNbuddy_NUM_CLASSES'), 'pipe custom requires class count env')
+try { generatePipelineTrainingScript(noFlatten as any, { dataset: 'csv:x' } as any); console.log('FAIL csv pipeline not refused') } catch {}

@@ -13,7 +13,7 @@ import {
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 
-import { LayerNode, LayerType, LAYER_META, defaultModel, uid, TrainSettings, TrainPoint, generatePythonCode, generateKerasCode, generateTrainingScript, generateDdpTrainingScript } from './lib/types'
+import { LayerNode, LayerType, LAYER_META, defaultModel, uid, TrainSettings, TrainPoint, generatePythonCode, generateKerasCode, generateTrainingScript, generateDdpTrainingScript, generatePipelineTrainingScript } from './lib/types'
 import { datasetMeta, simulateShapes } from './lib/simulate'
 import { FALLBACK_GUIDE, FALLBACK_FAQ, FALLBACK_ABOUT, GuideData, FaqItem } from './lib/content'
 import { loadRegistry, saveToRegistry, cloneLayers, SavedModel } from './lib/registry'
@@ -375,6 +375,7 @@ export default function App() {
         case 'export_keras': setExportAsk('keras'); break
         case 'export_script': exportScript(); break
         case 'export_ddp': exportDdpScript(); break
+        case 'export_pipe': exportPipeScript(); break
         case 'save': saveProject(); break
         case 'guide': setView('guide'); break
         case 'combiner': setView('combiner'); break
@@ -613,6 +614,16 @@ export default function App() {
     }
   }
 
+  const exportPipeScript = () => {
+    try {
+      const code = generatePipelineTrainingScript(layers, settings)
+      download('train_pipe.py', code)
+      showToast('Exported train_pipe.py — each node holds part of the model; CNNbuddy_STAGE_LAYERS sizes weak vs strong PCs')
+    } catch (err: any) {
+      showToast(`Can't export pipeline script: ${err?.message ?? err}`)
+    }
+  }
+
   const exportDdpScript = () => {
     try {
       const code = generateDdpTrainingScript(layers, settings)
@@ -704,6 +715,7 @@ export default function App() {
               <button onClick={() => setExportAsk('keras')}>Export Keras</button>
               <button onClick={exportScript} title="Runnable training script with your layers and Train-panel settings baked in">Train Script</button>
               <button onClick={exportDdpScript} title="Multi-PC training over your LAN — torchrun + DistributedDataParallel. Honest speeds, data never leaves each node">🌐 DDP Script</button>
+              <button onClick={exportPipeScript} title="The model itself split across PCs — weak machines get fewer layers (CNNbuddy_STAGE_LAYERS). For models too big for one PC; slower than DDP">🧩 Pipe Script</button>
             </div>
           )}
         </header>
@@ -873,7 +885,7 @@ export default function App() {
           onClose={() => setPaletteOpen(false)}
           onTool={(tool) => { handleTool(tool); setPaletteOpen(false) }}
           onNavigate={(v) => setView(v)}
-          onExport={(kind) => { setView('maker'); kind === 'script' ? exportScript() : kind === 'ddp' ? exportDdpScript() : setExportAsk(kind) }}
+          onExport={(kind) => { setView('maker'); kind === 'script' ? exportScript() : kind === 'ddp' ? exportDdpScript() : kind === 'pipe' ? exportPipeScript() : setExportAsk(kind) }}
           onSave={saveProject}
           onTrain={() => { setView('maker'); train() }}
           onNewProject={newProject}
