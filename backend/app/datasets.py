@@ -117,8 +117,11 @@ def get_custom(name: str, batch_size: int = 32, augment: bool = False):
         train_tf = test_tf
     full_test = datasets.ImageFolder(root, transform=test_tf)
     train_full = datasets.ImageFolder(root, transform=train_tf)
-    n_test = max(1, int(0.2 * len(full_test)))
-    n_train = len(full_test) - n_test
+    n_total = len(full_test)
+    if n_total < 2:
+        raise ValueError("Custom dataset needs at least 2 images before training (one is held back for testing).")
+    n_test = min(max(1, int(0.2 * n_total)), n_total - 1)
+    n_train = n_total - n_test
     gen = torch.Generator().manual_seed(42)
     perm = torch.randperm(len(full_test), generator=gen).tolist()
     test_idx, train_idx = perm[:n_test], perm[n_test:]
@@ -187,7 +190,7 @@ def get_csv(name: str, batch_size: int = 64):
     test_set = TensorDataset(X[list(test_idx)], Y[list(test_idx)])
     return (DataLoader(train_set, batch_size=batch_size, shuffle=True),
             DataLoader(test_set, batch_size=batch_size),
-            len(label_map), n_cols - 1, len(label_map))
+            len(label_map), n_cols - 1, n_cols - 1)
 
 
 _NUM_CACHE: dict = {}

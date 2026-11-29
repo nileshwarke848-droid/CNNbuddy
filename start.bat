@@ -4,7 +4,7 @@ setlocal EnableExtensions
 cd /d "%~dp0"
 
 if not exist backend\.venv\Scripts\python.exe goto :notinstalled
-if not exist frontend\dist goto :notinstalled
+if not exist frontend\dist\index.html goto :notinstalled
 
 echo.
 echo CNNbuddy is starting...

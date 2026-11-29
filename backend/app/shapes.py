@@ -19,7 +19,8 @@ def simulate_shapes(layers, in_channels=1, input_size=28):
             channels = filters
             spatial = (spatial + 2 * pad - k) // s + 1
         elif t == "activation":
-            rec.update(inShape=f"{spatial}×{spatial}×{channels}", outShape=f"{spatial}×{spatial}×{channels}")
+            shape = str(flat) if flat is not None else f"{spatial}×{spatial}×{channels}"
+            rec.update(inShape=shape, outShape=shape)
         elif t == "maxpool":
             size, stride = int(p.get("size", 2)), int(p.get("stride", 2))
             ns = (spatial - size) // stride + 1
@@ -43,7 +44,8 @@ def simulate_shapes(layers, in_channels=1, input_size=28):
         elif t in ("start", "end", "note"):
             rec.update(inShape="·", outShape="·")
         elif t == "batchnorm":
-            rec.update(inShape=f"{spatial}×{spatial}×{channels}", outShape=f"{spatial}×{spatial}×{channels}")
+            shape = str(flat) if flat is not None else f"{spatial}×{spatial}×{channels}"
+            rec.update(inShape=shape, outShape=shape)
         elif t == "dropout":
             rec.update(inShape=(f"{spatial}×{spatial}×{channels}" if flat is None else str(flat)),
                        outShape=(f"{spatial}×{spatial}×{channels}" if flat is None else str(flat)))

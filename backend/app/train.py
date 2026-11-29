@@ -49,7 +49,7 @@ def train_stream(layers: list, settings: dict):
             is_csv = False
         elif dataset.startswith("csv:"):
             name = dataset.split(":", 1)[1]
-            train_loader, test_loader, num_classes, in_channels, input_size = get_csv(name, 64)
+            train_loader, test_loader, num_classes, in_channels, input_size = get_csv(name, batch_size)
             is_csv = True
         else:
             train_loader, test_loader, num_classes, in_channels, input_size = get_builtin(dataset, batch_size)

@@ -556,6 +556,10 @@ export default function App() {
   }
 
   const exportCode = async (kind: 'pytorch' | 'keras') => {
+    if (String(settings.dataset).toLowerCase().startsWith('csv:')) {
+      showToast('CSV training ignores the canvas and builds a built-in MLP — there is no CNN to export. Export applies to image datasets.')
+      return
+    }
     if (backendOnline) {
       try {
         const res = await fetch(`${API}/export`, {

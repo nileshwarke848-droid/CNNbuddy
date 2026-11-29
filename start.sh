@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 [ -x backend/.venv/bin/python ] || { echo "Run ./install.sh first."; exit 1; }
-[ -d frontend/dist ]            || { echo "The web app isn't built yet — run ./install.sh first."; exit 1; }
+[ -f frontend/dist/index.html ] || { echo "The web app isn't built yet (frontend/dist/index.html missing) — run ./install.sh first."; exit 1; }
 
 echo ""
 echo "🧠  CNNbuddy is starting…"

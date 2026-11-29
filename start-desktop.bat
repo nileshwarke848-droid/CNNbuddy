@@ -6,13 +6,19 @@ setlocal EnableExtensions
 cd /d "%~dp0"
 
 if not exist backend\.venv\Scripts\python.exe goto :needinstall
-if not exist frontend\dist goto :needinstall
-if not exist desktop\node_modules\electron goto :needdesktop
+if not exist frontend\dist\index.html goto :needinstall
+if not exist desktop\node_modules\electron\dist\electron.exe goto :needdesktop
 
 echo Starting CNNbuddy Desktop...
 cd desktop
-call npm start
+call npm start || goto :startfailed
 exit /b 0
+
+:startfailed
+echo.
+echo CNNbuddy Desktop failed to start. Try start.bat (browser mode), or re-run install-desktop.bat.
+pause
+exit /b 1
 
 :needinstall
 echo Run install.bat first.

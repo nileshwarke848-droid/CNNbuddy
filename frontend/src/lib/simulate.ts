@@ -40,7 +40,7 @@ export function simulateShapes(layers: LayerNode[], meta: DatasetMeta): ShapeSte
       rec.outShape = `${ns}×${ns}×${f}`
       spatial = ns; channels = f
     } else if (layer.type === 'activation') {
-      rec.inShape = spatial > 0 ? `${spatial}×${spatial}×${channels}` : String(flat ?? 0)
+      rec.inShape = flat !== null ? String(flat) : `${spatial}×${spatial}×${channels}`
       rec.outShape = rec.inShape
     } else if (layer.type === 'maxpool') {
       const size = Number(p.size ?? 2), stride = Number(p.stride ?? 2)
@@ -67,7 +67,7 @@ export function simulateShapes(layers: LayerNode[], meta: DatasetMeta): ShapeSte
       rec.inShape = '·'
       rec.outShape = '·'
     } else if (layer.type === 'batchnorm') {
-      rec.inShape = spatial > 0 ? `${spatial}×${spatial}×${channels}` : String(flat ?? 0)
+      rec.inShape = flat !== null ? String(flat) : `${spatial}×${spatial}×${channels}`
       rec.outShape = rec.inShape
     } else if (layer.type === 'dropout') {
       rec.inShape = flat !== null ? String(flat) : `${spatial}×${spatial}×${channels}`

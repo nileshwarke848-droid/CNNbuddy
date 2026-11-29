@@ -175,10 +175,15 @@ const needsFlatten = (ls: LayerNode[], idx: number) => {
   return idx === 0 || before.some((x) => x.type === 'conv2d' || x.type === 'maxpool' || x.type === 'avgpool')
 }
 const dimOf = (sh: string) => (sh.includes('×') ? flatDim(sh) : Number(sh))
-const QUICK_EXPORT_UNSUPPORTED = (ls: LayerNode[]) =>
-  ls.some((l) => l.type === 'resblock')
-    ? "🧬 Residual Blocks need the skip-connection graph — quick export cannot emit them. Start the backend (cd backend && python main.py) and press Export again; it will emit the PyTorch twin with the skip connections intact."
-    : null
+const isCsv = (ds: string) => String(ds).toLowerCase().startsWith('csv:')
+const QUICK_EXPORT_UNSUPPORTED = (ls: LayerNode[], dataset = 'mnist') => {
+  if (isCsv(dataset)) return "CSV training ignores the canvas and builds a built-in MLP — there is no CNN to export. Export applies to image datasets (mnist / fashion / cifar10 / custom folders)."
+  if (ls.some((l) => l.type === 'resblock')) return "🧬 Residual Blocks need the skip-connection graph — quick export cannot emit them. Start the backend (cd backend && python main.py) and press Export again; it will emit the PyTorch twin with the skip connections intact."
+  const flat = ls.findIndex((l) => l.type === 'flatten')
+  if (flat !== -1 && ls.slice(flat + 1).some((l) => ['conv2d', 'maxpool', 'avgpool', 'resblock', 'dropout2d'].includes(l.type)))
+    return "That stack has a Conv/Pool layer after a Flatten — it can't run (the tensor is already 1-D). Move it above the Flatten, then export."
+  return null
+}
 
 export function generatePythonCode(layers: LayerNode[], dataset: string = 'mnist'): string {
   const meta = datasetMeta(dataset)
@@ -192,7 +197,7 @@ export function generatePythonCode(layers: LayerNode[], dataset: string = 'mnist
   lines.push(`input_size = ${meta.inputSize}`)
   lines.push(`num_classes = ${meta.numClasses}`)
   lines.push('')
-  const unsupported = QUICK_EXPORT_UNSUPPORTED(layers)
+  const unsupported = QUICK_EXPORT_UNSUPPORTED(layers, dataset)
   if (unsupported) throw new Error(unsupported)
   lines.push('model = nn.Sequential(')
   for (const [i, l] of layers.entries()) {
@@ -204,12 +209,12 @@ export function generatePythonCode(layers: LayerNode[], dataset: string = 'mnist
       const kind = String(l.params.kind).toLowerCase()
       const nn = TORCH_ACT[kind]
       if (!nn) throw new Error(`Quick export doesn't know the "${kind}" gate — use relu/tanh/sigmoid/gelu/silu or export through the backend.`)
-      lines.push(`    nn.${nn}(),`)
+      lines.push(kind === 'softmax' ? '    nn.Softmax(dim=1),' : `    nn.${nn}(),`)
     } else if (l.type === 'maxpool') lines.push(`    nn.MaxPool2d(${l.params.size}, stride=${l.params.stride}),`)
     else if (l.type === 'avgpool') lines.push(`    nn.AvgPool2d(${l.params.size}, stride=${l.params.stride}),`)
     else if (l.type === 'batchnorm') {
-      const c = Number(steps[i]?.inShape.split('×').pop() ?? 0) || 32
-      lines.push(`    nn.BatchNorm2d(${c}),`)
+      const sh = String(steps[i]?.inShape ?? '')
+      lines.push(sh.includes('×') ? `    nn.BatchNorm2d(${Number(sh.split('×').pop()) || 32}),` : `    nn.BatchNorm1d(${dimOf(sh)}),`)
     }
     else if (l.type === 'dropout') lines.push(`    nn.Dropout(${l.params.rate}),`)
     else if (l.type === 'dropout2d') lines.push(`    nn.Dropout2d(${l.params.rate}),`)
@@ -241,7 +246,7 @@ export function generateKerasCode(layers: LayerNode[], dataset: string = 'mnist'
   lines.push('from tensorflow import keras')
   lines.push('from tensorflow.keras import layers')
   lines.push('')
-  const unsupported = QUICK_EXPORT_UNSUPPORTED(layers)
+  const unsupported = QUICK_EXPORT_UNSUPPORTED(layers, dataset)
   if (unsupported) throw new Error(unsupported)
   lines.push('model = keras.Sequential([')
   lines.push(`    layers.Input(shape=${JSON.stringify(meta.shape)}),`)
@@ -274,9 +279,9 @@ export function generateKerasCode(layers: LayerNode[], dataset: string = 'mnist'
     // start / end / note: canvas markers — no code emitted
   }
   const lastDense = [...layers].reverse().find(l => l.type === 'dense')
-  if (!lastDense || Number(lastDense.params.units) !== meta.numClasses) lines.push(`    layers.Dense(${meta.numClasses}, activation="softmax")`)
+  if (!lastDense || Number(lastDense.params.units) !== meta.numClasses) lines.push(`    layers.Dense(${meta.numClasses}),`)
   lines.push('])')
-  lines.push('model.compile(optimizer="adam", loss="sparse_categorical_crossentropy", metrics=["accuracy"])')
+  lines.push('model.compile(optimizer="adam", loss=keras.losses.SparseCategoricalCrossentropy(from_logits=True), metrics=["accuracy"])')
   lines.push('model.summary()')
   return lines.join('\n')
 }

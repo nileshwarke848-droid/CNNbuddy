@@ -4,7 +4,7 @@
 // that exact same backend and opens it without a browser chrome.
 'use strict';
 
-const { app, BrowserWindow, dialog, shell } = require('electron');
+const { app, BrowserWindow, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
@@ -65,20 +65,36 @@ function logPath() {
   return path.join(dir, 'backend.log');
 }
 
+const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
 function startBackend() {
-  const log = logPath();
-  const out = fs.openSync(log, 'a');
+  let log = null;
+  let stdio = 'ignore';
+  let fdToClose;
+  try {
+    log = logPath();
+    const out = fs.openSync(log, 'a');
+    stdio = ['ignore', out, out];
+    // fd is handed to the child; close our copy once spawn() has dup'd it
+    fdToClose = out;
+  } catch (err) {
+    console.error(`could not open backend log file (${err}); starting without one`);
+  }
   const child = spawn(venvPython(), [repoPath('backend', 'main.py')], {
     cwd: ROOT,
     env: { ...process.env, CNNbuddy_PORT: PORT },
     windowsHide: true,
-    stdio: ['ignore', out, out],
+    stdio,
   });
-  fs.closeSync(out);
+  if (fdToClose !== undefined) fs.closeSync(fdToClose);
   backendProcess = child;
+  child.on('error', (err) => {
+    console.error(`failed to start backend: ${err.message}`);
+    backendProcess = null;
+  });
   child.on('exit', (code) => {
     if (code && code !== 0) {
-      console.error(`backend exited with code ${code}; log: ${log}`);
+      console.error(`backend exited with code ${code}; log: ${log ?? 'unavailable'}`);
     }
   });
   return log;
@@ -97,9 +113,11 @@ function killBackendTree() {
 
 function showErrorPage(title, detail) {
   if (!win) return;
-  const html = `<!doctype html><html><head><title>${title}</title>
+  const safeTitle = escapeHtml(title);
+  const safeDetail = escapeHtml(detail);
+  const html = `<!doctype html><html><head><title>${safeTitle}</title>
 <style>body{font-family:system-ui;max-width:640px;margin:80px auto;line-height:1.5;color:#2b2620}code,pre{background:#eee5d8;padding:2px 6px;border-radius:6px}pre{padding:12px;white-space:pre-wrap}</style>
-</head><body><h1>${title}</h1><pre>${detail}</pre></body></html>`;
+</head><body><h1>${safeTitle}</h1><pre>${safeDetail}</pre></body></html>`;
   win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
 }
 
@@ -126,7 +144,7 @@ async function createMainWindow() {
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', (event, url) => {
-    if (!url.startsWith(APP_URL)) event.preventDefault();
+    if (url !== APP_URL && !url.startsWith(APP_URL + '/')) event.preventDefault();
   });
 
   if (!isInstalled()) {

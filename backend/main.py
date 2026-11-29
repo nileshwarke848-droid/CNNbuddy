@@ -204,13 +204,16 @@ def train(req: TrainRequest):
 
 @app.post("/api/export")
 def export(req: ExportRequest):
-    if req.kind == "keras":
-        try:
-            code = export_keras_code(req.layers, req.dataset)
-        except KerasUnsupportedError as e:
-            raise HTTPException(400, str(e))
-        return {"filename": "model_keras.py", "code": code}
-    return {"filename": "model_pytorch.py", "code": export_pytorch_code(req.layers, req.dataset)}
+    if str(req.dataset).lower().startswith("csv:"):
+        raise HTTPException(400, "CSV training ignores the canvas and builds a built-in MLP — there is no CNN to export. Export applies to image datasets (mnist / fashion / cifar10 / custom folders).")
+    try:
+        if req.kind == "keras":
+            return {"filename": "model_keras.py", "code": export_keras_code(req.layers, req.dataset)}
+        return {"filename": "model_pytorch.py", "code": export_pytorch_code(req.layers, req.dataset)}
+    except KerasUnsupportedError as e:
+        raise HTTPException(400, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 @app.post("/api/architecture")

@@ -33,7 +33,7 @@ fi
 # ── we're inside Terminal from here on ────────────────────────────
 cd "$REPO"
 
-if [ ! -d backend/.venv ] || [ ! -d frontend/dist ]; then
+if [ ! -x backend/.venv/bin/python ] || [ ! -f frontend/dist/index.html ]; then
   echo "🧠 First run — installing CNNbuddy (this can take a few minutes)…"
   echo
   if ! ./install.sh; then

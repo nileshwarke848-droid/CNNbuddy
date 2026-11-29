@@ -84,7 +84,19 @@ def _sim(layers, in_channels, input_size):
     return steps, channels, spatial, flat
 
 
+def _guard_order(layers):
+    seen_flat = False
+    for l in layers:
+        t = l.get("type")
+        if t == "flatten":
+            seen_flat = True
+            continue
+        if seen_flat and t in ("conv2d", "maxpool", "avgpool", "resblock", "dropout2d"):
+            raise ValueError(f"'{t}' can't come after a Flatten — only Dense/Dropout/BatchNorm below it. Move it above the Flatten.")
+
+
 def export_pytorch_code(layers, dataset: str = "mnist") -> str:
+    _guard_order(layers)
     meta = dataset_meta(dataset)
     in_ch, size = meta["in_channels"], meta["input_size"]
     num_classes = meta["num_classes"]
@@ -160,15 +172,6 @@ def export_pytorch_code(layers, dataset: str = "mnist") -> str:
     return "\n".join(lines)
 
 
-def _last_dense_pos(steps):
-    """Index of the last dense entry in steps, or None."""
-    last = None
-    for i, (kind, *_rest) in enumerate(steps):
-        if kind == "dense":
-            last = i
-    return last
-
-
 def _tail_linear(steps, num_classes):
     flat = None
     for kind, p, cin, cout, _s in steps:
@@ -178,6 +181,7 @@ def _tail_linear(steps, num_classes):
 
 
 def export_keras_code(layers, dataset: str = "mnist") -> str:
+    _guard_order(layers)
     if any(l.get("type") == "resblock" for l in layers):
         raise KerasUnsupportedError(
             "Residual blocks need skip connections, which Keras Sequential cannot express. "
@@ -198,8 +202,7 @@ def export_keras_code(layers, dataset: str = "mnist") -> str:
         f"    layers.Input(shape={shape}),",
     ]
     flattened = False
-    dense_pos = _last_dense_pos(steps)
-    for pos, (kind, p, cin, cout, _s) in enumerate(steps):
+    for kind, p, cin, cout, _s in steps:
         if kind == "conv2d":
             pad = "same" if int(p.get("padding", 1)) >= 1 else "valid"
             groups = int(p.get("groups", 1))
@@ -225,7 +228,10 @@ def export_keras_code(layers, dataset: str = "mnist") -> str:
             elif act in keras_plain:
                 lines.append(f"    layers.Activation('{act}'),")
             else:
-                lines.append(f"    # activation '{act}' not exported — add a Lambda layer if you need it")
+                raise KerasUnsupportedError(
+                    f"Activation '{act}' isn't known to the Keras exporter. "
+                    "Supported: relu, leaky_relu, elu, selu, gelu, silu/swish, mish, sigmoid, tanh, softmax, hardtanh, prelu."
+                )
         elif kind == "maxpool":
             lines.append(f"    layers.MaxPooling2D(pool_size={int(p.get('size', 2))}, strides={int(p.get('stride', 2))}),")
         elif kind == "avgpool":
@@ -244,15 +250,15 @@ def export_keras_code(layers, dataset: str = "mnist") -> str:
                 lines.append("    layers.Flatten(),  # match training: auto-flatten before dense")
                 flattened = True
             units = int(p.get('units', 128))
-            is_last_dense = pos == dense_pos
-            act = "softmax" if (is_last_dense and units == num_classes) else "relu"
-            lines.append(f"    layers.Dense({units}, activation='{act}'),")
+            # No baked-in activation: the canvas applies gates explicitly, and training
+            # feeds raw logits to CrossEntropyLoss — so exported Dense stays linear too.
+            lines.append(f"    layers.Dense({units}),")
     tail = _tail_linear(steps, num_classes)
     if tail != num_classes:  # match training: classifier appended when last dense doesn't match
-        lines.append(f"    layers.Dense({num_classes}, activation='softmax'),")
+        lines.append(f"    layers.Dense({num_classes}),")
     lines += [
         "])",
-        'model.compile(optimizer="adam", loss="sparse_categorical_crossentropy", metrics=["accuracy"])',
+        'model.compile(optimizer="adam", loss=keras.losses.SparseCategoricalCrossentropy(from_logits=True), metrics=["accuracy"])',
         "model.summary()",
     ]
     return "\n".join(lines)

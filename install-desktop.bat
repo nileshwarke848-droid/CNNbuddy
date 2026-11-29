@@ -5,7 +5,7 @@ setlocal EnableExtensions
 cd /d "%~dp0"
 
 if not exist backend\.venv\Scripts\python.exe goto :needinstall
-if not exist frontend\dist goto :needinstall
+if not exist frontend\dist\index.html goto :needinstall
 
 echo.
 echo ==========================================================
