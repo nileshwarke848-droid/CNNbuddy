@@ -4,6 +4,8 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
+> **New here? Reading order:** [docs/START_HERE.md](docs/START_HERE.md) (zero-to-first-CNN, no coding words) → [docs/WHAT_IT_CAN_DO.md](docs/WHAT_IT_CAN_DO.md) (everything it does) → [docs/WHATS_MISSING.md](docs/WHATS_MISSING.md) (the honest gaps). Full index: [docs/README.md](docs/README.md).
+
 ## Install it (2 commands)
 
 ```bash
