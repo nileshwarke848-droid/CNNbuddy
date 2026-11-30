@@ -67,24 +67,26 @@ console.log('quick-export checks: all passed')
 
 // training-script export smoke checks
 import { generateTrainingScript } from '../src/lib/types'
-const script = generateTrainingScript(noFlatten as any, { dataset: 'fashion', epochs: 7, batchSize: 64, learningRate: 0.0005, optimizer: 'adam' } as any)
+const script = generateTrainingScript(noFlatten as any, { dataset: 'fashion', epochs: 7, batchSize: 64, learningRate: 0.0005, optimizer: 'adam', lrSchedule: 'cosine' } as any)
 assert(script.includes('EPOCHS = 7'), 'script bakes epochs')
 assert(script.includes('BATCH_SIZE = 64'), 'script bakes batch size')
 assert(script.includes('datasets.FashionMNIST'), 'script maps fashion→FashionMNIST')
 assert(script.includes('nn.Flatten()'), 'script keeps auto-flatten')
+assert(script.includes('LR_SCHEDULE = "cosine"') && script.includes('CosineAnnealingLR'), 'script includes selected learning-rate schedule')
 // python syntax is verified in CI via py_compile of the emitted file when torch tooling is present
 
 // DDP export smoke checks
-const ddp = generateDdpTrainingScript(noFlatten as any, { dataset: 'mnist', epochs: 3, batchSize: 16, learningRate: 0.001, optimizer: 'adam' } as any)
+const ddp = generateDdpTrainingScript(noFlatten as any, { dataset: 'mnist', epochs: 3, batchSize: 16, learningRate: 0.001, optimizer: 'adam', lrSchedule: 'step' } as any)
 assert(ddp.includes('dist.init_process_group'), 'ddp initializes the process group')
 assert(ddp.includes('DistributedSampler'), 'ddp shards builtin data across nodes')
 assert(ddp.includes('torchrun'), 'ddp explains torchrun')
+assert(ddp.includes('LR_SCHEDULE = "step"') && ddp.includes('StepLR'), 'DDP script includes selected learning-rate schedule')
 const ddpCustom = generateDdpTrainingScript(noFlatten as any, { dataset: 'custom:cats_dogs', epochs: 3, batchSize: 16, learningRate: 0.001, optimizer: 'adam' } as any)
 assert(ddpCustom.includes('ImageFolder'), 'ddp custom uses local ImageFolder shards')
 assert(ddpCustom.includes('CNNbuddy_NUM_CLASSES'), 'ddp custom requires class count env')
 
 // Pipeline export smoke checks
-const pipe = generatePipelineTrainingScript(noFlatten as any, { dataset: 'mnist', epochs: 2, batchSize: 8, learningRate: 0.001, optimizer: 'adam' } as any)
+const pipe = generatePipelineTrainingScript(noFlatten as any, { dataset: 'mnist', epochs: 2, batchSize: 8, learningRate: 0.001, optimizer: 'adam', lrSchedule: 'cosine' } as any)
 assert(pipe.includes('SequentialSlice'), 'pipe uses per-node stage slices')
 assert(pipe.includes('CNNbuddy_STAGE_LAYERS'), 'pipe supports hardware-weighted stage assignment')
 assert(pipe.includes('_benchmark_score'), 'pipe auto-benchmarks each node')
@@ -92,6 +94,7 @@ assert(pipe.includes('all_gather_object'), 'pipe shares benchmark scores LAN-wid
 assert(pipe.includes('_allocate_layers'), 'pipe allocates layers largest-remainder proportional to score')
 assert(pipe.includes('dist.send') && pipe.includes('dist.recv'), 'pipe passes activations/gradients over the LAN')
 assert(pipe.includes('STAGE_SIZES'), 'pipe sizes stages by node')
+assert(pipe.includes('LR_SCHEDULE = "cosine"') && pipe.includes('CosineAnnealingLR'), 'pipeline script includes selected learning-rate schedule')
 const pipeCustom = generatePipelineTrainingScript(noFlatten as any, { dataset: 'custom:cats_dogs', epochs: 2, batchSize: 8, learningRate: 0.001, optimizer: 'adam' } as any)
 assert(pipeCustom.includes('ImageFolder'), 'pipe custom uses local ImageFolder')
 assert(pipeCustom.includes('CNNbuddy_NUM_CLASSES'), 'pipe custom requires class count env')

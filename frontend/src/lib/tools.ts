@@ -8,7 +8,7 @@
 import { LayerType } from './types'
 
 export type ToolKind = 'core' | 'composite' | 'marker' | 'action' | 'soon'
-export type ToolAction = 'gamelab' | 'export_pytorch' | 'export_keras' | 'export_script' | 'export_ddp' | 'export_pipe' | 'save' | 'guide' | 'combiner' | 'layers-editor' | 'new_project'
+export type ToolAction = 'gamelab' | 'export_pytorch' | 'export_keras' | 'export_onnx' | 'enable_augmentation' | 'set_cosine_schedule' | 'show_gradcam' | 'open_lan_training' | 'export_script' | 'export_ddp' | 'export_pipe' | 'save' | 'guide' | 'combiner' | 'layers-editor' | 'new_project'
 
 export interface ToolLayerSpec { type: LayerType; label: string; params: Record<string, number | string> }
 export interface Tool {
@@ -63,6 +63,7 @@ export const TOOL_CATEGORIES: { id: string; label: string }[] = [
   { id: 'data', label: '🗄️ Datasets' },
   { id: 'export', label: '📦 Export & Deploy' },
   { id: 'play', label: '🎮 Game Lab' },
+  { id: 'training', label: '🏋️ Training' },
   { id: 'soon', label: '🔜 Coming soon (not fake, not clickable)' },
 ]
 
@@ -166,6 +167,7 @@ export const TOOLS: Tool[] = [
   /* ── Export & deploy (advisory actions) ───────────────────── */
   { id: 'exp_pytorch', label: 'Export PyTorch .py', icon: '🐍', cat: 'export', color: C.export, kind: 'action', action: 'export_pytorch', desc: 'Ready-to-run PyTorch file with your architecture' },
   { id: 'exp_keras', label: 'Export Keras .py', icon: '🚀', cat: 'export', color: C.export, kind: 'action', action: 'export_keras', desc: 'Same model for the Keras/TensorFlow ecosystem' },
+  { id: 'exp_onnx', label: 'Export trained model .onnx', icon: '🔗', cat: 'export', color: C.export, kind: 'action', action: 'export_onnx', desc: 'Download a checked ONNX inference graph from the trained weights (backend required)' },
   { id: 'exp_script', label: 'Export Train Script .py', icon: '🏋️', cat: 'export', color: C.export, kind: 'action', action: 'export_script', desc: 'Runnable training script — your layers plus the Train-panel settings, baked in' },
   { id: 'exp_ddp', label: 'Export DDP Train Script .py', icon: '🌐', cat: 'export', color: C.export, kind: 'action', action: 'export_ddp', desc: 'Multi-PC training over your LAN: 2–5 nodes, torchrun + DistributedDataParallel, data never leaves each node' },
   { id: 'exp_pipe', label: 'Export Pipeline Train Script .py', icon: '🧩', cat: 'export', color: C.export, kind: 'action', action: 'export_pipe', desc: 'Model split across PCs — each node builds only its layers; split is auto-benchmarked per PC (weak PCs → fewer layers), overridable via CNNbuddy_STAGE_LAYERS. Weights, grads and optimizer state divided' },
@@ -186,17 +188,16 @@ export const TOOLS: Tool[] = [
   { id: 'soon_lstm', label: 'LSTM', icon: '🔁', cat: 'soon', color: C.soon, kind: 'soon', badge: 'SOON', desc: 'For sequences — text, time series' },
   { id: 'soon_gru', label: 'GRU', icon: '🔂', cat: 'soon', color: C.soon, kind: 'soon', badge: 'SOON', desc: 'Lighter recurrent unit' },
   { id: 'soon_freeze', label: 'Freeze Layers', icon: '🧊', cat: 'soon', color: C.soon, kind: 'soon', badge: 'SOON', desc: 'Transfer learning — train head only' },
-  { id: 'soon_augment', label: 'Augmentation', icon: '🔄', cat: 'soon', color: C.soon, kind: 'soon', badge: 'SOON', desc: 'Flips, crops, color jitter — built into the data loader' },
-  { id: 'soon_lr_schedule', label: 'LR Schedule', icon: '📉', cat: 'soon', color: C.soon, kind: 'soon', badge: 'SOON', desc: 'Cosine / step decay during training' },
-  { id: 'soon_gradcam', label: 'Grad-CAM Explain', icon: '🔥', cat: 'soon', color: C.soon, kind: 'soon', badge: 'SOON', desc: 'See what the CNN looked at for its decision' },
+  { id: 'train_augment', label: 'Enable image augmentation', icon: '🔄', cat: 'training', color: C.data, kind: 'action', action: 'enable_augmentation', badge: 'NEW', desc: 'Turn on random transforms for your custom image training split' },
+  { id: 'train_lr_schedule', label: 'Use cosine LR schedule', icon: '📉', cat: 'training', color: C.data, kind: 'action', action: 'set_cosine_schedule', badge: 'NEW', desc: 'Gradually reduce the learning rate with cosine decay during training' },
+  { id: 'train_gradcam', label: 'Explain a prediction (Grad-CAM)', icon: '🔥', cat: 'training', color: C.data, kind: 'action', action: 'show_gradcam', desc: 'Open the existing Grad-CAM panel to visualize image regions that influenced a CNN prediction' },
+  { id: 'train_lan_group', label: 'LAN Group Training (Beta)', icon: '👥', cat: 'training', color: C.data, kind: 'action', action: 'open_lan_training', badge: 'BETA', desc: 'Open opt-in CPU DDP with consent on a trusted private network; not public-internet P2P' },
   { id: 'soon_distill', label: 'Distillation', icon: '🍶', cat: 'soon', color: C.soon, kind: 'soon', badge: 'SOON', desc: 'Compress a big model into a tiny one' },
   { id: 'soon_prune', label: 'Pruning', icon: '✂️', cat: 'soon', color: C.soon, kind: 'soon', badge: 'SOON', desc: 'Remove dead weights safely' },
   { id: 'soon_ensemble', label: 'Ensemble', icon: '🎼', cat: 'soon', color: C.soon, kind: 'soon', badge: 'SOON', desc: 'Train several, vote together' },
   { id: 'soon_hyperopt', label: 'Hyperparameter Sweep', icon: '🎛️', cat: 'soon', color: C.soon, kind: 'soon', badge: 'SOON', desc: 'Auto search over lr / batch / architecture' },
-  { id: 'soon_groups', label: 'Groups P2P Compute', icon: '👥', cat: 'soon', color: C.soon, kind: 'soon', badge: 'SOON', desc: 'Phase 2 — combine GPUs peer-to-peer' },
   { id: 'soon_tflite', label: 'TFLite Export', icon: '🤖', cat: 'soon', color: C.soon, kind: 'soon', badge: 'SOON', desc: 'For Android on-device inference' },
   { id: 'soon_coreml', label: 'CoreML Export', icon: '🍎', cat: 'soon', color: C.soon, kind: 'soon', badge: 'SOON', desc: 'For iPhone / macOS on-device inference' },
-  { id: 'soon_onnx', label: 'ONNX Export', icon: '🔗', cat: 'soon', color: C.soon, kind: 'soon', badge: 'SOON', desc: 'Universal format for every runtime' },
 ]
 
 export const TOOL_COUNT = TOOLS.length

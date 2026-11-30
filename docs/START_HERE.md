@@ -59,7 +59,18 @@ That's it. You built, trained and understood an AI. Everything else in this app 
 4. If it says "Dataset looks unhealthy", believe it.
 5. Save your `.cnnbuddy.json` (project file) often — it holds your whole canvas.
 
-## 7. Where to go next
+## 7. Optional: share messages with another CNNbuddy computer
+
+Home computer groups are off until you turn them on. On **each** computer, restart CNNbuddy with:
+
+- **macOS/Linux:** `CNNBUDDY_LAN_GROUPS=1 ./start.sh`
+- **Windows Command Prompt:** `set CNNBUDDY_LAN_GROUPS=1 && start.bat`
+
+In the app, create a group on one computer, share its invite code privately, and join from the other computer. Press **Find nearby CNNbuddy computers**, choose one, and press **Sync**. Both computers must be running. If Find does not work, you can enter the other computer’s private network address yourself.
+
+**Safety:** messages are encrypted while moving between joined computers, but message history, group keys, and the creator’s signing key are not encrypted in the saved file (`backend/data/lan_groups.json`). The group creator can remove a known message author or replace the invite. Either action rotates the shared key, so older invite codes can no longer sync with the current group; every computer you want to keep must enter the new invite before syncing with the updated group. Until all computers are updated, old-key computers may still sync with one another. Only computers whose message has synced to the creator can be listed. Rotation cannot erase messages or secrets already copied to another computer. Older groups created before owner keys were added must be recreated to use these controls. Never post invite codes publicly. If your firewall asks, allow UDP port 39572 (finding computers) and TCP port 8000 (syncing) on your private network only. This feature does not use the public internet, store messages in CNNbuddy’s cloud, or share training power.
+
+## 8. Where to go next
 
 - What the app can't do → [WHATS_MISSING.md](./WHATS_MISSING.md)
 - Everything it *can* do → [WHAT_IT_CAN_DO.md](./WHAT_IT_CAN_DO.md)

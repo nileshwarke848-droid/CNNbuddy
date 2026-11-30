@@ -3,8 +3,8 @@
 > A desktop app where anyone can build a CNN (Convolutional Neural Network) by dragging and dropping layers — no coding needed. It trains locally on your own PC. Later, friends can form groups and share their PCs' power to train bigger models together.
 
 **Owner:** nileshwarke848-droid
-**Status:** Planning — MVP = Visual Builder + Local Training
-**Date:** 2026-11-28
+**Status:** This is the original v1 planning document. The v1 visual builder/local-training app has since been implemented; use `README.md`, `docs/WHAT_IT_CAN_DO.md`, and `docs/WHATS_MISSING.md` for current shipped features and remaining work. The opt-in LAN message-group feature is the first delivered Phase 2 step. Current product direction is strictly local-first: no hosted CNNbuddy servers or online accounts; the optional local encrypted vault is a per-PC profile and project file.
+**Date:** 2026-11-28 (original planning date)
 
 ---
 

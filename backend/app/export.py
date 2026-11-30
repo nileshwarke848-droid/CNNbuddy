@@ -1,5 +1,79 @@
 """Export model as PyTorch / Keras Python code — dims computed, not guessed."""
+import re
+
 from .shapes import dataset_meta
+
+
+def validate_onnx_config(layers, dataset: str = "mnist") -> dict:
+    """Normalize and bound a CNN before doing an ONNX export."""
+    _guard_csv(dataset)
+    from .lan_training import _clean_layer_list, validate_job_config
+    raw_dataset = str(dataset or "mnist").strip()
+    normalized_dataset = raw_dataset.casefold()
+    if normalized_dataset.startswith("custom:"):
+        slug = raw_dataset.split(":", 1)[1]
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", slug):
+            raise ValueError("Choose a valid custom image-folder dataset before exporting ONNX.")
+        clean_layers, parameters = _clean_layer_list(layers, "custom")
+        return {"dataset": f"custom:{slug}", "layers": clean_layers, "estimatedParameters": parameters}
+    if normalized_dataset not in {"mnist", "fashion", "cifar10"}:
+        raise ValueError("ONNX export supports MNIST, Fashion-MNIST, CIFAR-10, and custom image folders.")
+    return validate_job_config({"dataset": normalized_dataset, "layers": layers})
+
+
+def export_onnx_model(layers, dataset: str = "mnist") -> bytes:
+    """Export the current trained CNN as a checked ONNX inference graph.
+
+    The graph accepts float32 NCHW tensors that already have the dataset's
+    CNNbuddy normalization applied and returns raw class logits.
+    """
+    import io
+    import json
+    import os
+
+    import onnx
+    import torch
+    from .model import build_model
+    from .train import MODEL_PATH
+    from .lan_model import PREPROCESSING_IDS
+
+    config = validate_onnx_config(layers, dataset)
+    meta = dataset_meta(config["dataset"])
+    model = build_model(config["layers"], num_classes=meta["num_classes"],
+                        in_channels=meta["in_channels"], input_size=meta["input_size"]).cpu()
+    if not os.path.isfile(MODEL_PATH):
+        raise ValueError("Train this architecture first, or import a compatible trained model, before exporting ONNX.")
+    try:
+        state = torch.load(MODEL_PATH, map_location="cpu", weights_only=True)
+        model.load_state_dict(state, strict=True)
+    except Exception as exc:
+        raise ValueError("The saved weights do not match this canvas. Train it or import matching weights before exporting ONNX.") from exc
+    model.eval()
+    preprocessing = PREPROCESSING_IDS.get(config["dataset"], "custom-folder-to-tensor-normalize-0.5-0.5-v1")
+    parameter_count = sum(parameter.numel() for parameter in model.parameters())
+    dummy = torch.zeros(1, meta["in_channels"], meta["input_size"], meta["input_size"], dtype=torch.float32)
+    stream = io.BytesIO()
+    try:
+        torch.onnx.export(
+            model, dummy, stream, export_params=True, opset_version=17,
+            do_constant_folding=True, input_names=["images"], output_names=["logits"],
+            dynamic_axes={"images": {0: "batch"}, "logits": {0: "batch"}},
+            dynamo=False,
+        )
+        graph = onnx.load_model_from_string(stream.getvalue())
+        onnx.helper.set_model_props(graph, {
+            "cnnbuddy.format": "cnn-model-v1",
+            "cnnbuddy.dataset": config["dataset"],
+            "cnnbuddy.preprocessing": preprocessing,
+            "cnnbuddy.input": f"float32 NCHW [batch,{meta['in_channels']},{meta['input_size']},{meta['input_size']}], normalized per dataset",
+            "cnnbuddy.output": "raw class logits; apply softmax for probabilities",
+            "cnnbuddy.layers": json.dumps(config["layers"], ensure_ascii=False, sort_keys=True, separators=(",", ":")),
+            "cnnbuddy.parameters": str(parameter_count),
+        })
+        onnx.checker.check_model(graph)
+        return graph.SerializeToString()
+    except Exception as exc:
+        raise ValueError(f"The ONNX exporter could not produce a checked graph: {str(exc)[:240]}") from exc
 
 
 class KerasUnsupportedError(Exception):

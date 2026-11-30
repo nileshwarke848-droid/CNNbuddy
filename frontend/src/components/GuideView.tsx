@@ -48,9 +48,39 @@ export default function GuideView({ guide, about }: { guide: GuideData; about: t
         </>
       )}
 
+      {guide.agent && guide.agent.length > 0 && (
+        <>
+          <h2 className="view-h2">4 · My Agent: answer from your documents</h2>
+          <div className="layer-grid">
+            {guide.agent.map((item, i) => (
+              <div key={i} className="layer-card">
+                <div className="layer-icon">{item.icon}</div>
+                <div className="layer-name">{item.title}</div>
+                <p className="layer-plain">{item.body}</p>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+
+      {guide.groups && guide.groups.length > 0 && (
+        <>
+          <h2 className="view-h2">5 · Home computer groups: message safety and sync</h2>
+          <div className="layer-grid">
+            {guide.groups.map((item, i) => (
+              <div key={i} className="layer-card">
+                <div className="layer-icon">{item.icon}</div>
+                <div className="layer-name">{item.title}</div>
+                <p className="layer-plain">{item.body}</p>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+
       {guide.hardware && guide.hardware.length > 0 && (
         <>
-          <h2 className="view-h2">4 · What your hardware can build (the honest answers)</h2>
+          <h2 className="view-h2">6 · What your hardware can build (the honest answers)</h2>
           <div className="layer-grid">
             {guide.hardware.map((h, i) => (
               <div key={i} className="layer-card">
@@ -64,7 +94,7 @@ export default function GuideView({ guide, about }: { guide: GuideData; about: t
       )}
 
 
-      <h2 className="view-h2">5 · When training goes wrong</h2>
+      <h2 className="view-h2">7 · When training goes wrong</h2>
       <div className="trouble-grid">
         {guide.troubleshooting.map((t, i) => (
           <div key={i} className="trouble-card">
@@ -80,7 +110,7 @@ export default function GuideView({ guide, about }: { guide: GuideData; about: t
           <div className="about-title">{about.name} <span className="about-version">v{about.version}</span></div>
           <p className="about-tagline">{about.tagline}</p>
           <div className="about-stack">{about.stack.map((s) => <span key={s} className="about-pill">{s}</span>)}</div>
-          <p className="about-license">{about.license} license · 100% local · your data never leaves your machine</p>
+          <p className="about-license">{about.license} license · local-first · optional network sharing happens only when you choose it</p>
         </div>
       </div>
     </div>

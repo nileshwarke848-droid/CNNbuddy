@@ -31,20 +31,24 @@ import CommandPalette from './components/CommandPalette'
 import GuideView from './components/GuideView'
 import FaqView from './components/FaqView'
 import GameLab from './components/GameLab'
+import LanGroups from './components/LanGroups'
+import LanTraining from './components/LanTraining'
+import LocalVault from './components/LocalVault'
 import CNNNode from './components/CNNNode'
 import { CustomDataset } from './components/CustomDatasets'
 
 const API = '/api'
 const STORAGE_KEY = 'cnnbuddy.project'
 
-export type View = 'home' | 'maker' | 'layers' | 'combiner' | 'agent' | 'game' | 'guide' | 'faq'
+export type View = 'home' | 'maker' | 'layers' | 'combiner' | 'agent' | 'game' | 'groups' | 'lan-training' | 'vault' | 'guide' | 'faq'
 
 const defaultSettings: TrainSettings = {
   dataset: 'mnist',
   epochs: 5,
   batchSize: 32,
   learningRate: 0.001,
-  optimizer: 'adam'
+  optimizer: 'adam',
+  lrSchedule: 'none'
 }
 
 function sanitizeLayers(value: unknown): LayerNode[] | null {
@@ -83,6 +87,9 @@ const crumbFor: Record<View, string> = {
   combiner: 'Studio › Combiner',
   agent: 'Studio › My Agent',
   game: 'Play › Game Lab',
+  groups: 'Play › Home computer groups',
+  'lan-training': 'Play › LAN training',
+  vault: 'Projects › Local encrypted vault',
   guide: 'Learn › Guide',
   faq: 'Learn › FAQ',
 }
@@ -92,6 +99,8 @@ export default function App() {
   const [layers, setLayers] = useState<LayerNode[]>(() => stored?.layers ?? [])
   const [settings, setSettings] = useState<TrainSettings>(() => stored?.settings ?? defaultSettings)
   const [projectName, setProjectName] = useState<string>(() => stored?.name ?? 'Untitled Model')
+  const [vaultSessionToken, setVaultSessionToken] = useState<string | null>(null)
+  const [vaultUsername, setVaultUsername] = useState<string | null>(null)
 
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [training, setTraining] = useState(false)
@@ -228,6 +237,28 @@ export default function App() {
     setTimeout(() => setToast(''), 2800)
   }
 
+  const handleVaultSessionChange = useCallback((token: string | null, username: string | null) => {
+    setVaultSessionToken(token)
+    setVaultUsername(username)
+  }, [])
+
+  const loadVaultProject = useCallback((backup: any) => {
+    const clean = sanitizeLayers(backup?.layers)
+    if (!clean || !backup?.settings || typeof backup.settings !== 'object') {
+      setToast('That backup is not a valid CNNbuddy project.')
+      setTimeout(() => setToast(''), 2800)
+      return
+    }
+    setProjectName(String(backup.projectName || 'Recovered project').slice(0, 120))
+    setLayers(clean)
+    setSettings({ ...defaultSettings, ...backup.settings })
+    setWeights(null)
+    setHistory([])
+    setView('maker')
+    setToast('Local project backup loaded.')
+    setTimeout(() => setToast(''), 2800)
+  }, [])
+
   const log = (msg: string) => setLogs((l) => [...l, `[${new Date().toLocaleTimeString()}] ${msg}`])
 
   /* Simulated tensor shapes flow through the network */
@@ -266,6 +297,45 @@ export default function App() {
       setWeightsLoading(false)
     }
   }, [backendOnline, layers, settings.dataset])
+
+  const importLanModel = useCallback(async (model: any, mode: 'replace' | 'match') => {
+    let targetLayers = layers
+    let targetSettings = settings
+    if (mode === 'replace') {
+      targetLayers = model.layers.map((layer: any) => {
+        const type = layer.type as LayerType
+        const meta = LAYER_META[type]
+        if (!meta) throw new Error(`The imported model contains an unsupported layer: ${String(layer.type)}`)
+        return { id: uid(), type, label: String(layer.label || meta.label), params: { ...meta.defaults, ...(layer.params || {}) } }
+      })
+      targetSettings = { ...defaultSettings, ...model.settings, dataset: model.dataset }
+      pastRef.current = []
+      futureRef.current = []
+      skipHistoryRef.current = true
+      lastLayersRef.current = targetLayers
+      setLayers(targetLayers)
+      setSettings(targetSettings)
+      setProjectName(`LAN model ${String(model.sessionId).slice(0, 8)}`)
+      setSelectedId(null)
+      setHistory([])
+      setLogs([])
+      setUndoTick((tick) => tick + 1)
+    }
+
+    let inspected = null
+    try {
+      const response = await fetch(`${API}/weights`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ layers: targetLayers, dataset: targetSettings.dataset }),
+      })
+      if (response.ok) inspected = await response.json()
+    } catch { /* The bundle was installed; weights can be inspected again from the Maker. */ }
+    setWeights(inspected?.trained ? inspected : null)
+    setView('maker')
+    showToast(inspected?.trained
+      ? `Imported trained model — validation accuracy ${(model.metrics?.valAccuracy * 100).toFixed(1)}%`
+      : 'Model imported. Refresh weights from the Maker to inspect it.')
+  }, [layers, settings])
 
   /* Initial + after-train weights */
   useEffect(() => { if (backendOnline) loadWeights() /* eslint-disable-next-line */ }, [backendOnline])
@@ -373,6 +443,19 @@ export default function App() {
         case 'gamelab': setView('game'); break
         case 'export_pytorch': setExportAsk('pytorch'); break
         case 'export_keras': setExportAsk('keras'); break
+        case 'export_onnx': exportOnnx(); break
+        case 'enable_augmentation':
+          setSettings((current) => ({ ...current, augment: true }))
+          setView('maker')
+          showToast(String(settings.dataset).startsWith('custom:') ? 'Image augmentation enabled for the custom dataset.' : 'Augmentation is enabled; select a custom image-folder dataset for it to apply.')
+          break
+        case 'set_cosine_schedule':
+          setSettings((current) => ({ ...current, lrSchedule: 'cosine' }))
+          setView('maker')
+          showToast('Cosine learning-rate decay selected in the Training panel.')
+          break
+        case 'show_gradcam': setView('maker'); showToast('Grad-CAM is in the right-hand Training panel; choose an image and a trained model.'); break
+        case 'open_lan_training': setView('lan-training'); break
         case 'export_script': exportScript(); break
         case 'export_ddp': exportDdpScript(); break
         case 'export_pipe': exportPipeScript(); break
@@ -496,7 +579,7 @@ export default function App() {
           if (data.type === 'log') log(data.message)
           if (data.type === 'epoch') {
             setHistory((h) => [...h, data.point])
-            log(`Epoch ${data.point.epoch} — loss ${data.point.loss}, acc ${(data.point.accuracy * 100).toFixed(1)}%`)
+            log(`Epoch ${data.point.epoch} — loss ${data.point.loss}, acc ${(data.point.accuracy * 100).toFixed(1)}%${data.point.learningRate ? `, LR ${data.point.learningRate}` : ''}`)
           }
           if (data.type === 'done') {
             log(`Training complete! Final accuracy ${(data.accuracy * 100).toFixed(1)}% — weights saved on this PC`)
@@ -614,6 +697,44 @@ export default function App() {
     }
   }
 
+  const exportOnnx = async () => {
+    if (String(settings.dataset).toLowerCase().startsWith('csv:')) {
+      showToast('CSV projects use an MLP rather than the canvas CNN, so ONNX CNN export is not available for this dataset.')
+      return
+    }
+    if (!backendOnline) {
+      showToast('ONNX export needs the local Python backend. Start CNNbuddy and try again.')
+      return
+    }
+    try {
+      const res = await fetch(`${API}/export`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ layers, kind: 'onnx', dataset: settings.dataset }),
+      })
+      if (!res.ok) {
+        let detail = `Backend error ${res.status}`
+        try { const err = await res.json(); if (err?.detail) detail = String(err.detail) } catch {}
+        showToast(`ONNX export failed: ${detail}`)
+        return
+      }
+      const blob = await res.blob()
+      if (!blob.size) {
+        showToast('ONNX export failed — the backend returned an empty model.')
+        return
+      }
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = 'cnnbuddy_model.onnx'
+      a.click()
+      URL.revokeObjectURL(url)
+      showToast('Exported checked ONNX model. Inputs must use CNNbuddy dataset normalization; outputs are raw logits.')
+    } catch {
+      showToast('ONNX export failed — could not reach the backend. Is it still running?')
+    }
+  }
+
   const exportPipeScript = () => {
     try {
       const code = generatePipelineTrainingScript(layers, settings)
@@ -676,20 +797,22 @@ export default function App() {
           <div className={`nav-item ${view === 'game' ? 'active' : ''}`} onClick={() => setView('game')}>🎮 Game Lab</div>
           <div className={`nav-item ${view === 'guide' ? 'active' : ''}`} onClick={() => setView('guide')}>📖 Guide</div>
           <div className={`nav-item ${view === 'faq' ? 'active' : ''}`} onClick={() => setView('faq')}>❓ FAQ</div>
-          <div className="nav-item disabled">👥 Groups <span className="soon-pill">Soon</span></div>
+          <div className={`nav-item ${view === 'groups' ? 'active' : ''}`} onClick={() => setView('groups')}>👥 Home computer groups <span className="new-pill">New</span></div>
+          <div className={`nav-item ${view === 'lan-training' ? 'active' : ''}`} onClick={() => setView('lan-training')}>🖧 Train across computers <span className="new-pill">Beta</span></div>
         </div>
 
         <div className="nav-section">
           <h4>Projects</h4>
           <div className="nav-item small" title="Your current project autosaves in this browser">{projectName || 'Untitled'}</div>
           <div className="nav-item small" onClick={() => setView('layers')} title="Open your saved models in the Layers Editor">📦 My Models <span className="nav-count">{registryModels.length}</span></div>
+          <div className={`nav-item small ${view === 'vault' ? 'active' : ''}`} onClick={() => setView('vault')} title="Encrypted project backups stored only on this PC">🔐 Local encrypted vault {vaultSessionToken && <span className="nav-count">Unlocked</span>}</div>
         </div>
 
         <div className="sidebar-footer">
           <span className={`badge ${backendOnline ? 'online' : 'offline'}`}>
             {backendOnline ? '● Backend connected' : '○ Demo mode'}
           </span>
-          <div style={{ marginTop: 8 }}>Runs 100% locally.<br />Your data never leaves your PC.</div>
+          <div style={{ marginTop: 8 }}>Runs on your PC.<br />LAN groups share messages only when you sync.</div>
         </div>
       </aside>
 
@@ -697,13 +820,13 @@ export default function App() {
       <div className="main">
         <header className="topbar">
           <span className="crumb">{crumbFor[view]}<span className="crumb-sep">›</span></span>
-          <input
+          {view !== 'vault' && <input
             aria-label="Project name"
             className="project-name"
             value={projectName}
             onChange={(e) => setProjectName(e.target.value)}
             placeholder="Project name"
-          />
+          />}
           {view !== 'home' && (
             <div className="top-actions">
               <button onClick={saveProject}>Save</button>
@@ -713,6 +836,7 @@ export default function App() {
               </label>
               <button onClick={() => setExportAsk('pytorch')}>Export PyTorch</button>
               <button onClick={() => setExportAsk('keras')}>Export Keras</button>
+              <button onClick={exportOnnx} disabled={!backendOnline} title="Requires trained weights and the local backend">Export ONNX</button>
               <button onClick={exportScript} title="Runnable training script with your layers and Train-panel settings baked in">Train Script</button>
               <button onClick={exportDdpScript} title="Multi-PC training over your LAN — torchrun + DistributedDataParallel. Honest speeds, data never leaves each node">🌐 DDP Script</button>
               <button onClick={exportPipeScript} title="The model itself split across PCs — each node auto-benchmarks and gets a slice sized for its hardware (weak PCs fewer layers; override via CNNbuddy_STAGE_LAYERS). For models too big for one PC; slower than DDP">🧩 Pipe Script</button>
@@ -866,6 +990,17 @@ export default function App() {
         )}
 
         {view === 'game' && <GameLab backendOnline={backendOnline} onNotify={showToast} />}
+        {view === 'groups' && <LanGroups />}
+        {view === 'lan-training' && <LanTraining layers={layers} settings={settings} backendOnline={backendOnline} onModelImported={importLanModel} />}
+        {view === 'vault' && <LocalVault
+          backendOnline={backendOnline}
+          currentProject={{ projectName, layers, settings }}
+          sessionToken={vaultSessionToken}
+          username={vaultUsername}
+          onSessionChange={handleVaultSessionChange}
+          onLoadProject={loadVaultProject}
+          onNotify={showToast}
+        />}
 
         {view === 'guide' && (
           <div className="view-scroll">
