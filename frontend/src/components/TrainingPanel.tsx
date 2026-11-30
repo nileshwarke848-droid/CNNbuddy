@@ -175,6 +175,14 @@ export default function TrainingPanel({ layers, settings, onChange, training, on
             <option value="sgd">SGD</option>
           </select>
         </label>
+        <label title="Adjusts the learning rate after each epoch">
+          LR schedule
+          <select value={settings.lrSchedule ?? 'none'} onChange={(e) => set('lrSchedule', e.target.value)}>
+            <option value="none">None</option>
+            <option value="cosine">Cosine decay</option>
+            <option value="step">Step decay (×0.1)</option>
+          </select>
+        </label>
       </div>
 
       <label className="tp-toggle" title={isImageDataset ? 'Random flips/rotations/brightness on YOUR training images — the single best fix for overfitting small datasets' : 'Only applies to your own image datasets (custom:…)'}>

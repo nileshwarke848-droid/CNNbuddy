@@ -1,29 +1,36 @@
 """CNNbuddy backend — FastAPI + PyTorch. Runs 100% locally."""
+import io
 import json
 import os
 import shutil
 import tempfile
 import zipfile
 from urllib.parse import urlparse
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 
-from fastapi import FastAPI, File, UploadFile, HTTPException, Form
+from fastapi import FastAPI, File, UploadFile, HTTPException, Form, Header, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse, FileResponse
+from fastapi.responses import StreamingResponse, FileResponse, JSONResponse
 from pydantic import BaseModel
 
-from app.train import train_stream
+from app.train import train_stream, _TRAIN_LOCK
 from app.weights import inspect_model, MODEL_PATH
 from app.gradcam import gradcam
 from app.datasets import dataset_health, list_custom, list_csv, safe_slug, safe_join, normalize_custom_root, scan_user_folder, CUSTOM_ROOT, CSV_ROOT, IMG_EXTS
-from app.export import export_pytorch_code, export_keras_code, KerasUnsupportedError
+from app.export import export_pytorch_code, export_keras_code, export_onnx_model, KerasUnsupportedError
 from app.content import GUIDE, FAQ, ABOUT
 from app.shapes import simulate_shapes, dataset_meta
 from app.model import build_model
 from app.rl.runner import RUNNER, LATEST as RL_LATEST
 from app.rl.desktop_bridge import probe as desktop_probe
+from app.lan_groups import MAX_REQUEST_BYTES, STORE as LAN_GROUPS, is_local_browser_request
+from app.knowledge_pack import MAX_FILE_BYTES, STORE as KNOWLEDGE_PACK
+from app.lan_training import TRAINING as LAN_TRAINING
+from app.lan_model import MAX_BUNDLE_BYTES, inspect_bundle, install_bundle, parse_current_layers
+from app.local_vault import LocalVault, VaultError
 
 app = FastAPI(title="CNNbuddy Backend", version="1.8.1")
+LOCAL_VAULT = LocalVault()
 
 app.add_middleware(
     CORSMiddleware,
@@ -31,6 +38,27 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def cap_local_upload_requests(request: Request, call_next):
+    raw_length = request.headers.get("content-length")
+    if raw_length and request.method in {"POST", "PUT", "PATCH"}:
+        try:
+            size = int(raw_length)
+        except ValueError:
+            return JSONResponse({"detail": "That request had an invalid size."}, status_code=400)
+        if request.url.path.startswith("/api/lan-groups/") and size > MAX_REQUEST_BYTES:
+            return JSONResponse({"detail": "That group sync is too large."}, status_code=413)
+        if request.url.path == "/api/agent/knowledge/upload" and size > MAX_FILE_BYTES + 64 * 1024:
+            return JSONResponse({"detail": "That upload is too large. Each file must be 8 MB or smaller."}, status_code=413)
+        if request.url.path == "/api/models/import-lan" and size > MAX_BUNDLE_BYTES + 1024 * 1024:
+            return JSONResponse({"detail": "The model bundle is too large. The maximum upload is 64 MB."}, status_code=413)
+        if request.url.path.startswith("/api/lan-training/") and size > 256 * 1024:
+            return JSONResponse({"detail": "That training request is larger than expected."}, status_code=413)
+        if request.url.path.startswith("/api/local-vault/") and size > 3 * 1024 * 1024:
+            return JSONResponse({"detail": "Local project backup requests are limited to 3 MB."}, status_code=413)
+    return await call_next(request)
 
 
 class TrainRequest(BaseModel):
@@ -52,6 +80,85 @@ class LayersRequest(BaseModel):
 class GameStartRequest(BaseModel):
     episodes: int = 50
     learningRate: float = 1e-3
+
+
+class LanCreateRequest(BaseModel):
+    name: str
+
+
+class LanJoinRequest(BaseModel):
+    inviteCode: str
+
+
+class LanMessageRequest(BaseModel):
+    text: str
+
+
+class LanSyncRequest(BaseModel):
+    peerUrl: str
+
+
+class LanRemoveMemberRequest(BaseModel):
+    peerId: str
+
+
+class LanExchangeRequest(BaseModel):
+    envelope: Dict[str, Any]
+
+
+class LanTrainingCreateRequest(BaseModel):
+    coordinatorUrl: str
+    job: Dict[str, Any]
+    worldSize: int = 2
+
+
+class LanTrainingInviteRequest(BaseModel):
+    inviteCode: str
+
+
+class LanTrainingApproveRequest(BaseModel):
+    peerId: str
+
+
+class LanTrainingConsentRequest(BaseModel):
+    allow: bool
+
+
+class LanTrainingEnvelopeRequest(BaseModel):
+    envelope: Dict[str, Any]
+
+
+def _require_lan_training(request: Optional[Request] = None, local_ui: bool = False):
+    if os.environ.get("CNNBUDDY_LAN_TRAINING") != "1":
+        raise HTTPException(403, "LAN training is off. Set CNNBUDDY_LAN_TRAINING=1 and restart CNNbuddy on each computer to turn it on.")
+    if local_ui:
+        client_ip = request.client.host if request and request.client else ""
+        origin = request.headers.get("origin") if request else None
+        if not is_local_browser_request(client_ip, origin):
+            raise HTTPException(403, "LAN training setup is only available in CNNbuddy on this computer.")
+
+
+def _require_lan_groups(request: Optional[Request] = None, local_ui: bool = False):
+    if os.environ.get("CNNBUDDY_LAN_GROUPS") != "1":
+        raise HTTPException(403, "LAN groups are off. Set CNNBUDDY_LAN_GROUPS=1 and restart CNNbuddy on each computer to turn them on.")
+    if local_ui:
+        client_ip = request.client.host if request and request.client else ""
+        origin = request.headers.get("origin") if request else None
+        if not is_local_browser_request(client_ip, origin):
+            raise HTTPException(403, "This screen only accepts requests from CNNbuddy running on this computer.")
+
+
+@app.on_event("startup")
+def start_lan_discovery():
+    if os.environ.get("CNNBUDDY_LAN_GROUPS") == "1":
+        LAN_GROUPS.start_discovery()
+
+
+@app.on_event("shutdown")
+def stop_lan_discovery():
+    LAN_GROUPS.stop_discovery()
+    LAN_TRAINING.shutdown()
+    LOCAL_VAULT.shutdown()
 
 
 @app.get("/api/health")
@@ -232,15 +339,31 @@ def train(req: TrainRequest):
 
 
 @app.post("/api/export")
-def export(req: ExportRequest):
+def export(req: ExportRequest, request: Request):
     if str(req.dataset).lower().startswith("csv:"):
         raise HTTPException(400, "CSV training ignores the canvas and builds a built-in MLP — there is no CNN to export. Export applies to image datasets (mnist / fashion / cifar10 / custom folders).")
     try:
         if req.kind == "keras":
             return {"filename": "model_keras.py", "code": export_keras_code(req.layers, req.dataset)}
+        if req.kind == "onnx":
+            _require_local_browser(request)
+            if not _TRAIN_LOCK.acquire(blocking=False):
+                raise HTTPException(409, "Training is using the saved weights. Wait for it to finish before exporting ONNX.")
+            try:
+                payload = export_onnx_model(req.layers, req.dataset)
+            finally:
+                _TRAIN_LOCK.release()
+            return StreamingResponse(
+                io.BytesIO(payload), media_type="application/onnx",
+                headers={"Content-Disposition": 'attachment; filename="cnnbuddy_model.onnx"'},
+            )
+        if req.kind != "pytorch":
+            raise HTTPException(400, "Export kind must be pytorch, keras, or onnx.")
         return {"filename": "model_pytorch.py", "code": export_pytorch_code(req.layers, req.dataset)}
     except KerasUnsupportedError as e:
         raise HTTPException(400, str(e))
+    except ImportError as e:
+        raise HTTPException(503, "ONNX export dependencies are missing. Reinstall the backend requirements and retry.") from e
     except ValueError as e:
         raise HTTPException(400, str(e))
 
@@ -295,13 +418,183 @@ def download_model():
     return FileResponse(MODEL_PATH, filename="cnnbuddy_model.pt")
 
 
+@app.post("/api/models/inspect-lan")
+async def inspect_lan_model(request: Request, file: UploadFile = File(...)):
+    _require_local_browser(request)
+    if not file.filename or os.path.splitext(file.filename)[1].lower() not in {".pt", ".pth"}:
+        raise HTTPException(400, "Choose a CNNbuddy LAN model bundle (.pt or .pth file).")
+    raw = await file.read(MAX_BUNDLE_BYTES + 1)
+    await file.close()
+    if len(raw) > MAX_BUNDLE_BYTES:
+        raise HTTPException(413, "The model bundle is too large. The maximum upload is 64 MB.")
+    try:
+        import torch
+        bundle = torch.load(io.BytesIO(raw), map_location="cpu", weights_only=True)
+    except Exception as exc:
+        raise HTTPException(400, "CNNbuddy could not safely read this model file. Use a new LAN model bundle, not an arbitrary PyTorch checkpoint.") from exc
+    if not _TRAIN_LOCK.acquire(blocking=False):
+        raise HTTPException(409, "A training run is using the local model file. Wait for it to finish before checking a bundle.")
+    try:
+        return inspect_bundle(bundle)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    finally:
+        _TRAIN_LOCK.release()
+
+
+@app.post("/api/models/import-lan")
+async def import_lan_model(
+    request: Request,
+    file: UploadFile = File(...),
+    mode: str = Form("replace"),
+    currentDataset: str = Form(""),
+    currentLayers: str = Form("[]"),
+):
+    _require_local_browser(request)
+    if not file.filename or os.path.splitext(file.filename)[1].lower() not in {".pt", ".pth"}:
+        raise HTTPException(400, "Choose a CNNbuddy LAN model bundle (.pt or .pth file).")
+    raw = await file.read(MAX_BUNDLE_BYTES + 1)
+    await file.close()
+    if len(raw) > MAX_BUNDLE_BYTES:
+        raise HTTPException(413, "The model bundle is too large. The maximum upload is 64 MB.")
+    try:
+        import torch
+        bundle = torch.load(io.BytesIO(raw), map_location="cpu", weights_only=True)
+    except Exception as exc:
+        raise HTTPException(400, "CNNbuddy could not safely read this model file. Use a new LAN model bundle, not an arbitrary PyTorch checkpoint.") from exc
+    if not _TRAIN_LOCK.acquire(blocking=False):
+        raise HTTPException(409, "A training run is using the local model file. Wait for it to finish before importing weights.")
+    try:
+        current_layers = parse_current_layers(currentLayers) if mode == "match" else None
+        return install_bundle(bundle, MODEL_PATH, mode, currentDataset, current_layers)
+    except ValueError as exc:
+        raise HTTPException(409 if mode == "match" else 400, str(exc)) from exc
+    finally:
+        _TRAIN_LOCK.release()
+
+
 class AgentChatRequest(BaseModel):
     model: str
     messages: List[Dict[str, Any]]
     base_url: str = "https://api.openai.com"
     api_key: str = ""
     temperature: float = 0.7
-    tools: List[Dict[str, Any]] | None = None
+    tools: Optional[List[Dict[str, Any]]] = None
+
+
+class KnowledgeSearchRequest(BaseModel):
+    query: str
+    limit: int = 4
+
+
+class LocalVaultSetupRequest(BaseModel):
+    username: str
+    password: str
+
+
+class LocalVaultUnlockRequest(BaseModel):
+    password: str
+
+
+class LocalVaultProjectRequest(BaseModel):
+    project: Dict[str, Any]
+
+
+def _require_local_browser(request: Request):
+    client_ip = request.client.host if request.client else ""
+    origin = request.headers.get("origin")
+    if not is_local_browser_request(client_ip, origin):
+        raise HTTPException(403, "This local-only action can only be used from CNNbuddy running on this computer.")
+
+
+def _vault_call(fn, *args):
+    try:
+        return fn(*args)
+    except VaultError as exc:
+        raise HTTPException(exc.status, str(exc)) from exc
+
+
+@app.get("/api/local-vault/status")
+def local_vault_status(request: Request):
+    _require_local_browser(request)
+    return LOCAL_VAULT.status()
+
+
+@app.post("/api/local-vault/setup")
+def local_vault_setup(req: LocalVaultSetupRequest, request: Request):
+    _require_local_browser(request)
+    return _vault_call(LOCAL_VAULT.setup, req.username, req.password)
+
+
+@app.post("/api/local-vault/unlock")
+def local_vault_unlock(req: LocalVaultUnlockRequest, request: Request):
+    _require_local_browser(request)
+    return _vault_call(LOCAL_VAULT.unlock, req.password)
+
+
+@app.post("/api/local-vault/lock")
+def local_vault_lock(request: Request, session: str = Header(default="", alias="X-CNNbuddy-Vault-Session")):
+    _require_local_browser(request)
+    _vault_call(LOCAL_VAULT.lock, session)
+    return {"ok": True}
+
+
+@app.get("/api/local-vault/projects")
+def local_vault_projects(request: Request, session: str = Header(default="", alias="X-CNNbuddy-Vault-Session")):
+    _require_local_browser(request)
+    return {"projects": _vault_call(LOCAL_VAULT.list_projects, session)}
+
+
+@app.get("/api/local-vault/projects/{project_id}")
+def local_vault_project_get(project_id: str, request: Request, session: str = Header(default="", alias="X-CNNbuddy-Vault-Session")):
+    _require_local_browser(request)
+    return _vault_call(LOCAL_VAULT.get_project, session, project_id)
+
+
+@app.put("/api/local-vault/projects/{project_id}")
+def local_vault_project_save(project_id: str, req: LocalVaultProjectRequest, request: Request,
+                             session: str = Header(default="", alias="X-CNNbuddy-Vault-Session")):
+    _require_local_browser(request)
+    return _vault_call(LOCAL_VAULT.save_project, session, project_id, req.project)
+
+
+@app.delete("/api/local-vault/projects/{project_id}")
+def local_vault_project_delete(project_id: str, request: Request,
+                               session: str = Header(default="", alias="X-CNNbuddy-Vault-Session")):
+    _require_local_browser(request)
+    _vault_call(LOCAL_VAULT.delete_project, session, project_id)
+    return {"ok": True}
+
+
+@app.get("/api/agent/knowledge")
+def agent_knowledge_list(request: Request):
+    _require_local_browser(request)
+    return {"documents": KNOWLEDGE_PACK.list_documents()}
+
+
+@app.post("/api/agent/knowledge/upload")
+async def agent_knowledge_upload(request: Request, file: UploadFile = File(...)):
+    _require_local_browser(request)
+    try:
+        raw = await file.read(MAX_FILE_BYTES + 1)
+        document = KNOWLEDGE_PACK.add_document(file.filename or "", raw)
+        return {"document": document, "documents": KNOWLEDGE_PACK.list_documents()}
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.delete("/api/agent/knowledge/{document_id}")
+def agent_knowledge_remove(document_id: str, request: Request):
+    _require_local_browser(request)
+    if not KNOWLEDGE_PACK.remove_document(document_id):
+        raise HTTPException(404, "That document is not in your knowledge pack.")
+    return {"documents": KNOWLEDGE_PACK.list_documents()}
+
+
+@app.post("/api/agent/knowledge/search")
+def agent_knowledge_search(req: KnowledgeSearchRequest, request: Request):
+    _require_local_browser(request)
+    return {"hits": KNOWLEDGE_PACK.search(req.query, req.limit)}
 
 
 class HealthRequest(BaseModel):
@@ -314,7 +607,7 @@ def datasets_health(req: HealthRequest):
 
 
 @app.post("/api/gradcam")
-async def gradcam_endpoint(layers: str = Form(...), dataset: str = Form("mnist"), file: UploadFile | None = File(None)):
+async def gradcam_endpoint(layers: str = Form(...), dataset: str = Form("mnist"), file: Optional[UploadFile] = File(None)):
     try:
         ls = json.loads(layers)
         if not isinstance(ls, list):
@@ -435,6 +728,232 @@ def game_export(fmt: str):
         code = _policy_pytorch()
         return {"filename": "policy_pytorch.py", "code": code}
     raise HTTPException(400, "fmt must be 'keras' or 'pytorch'")
+
+
+# ===== Opt-in LAN groups =====
+
+@app.get("/api/lan-groups/status")
+def lan_group_status():
+    enabled = os.environ.get("CNNBUDDY_LAN_GROUPS") == "1"
+    listening = LAN_GROUPS.discovery_listening
+    return {
+        "enabled": enabled,
+        "peerId": LAN_GROUPS.peer_id,
+        "discoveryListening": listening,
+        "needsRestart": enabled and not listening,
+    }
+
+
+@app.get("/api/lan-groups")
+def lan_group_list(request: Request):
+    _require_lan_groups(request, local_ui=True)
+    return {"groups": LAN_GROUPS.list_groups()}
+
+
+@app.post("/api/lan-groups/discover")
+def lan_group_discover(request: Request):
+    _require_lan_groups(request, local_ui=True)
+    return {"peers": LAN_GROUPS.discover_peers()}
+
+
+@app.post("/api/lan-groups/create")
+def lan_group_create(req: LanCreateRequest, request: Request):
+    _require_lan_groups(request, local_ui=True)
+    try:
+        return LAN_GROUPS.create_group(req.name)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/lan-groups/join")
+def lan_group_join(req: LanJoinRequest, request: Request):
+    _require_lan_groups(request, local_ui=True)
+    try:
+        return LAN_GROUPS.join_group(req.inviteCode)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/lan-groups/{group_id}/rotate-invite")
+def lan_group_rotate_invite(group_id: str, request: Request):
+    _require_lan_groups(request, local_ui=True)
+    try:
+        return LAN_GROUPS.rotate_invite(group_id)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/lan-groups/{group_id}/remove-member")
+def lan_group_remove_member(group_id: str, req: LanRemoveMemberRequest, request: Request):
+    _require_lan_groups(request, local_ui=True)
+    try:
+        return LAN_GROUPS.remove_member(group_id, req.peerId)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.get("/api/lan-groups/{group_id}/messages")
+def lan_group_messages(group_id: str, request: Request):
+    _require_lan_groups(request, local_ui=True)
+    try:
+        return {"messages": LAN_GROUPS.messages(group_id)}
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@app.post("/api/lan-groups/{group_id}/messages")
+def lan_group_post(group_id: str, req: LanMessageRequest, request: Request):
+    _require_lan_groups(request, local_ui=True)
+    try:
+        message = LAN_GROUPS.post_message(group_id, req.text)
+        return {"message": message}
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/lan-groups/{group_id}/sync")
+def lan_group_sync(group_id: str, req: LanSyncRequest, request: Request):
+    _require_lan_groups(request, local_ui=True)
+    try:
+        return LAN_GROUPS.sync_with_peer(group_id, req.peerUrl)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/lan-groups/{group_id}/exchange")
+def lan_group_exchange(
+    group_id: str,
+    req: LanExchangeRequest,
+    request: Request,
+    auth_time: str = Header(default="", alias="X-CNNbuddy-Time"),
+    auth_nonce: str = Header(default="", alias="X-CNNbuddy-Nonce"),
+):
+    _require_lan_groups()
+    try:
+        source = request.client.host if request.client else "unknown"
+        return LAN_GROUPS.receive_exchange(group_id, req.envelope, auth_time, auth_nonce, source)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.get("/api/lan-training/status")
+def lan_training_status(request: Request):
+    _require_lan_training(request, local_ui=True)
+    return LAN_TRAINING.status()
+
+
+@app.post("/api/lan-training/sessions")
+def lan_training_create(req: LanTrainingCreateRequest, request: Request):
+    _require_lan_training(request, local_ui=True)
+    try:
+        return LAN_TRAINING.create_session(req.coordinatorUrl, req.job, req.worldSize)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/lan-training/join")
+def lan_training_join(req: LanTrainingInviteRequest, request: Request):
+    _require_lan_training(request, local_ui=True)
+    try:
+        return LAN_TRAINING.join_session(req.inviteCode)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/lan-training/consent")
+def lan_training_consent(req: LanTrainingConsentRequest, request: Request):
+    _require_lan_training(request, local_ui=True)
+    try:
+        return LAN_TRAINING.worker_consent(req.allow)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/lan-training/sessions/approve")
+def lan_training_approve(req: LanTrainingApproveRequest, request: Request):
+    _require_lan_training(request, local_ui=True)
+    try:
+        return LAN_TRAINING.approve_peer(req.peerId)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/lan-training/sessions/start")
+def lan_training_start(request: Request):
+    _require_lan_training(request, local_ui=True)
+    try:
+        return LAN_TRAINING.start_session()
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/lan-training/sessions/cancel")
+def lan_training_cancel(request: Request):
+    _require_lan_training(request, local_ui=True)
+    LAN_TRAINING.cancel_owner()
+    return LAN_TRAINING.status()
+
+
+@app.post("/api/lan-training/sessions/leave")
+def lan_training_leave(request: Request):
+    _require_lan_training(request, local_ui=True)
+    try:
+        return LAN_TRAINING.leave_session()
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/lan-training/sessions/clear")
+def lan_training_clear(request: Request):
+    _require_lan_training(request, local_ui=True)
+    LAN_TRAINING.clear_finished()
+    return LAN_TRAINING.status()
+
+
+@app.get("/api/lan-training/sessions/{session_id}/model")
+def lan_training_download(session_id: str, request: Request):
+    _require_lan_training(request, local_ui=True)
+    session = LAN_TRAINING._owner
+    if not session or session["id"] != session_id or not session.get("model_path") or not os.path.isfile(session["model_path"]):
+        raise HTTPException(404, "The shared-training model is not ready on this computer.")
+    return FileResponse(session["model_path"], filename=f"cnnbuddy_lan_{session_id[:8]}.pt")
+
+
+@app.post("/api/lan-training/join/{session_id}")
+def lan_training_remote_join(session_id: str, req: LanTrainingEnvelopeRequest, request: Request):
+    _require_lan_training()
+    try:
+        source_ip = request.client.host if request.client else ""
+        return LAN_TRAINING.receive_join(session_id, req.envelope, source_ip)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/lan-training/worker-consent/{session_id}")
+def lan_training_remote_consent(session_id: str, req: LanTrainingEnvelopeRequest):
+    _require_lan_training()
+    try:
+        return LAN_TRAINING.receive_worker_consent(session_id, req.envelope)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/lan-training/control/{session_id}")
+def lan_training_remote_control(session_id: str, req: LanTrainingEnvelopeRequest):
+    _require_lan_training()
+    try:
+        return LAN_TRAINING.receive_control(session_id, req.envelope)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/lan-training/worker-status/{session_id}")
+def lan_training_remote_status(session_id: str, req: LanTrainingEnvelopeRequest):
+    _require_lan_training()
+    try:
+        return LAN_TRAINING.receive_worker_event(session_id, req.envelope)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 def _policy_pytorch() -> str:

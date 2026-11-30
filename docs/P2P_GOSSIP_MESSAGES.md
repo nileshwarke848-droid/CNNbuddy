@@ -1,6 +1,6 @@
 # "Every computer around you, connected — and messages load when you come online"
 
-**Status: reference core + this document.** Secure Scuttlebutt / Briar-class P2P messaging, reduced to real, tested code. Not a running messenger, not a server, and not magic — the two honest walls below are physics and law, not effort.
+**Status: reference core plus a small LAN-only app feature.** `backend/app/p2p.py` remains a tested in-memory reference core. CNNbuddy also has opt-in Home computer groups (`backend/app/lan_groups.py`) with on-demand local UDP discovery and manual syncing of signed, AES-GCM-encrypted messages over HTTP between private IP addresses. This is not an always-on directory or full P2P messenger. There is no relay, and local message/key files are not encrypted at rest; use only with trusted computers.
 
 ## 1. What you described, in architecture terms
 
@@ -31,7 +31,7 @@ That is exactly **gossip + anti-entropy over signed append-only feeds** (Secure 
 In pure P2P, a message moves only when sender and receiver (or a common peer) are online. WhatsApp's second grey/blue tick requires a store-and-forward server owned by someone. Offline delivery without any servers is impossible; the practical compromises:
 
 - **Always-on friend shard**: one friend's PC with port-forwarding stores everyone's missing tails — store-and-forward without a company.
-- **Lan-only groups**: your five PCs sync over your LAN whenever they're on — fully offline, genuinely useful (this is the realistic CNNbuddy Phase 2).
+- **CNNbuddy's current LAN groups**: computers sync only when CNNbuddy is running and the user presses Sync. You can ask CNNbuddy to find devices on the local network, or enter a private IP address. This is useful for a small trusted home network but is not offline delivery while a computer is off.
 - **Delay-tolerant mesh**: Bluetooth/WiFi-direct (Briar model) for emergencies — high latency, not internet scale.
 
 ## 5. Capacity & behaviour (honest numbers)
@@ -44,8 +44,8 @@ In pure P2P, a message moves only when sender and receiver (or a common peer) ar
 
 | State | Meaning |
 |---|---|
-| **Now (v1.8.0)** | Reference core in `backend/app/p2p.py` + tests; this document; algorithms proven in-memory |
-| **Phase 2 (realistic)** | LAN-only gossip in CNNbuddy: create/join a LAN group, feeds sync over sockets, optional friend-relay for friends' PCs when offline — weeks of work, genuinely working |
+| **Now (v1.8.1)** | Tested P2P reference core plus opt-in LAN group create/join, on-demand local UDP discovery, signed messages encrypted during private-IP HTTP sync, request limits, and a small UI. Still needs a real multi-computer test. |
+| **Next** | Encrypt saved message files, add optional store-and-forward relay and training/model sharing; each needs separate design and testing. The small LAN groups feature now supports creator-controlled invite rotation and removal of known message authors, with the limitations documented in the Guide. |
 | **Phase 3 (possible)** | Internet pilot for a friend circle with explicit topic allowlist + reputation, one always-on relay; ~one person's months |
 | **Never, honestly** | "No restrictions, no servers, no moderation, billions of users" — the three walls above don't care how the UI looks |
 

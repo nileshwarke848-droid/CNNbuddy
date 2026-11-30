@@ -62,8 +62,9 @@ This is Meta's / Telegram's infra, not a weekend fork. The algorithms in this re
 CNNbuddy is local-first and offline by design. A live group service contradicts that promise. The honest path inside the app:
 
 - **Phase 1.5–1.6 shipped**: `🧩 Pipe` / `🌐 DDP` exports — LAN groups of machines training one model (see Guide → "What your hardware can build").
-- **This document + `backend/app/group_scale.py`**: the correct algorithms, tested, ready for Phase 2 wiring (a small local relay + OR-Set membership for a LAN/friend group is realistic).
-- **Phase 2 could be**: LAN-only group creation/join between your own PCs with CRDT membership and fanout over your LAN — genuinely useful, honestly scoped, ~weeks of work. Internet-scale is out of scope but no longer undefined.
+- **This document + `backend/app/group_scale.py`**: tested reference algorithms for large groups; these are still not connected to a live group service.
+- **First LAN step now exists**: opt-in groups can be created/joined by invite code; users can ask CNNbuddy to find nearby installs, then manually sync signed, encrypted short messages (`backend/app/lan_groups.py`). It is a trusted-LAN message feature, not training compute sharing; there is no relay or CRDT membership, and saved files are not encrypted at rest.
+- **Still planned**: optional local discovery and more complete group membership. Internet-scale groups remain out of scope.
 
 ## 7. Reading list for the real thing
 

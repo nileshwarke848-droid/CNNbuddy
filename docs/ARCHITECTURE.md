@@ -11,7 +11,7 @@ Your browser  ←→  your backend  ↔  your disk
 
 1. **Frontend** [the face: the web page] — a single-page app [one page that rewrites itself instead of loading new pages] built with React [the library that draws it] + TypeScript [JavaScript with type labels that catch mistakes early]. It holds: the canvas (React Flow [a diagramming library that gives you blocks you can wire together]), the graphs (Recharts [the charting library]), the Guide/FAQ, the command palette (`⌘K` / `Ctrl+K`), My Agent's chat.
 2. **Backend** [the engine room] — a FastAPI app [FastAPI = a Python web framework for APIs; API = the contract of what the frontend may ask the backend to do]. It runs PyTorch [the library that actually does the math of neural networks] on your CPU (or GPU if you install a CUDA [NVIDIA's GPU math platform] build).
-3. **Disk** — datasets, weights, your projects. In `backend/data/` (when you run training) and in **your browser's local storage** (Canvas state, settings, your OpenAI key if you use ChatGPT as a brain — it never goes anywhere else).
+3. **Disk** — datasets and weights in `backend/data/`; current canvas state in browser storage; optional project snapshots in a hidden per-user file encrypted with a passphrase-derived key. The local vault is not a cloud account or a remote database.
 
 ## The life of a training run (the heartbeat)
 
@@ -35,10 +35,12 @@ Some things exist twice: the backend serves the Guide/FAQ text, and the frontend
 - `backend/app/datasets.py` — built-in datasets + your custom folders/CSVs.
 - `backend/app/group_scale.py` — tested reference algorithms for groups at scale (see [GROUPS_AT_SCALE.md](./GROUPS_AT_SCALE.md)).
 - `backend/app/p2p.py` — tested reference P2P gossip core (see [P2P_GOSSIP_MESSAGES.md](./P2P_GOSSIP_MESSAGES.md)).
+- `backend/app/lan_groups.py` — opt-in LAN groups with invite-code membership, on-demand UDP discovery, signed message feeds, and manual peer sync. Message contents are encrypted while syncing; local files are not encrypted at rest. Request limits and private-IP checks reduce misuse. The group screen’s private data routes only work from the local CNNbuddy browser; other computers can reach only the encrypted sync route.
+- `backend/app/local_vault.py` — local-only profile/passphrase and project snapshots encrypted with Scrypt + AES-GCM in a per-user app-data file. The derived key is kept in the local backend process only while unlocked; there is no remote service or recovery path.
 - `frontend/src/lib/types.ts` — layer definitions + the code generators (PyTorch/Keras/training scripts/DDP/pipeline exports).
 - `frontend/src/components/GuideView.tsx` — the Guide the app renders.
 - `shared/dataset_meta.json` — the single truth for dataset shapes.
 
 ## Deliberate non-architecture (things we refuse to add)
 
-No database [there's nothing to query — it's one user's PC], no auth/login [there's nobody else to log in as], no message queue [one training at a time by design], no microservices [one process is the feature], no cloud sync [your data is yours], no telemetry [trust > analytics].
+No remote database, online login, or cloud sync. The optional local vault adds a local passphrase gate and encrypted project file—not a SQL service or an account on a CNNbuddy server. No message queue [one training at a time by design], no microservices [one local process is the feature], no telemetry [trust > analytics].

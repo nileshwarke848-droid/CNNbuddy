@@ -1,2 +1,4 @@
 # Dev-only dependencies (tests). The app itself needs backend/requirements.txt only.
 pytest>=8.0
+cryptography>=42.0.0  # Used by the P2P and LAN-group tests; no PyTorch needed.
+pypdf>=5.0.0  # Used to test local PDF text extraction.

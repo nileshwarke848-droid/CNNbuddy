@@ -8,7 +8,7 @@ Plain words: the page. React + TypeScript; your browser does all drawing; it tal
 |---|---|
 | `src/App.tsx` | The boss. Holds every screen (Maker, Combiner, Game Lab, My Agent, Guide…), the top bar, the toast system, routing between views. |
 | `src/index.css` | The whole visual identity: cream paper palette, walnut browns, the one gold accent. CSS variables at the top — change the vibe in 10 lines. |
-| `src/components/` | Every screen and widget as its own file — `CanvasView.tsx` (the network diagram), `GuideView.tsx` (wiki), `AgentStudio.tsx` (My Agent), `CommandPalette.tsx` (`⌘K` everything-launcher), `TrainPanel.tsx`, `LayerEditor.tsx`, `GameLabView.tsx`, `VerdictView.tsx`, `GradCamView.tsx`, `CombineView.tsx` (preset snapper), `ExportDialog.tsx`… |
+| `src/components/` | Screens and widgets live in separate files: `HomeView.tsx`, `LayersEditor.tsx`, `CombinerView.tsx`, `AgentStudio.tsx`, `GameLab.tsx`, `LanGroups.tsx` (opt-in private-network message groups), `GuideView.tsx`, `FaqView.tsx`, `TrainingPanel.tsx`, `GradCamPanel.tsx`, and others. |
 | `src/lib/types.ts` | Layer registry + **the code generators**: PyTorch export, Keras export, the runnable training script, the DDP export, the pipeline-parallel export (`generatePipelineTrainingScript`). This file is the app's "translator". |
 | `src/lib/content.ts` | **Fallback copy** of Guide/FAQ/About for offline demo mode — must mirror `backend/app/content.py`. |
 | `src/lib/agentPy.ts` | Builds the downloadable `my_agent.py` for your own agent. |

@@ -41,6 +41,10 @@ def _train_stream(layers: list, settings: dict):
         yield json.dumps({"type": "error", "message": "Training settings aren't numbers — epochs, batch size and learning rate must be numeric. Check the values in the Train panel."}) + "\n"
         return
     opt_name = settings.get("optimizer", "adam")
+    lr_schedule = str(settings.get("lrSchedule", "none")).casefold()
+    if lr_schedule not in {"none", "cosine", "step"}:
+        yield json.dumps({"type": "error", "message": "Choose no learning-rate schedule, cosine decay, or step decay."}) + "\n"
+        return
     resume = bool(settings.get("resume", False))
     augment = bool(settings.get("augment", False))
     if epochs < 1:
@@ -96,6 +100,13 @@ def _train_stream(layers: list, settings: dict):
 
     criterion = nn.CrossEntropyLoss()
     optimizer = torch.optim.Adam(model.parameters(), lr=lr) if opt_name == "adam" else torch.optim.SGD(model.parameters(), lr=lr)
+    scheduler = None
+    if lr_schedule == "cosine":
+        scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs)
+    elif lr_schedule == "step":
+        scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=max(1, epochs // 3), gamma=0.1)
+    if scheduler is not None:
+        yield json.dumps({"type": "log", "message": f"Learning-rate schedule: {lr_schedule} decay over {epochs} epoch(s)."}) + "\n"
 
     has_bn = any(isinstance(m, (nn.BatchNorm1d, nn.BatchNorm2d)) for m in model.modules())
     singles_skipped = 0
@@ -138,6 +149,8 @@ def _train_stream(layers: list, settings: dict):
                 val_correct += (outputs.argmax(1) == labels).sum().item()
                 val_total += labels.size(0)
         val_acc = val_correct / val_total
+        if scheduler is not None:
+            scheduler.step()
 
         yield json.dumps({
             "type": "epoch",
@@ -146,6 +159,7 @@ def _train_stream(layers: list, settings: dict):
                 "loss": round(float(train_loss), 4),
                 "accuracy": round(float(train_acc), 4),
                 "valAccuracy": round(float(val_acc), 4),
+                "learningRate": round(float(optimizer.param_groups[0]["lr"]), 10),
             }
         }) + "\n"
 

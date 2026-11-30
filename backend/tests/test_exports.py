@@ -26,6 +26,24 @@ FLAT_THEN_CONV = [
 UNKNOWN_GATE = [{"type": "activation", "label": "Mystery", "params": {"kind": "captum_magic"}}]
 
 
+def test_onnx_export_config_normalizes_and_bounds_layers():
+    config = export.validate_onnx_config(STARTER, "mnist")
+    assert config["dataset"] == "mnist"
+    assert config["layers"][0]["params"]["filters"] == 8
+    with pytest.raises(ValueError, match="Flatten"):
+        export.validate_onnx_config(FLAT_THEN_CONV, "mnist")
+    with pytest.raises(ValueError, match="CSV"):
+        export.validate_onnx_config(STARTER, "csv:my_data")
+
+
+def test_onnx_export_config_supports_custom_image_folders():
+    config = export.validate_onnx_config(STARTER, "custom:flowers")
+    assert config["dataset"] == "custom:flowers"
+    assert config["estimatedParameters"] > 0
+    with pytest.raises(ValueError, match="valid custom"):
+        export.validate_onnx_config(STARTER, "custom:../outside")
+
+
 def test_pytorch_export_contains_architecture():
     code = export.export_pytorch_code(STARTER, "mnist")
     assert "nn.Conv2d(1, 8" in code

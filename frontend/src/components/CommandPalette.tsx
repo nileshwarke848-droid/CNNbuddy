@@ -36,6 +36,7 @@ export default function CommandPalette(props: Props) {
       { id: 'nav-layers', label: 'Go to Layers Editor', hint: 'View', icon: '🧱', run: () => props.onNavigate('layers'), keywords: 'layers edit reorder registry my models' },
       { id: 'nav-agent', label: 'Go to My Agent', hint: 'View', icon: '🤖', run: () => props.onNavigate('agent'), keywords: 'agent chatbot chat gpt ai assistant' },
       { id: 'nav-game', label: 'Go to Game Lab', hint: 'View', icon: '🎮', run: () => props.onNavigate('game'), keywords: 'game rl reinforcement play' },
+      { id: 'nav-groups', label: 'Open Home Computer Groups', hint: 'View', icon: '👥', run: () => props.onNavigate('groups'), keywords: 'groups LAN computers sync messages' },
       { id: 'nav-guide', label: 'Open Guide', hint: 'View', icon: '📖', run: () => props.onNavigate('guide'), keywords: 'guide help docs learn' },
       { id: 'nav-faq', label: 'Open FAQ', hint: 'View', icon: '❓', run: () => props.onNavigate('faq'), keywords: 'faq questions help' },
     ]
