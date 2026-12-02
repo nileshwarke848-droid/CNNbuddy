@@ -1,6 +1,6 @@
 # CNNbuddy 2.0 roadmap — the honest audit
 
-**Audited 2026-11-30 against commit `7fcd45c` (version 1.9.0).**
+**Audited on 2026-12-02 against commit `7fcd45c` (version 1.9.0).**
 The "CNNbuddy 2.0 Development Roadmap" lists six deliverables (A–F) plus a table of
 candidate blocks. This document walks every one of them and says, with the file that
 proves it: **already built**, **not built yet but worth building**, or **don't build
