@@ -16,6 +16,7 @@ from PIL import Image
 from .model import build_model
 from .shapes import dataset_meta
 from .datasets import scan_user_folder, _custom_dir, CUSTOM_ROOT
+from . import image_formats
 
 from .paths import data_path
 
@@ -106,10 +107,9 @@ def gradcam(layers: list, dataset: str, file_bytes: bytes | None = None) -> dict
     used_sample = False
     if file_bytes:
         try:
-            img = Image.open(io.BytesIO(file_bytes))
-            img.load()
+            img = image_formats.open_image(io.BytesIO(file_bytes))
         except Exception:
-            return {"error": "That file isn't a readable image. Use a JPG/PNG."}
+            return {"error": "That file isn't a readable image. Use " + image_formats.format_note()}
     else:
         sample = _sample_for(dataset)
         if not sample:

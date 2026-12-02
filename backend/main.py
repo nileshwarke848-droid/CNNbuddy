@@ -19,6 +19,7 @@ from app.weights import inspect_model, MODEL_PATH
 from app.gradcam import gradcam
 from app.predict import STORE as PREDICT_STORE, MAX_PREVIEW_ROWS as PREDICT_PREVIEW_ROWS, MAX_UPLOAD_BYTES as PREDICT_MAX_UPLOAD_BYTES, MAX_IMAGES_PER_JOB as MAX_IMAGES_PER_PREDICT_JOB, MAX_STORED_JOBS as MAX_STORED_PREDICT_JOBS, MAX_TABLE_ROWS_PER_JOB as MAX_TABLE_ROWS_PER_PREDICT_JOB, MAX_TABLE_BYTES as MAX_TABLE_BYTES_PER_PREDICT_JOB, build_csv as build_prediction_csv, predict_stream, predict_table_stream
 from app.datasets import dataset_health, list_custom, list_csv, safe_slug, safe_join, normalize_custom_root, scan_user_folder, CUSTOM_ROOT, CSV_ROOT, IMG_EXTS
+from app import image_formats
 from app.export import export_pytorch_code, export_keras_code, export_onnx_model, KerasUnsupportedError
 from app.content import GUIDE, FAQ, ABOUT
 from app.shapes import simulate_shapes, dataset_meta
@@ -251,12 +252,15 @@ async def upload_zip(file: UploadFile = File(...), name: str = Form(...)):
                     raise HTTPException(413, "ZIP is larger than 512 MB — please trim it first.")
                 tmp.write(chunk)
         staging = tempfile.mkdtemp(prefix=f".upload_{slug}_", dir=CUSTOM_ROOT)
+        skipped_heic = 0
         try:
             with zipfile.ZipFile(tmp_zip) as zf:
                 for info in zf.infolist():
                     if info.is_dir():
                         continue
                     if not info.filename.lower().endswith(IMG_EXTS):
+                        if image_formats.looks_like_heic(info.filename) and not image_formats.heic_available():
+                            skipped_heic += 1
                         continue
                     target = safe_join(staging, info.filename)
                     os.makedirs(os.path.dirname(target), exist_ok=True)
@@ -266,7 +270,9 @@ async def upload_zip(file: UploadFile = File(...), name: str = Form(...)):
             raise HTTPException(400, "That file is not a valid ZIP archive.")
         normalize_custom_root(staging)
         if scan_user_folder(staging)["total"] == 0:
-            raise HTTPException(400, "No usable images found. CNNbuddy needs one subfolder per class inside the ZIP (e.g. cats/1.jpg, dogs/2.jpg).")
+            detail = (" " + image_formats.refusal_for("photo.heic")) if skipped_heic else ""
+            raise HTTPException(400, "No usable images found. CNNbuddy needs one subfolder per class inside the ZIP (e.g. cats/1.jpg, dogs/2.jpg). "
+                                     f"Accepted: {image_formats.format_note()}" + detail)
         shutil.rmtree(dest, ignore_errors=True)
         os.replace(staging, dest)
         staging = None
@@ -296,6 +302,7 @@ async def upload_images(files: List[UploadFile] = File(...), paths: str = Form("
             rel_paths = []
         staging = tempfile.mkdtemp(prefix=f".upload_{slug}_", dir=CUSTOM_ROOT)
         saved = 0
+        skipped_heic = 0
         total_bytes = 0
         max_bytes = 512 * 1024 * 1024
         if len(files) > 100_000:
@@ -303,6 +310,8 @@ async def upload_images(files: List[UploadFile] = File(...), paths: str = Form("
         for i, f in enumerate(files):
             rel = rel_paths[i] if i < len(rel_paths) else f.filename
             if not (rel or "").lower().endswith(IMG_EXTS):
+                if image_formats.looks_like_heic(rel or "") and not image_formats.heic_available():
+                    skipped_heic += 1
                 continue
             try:
                 target = safe_join(staging, rel)
@@ -321,7 +330,8 @@ async def upload_images(files: List[UploadFile] = File(...), paths: str = Form("
             saved += 1
         normalize_custom_root(staging)
         if saved == 0:
-            raise HTTPException(400, "No image files found. Expected .jpg/.png/.webp images in class subfolders.")
+            detail = (" " + image_formats.refusal_for("photo.heic")) if skipped_heic else ""
+            raise HTTPException(400, f"No image files found. Accepted: {image_formats.format_note()}" + detail)
         if scan_user_folder(staging)["total"] == 0:
             raise HTTPException(400, "No usable images found. CNNbuddy needs one subfolder per class (e.g. cats/1.jpg, dogs/2.jpg).")
         shutil.rmtree(dest, ignore_errors=True)

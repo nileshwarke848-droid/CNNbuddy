@@ -13,11 +13,17 @@ from torchvision import datasets, transforms
 
 from .paths import DATA_DIR, data_path
 from . import tables as table_specs
+from . import image_formats
+
+# Teach Pillow about iPhone .heic photos once, at import, so torchvision's
+# ImageFolder and the health check both see them. No-op when the plugin is absent.
+image_formats.register_heif()
 
 CUSTOM_ROOT = data_path("custom")
 CSV_ROOT = data_path("csv")
 BUILTIN_ROOT = DATA_DIR if os.environ.get("CNNBUDDY_DATA_DIR") else "./data"
-IMG_EXTS = (".jpg", ".jpeg", ".png", ".bmp", ".webp")
+# JPG/PNG/BMP/WEBP/TIFF/GIF always; HEIC too when pillow-heif is installed.
+IMG_EXTS = image_formats.accepted_extensions()
 # Data loading happens on the main process by default (safe on Windows + frozen apps).
 # Opt in to background workers on Linux/macOS: CNNbuddy_NUM_WORKERS=2 ./start.sh
 _NUM_WORKERS = max(0, int(os.environ.get("CNNbuddy_NUM_WORKERS", "0") or "0"))
@@ -163,8 +169,11 @@ def get_custom(name: str, batch_size: int = 32, augment: bool = False):
         ])
     else:
         train_tf = test_tf
-    full_test = datasets.ImageFolder(root, transform=test_tf)
-    train_full = datasets.ImageFolder(root, transform=train_tf)
+    # `extensions=` matters: torchvision's built-in list has no .gif and no .heic,
+    # so without it those files would be skipped silently after the health check
+    # counted them. Ours is the same list the uploader and the scan use.
+    full_test = datasets.ImageFolder(root, transform=test_tf, extensions=IMG_EXTS)
+    train_full = datasets.ImageFolder(root, transform=train_tf, extensions=IMG_EXTS)
     n_total = len(full_test)
     if n_total < 2:
         raise ValueError("Custom dataset needs at least 2 images before training (one is held back for testing).")

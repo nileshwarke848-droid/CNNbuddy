@@ -27,10 +27,13 @@ import zipfile
 from typing import Any, Iterable, Iterator
 
 from . import tables as table_specs
+from . import image_formats
 from .paths import data_path
 
 PREDICT_ROOT = data_path("predict")
-IMG_EXTS = (".jpg", ".jpeg", ".png", ".bmp", ".webp")
+# Same list the dataset uploader uses: JPG/PNG/BMP/WEBP/TIFF/GIF, plus HEIC when
+# the optional pillow-heif plugin is installed on this machine.
+IMG_EXTS = image_formats.accepted_extensions()
 
 MAX_IMAGES_PER_JOB = 5_000
 MAX_UPLOAD_BYTES = 1024 * 1024 * 1024      # 1 GiB of pictures per job
@@ -58,7 +61,8 @@ _JOB_ID = re.compile(r"[0-9a-f]{12}")
 # ---------------------------------------------------------------------------
 
 def is_image_name(name: str) -> bool:
-    return str(name or "").lower().endswith(IMG_EXTS)
+    # Delegates so the answer stays in step with the optional HEIC plugin.
+    return image_formats.is_accepted(name)
 
 
 def safe_folder_name(label: str) -> str:
@@ -558,15 +562,16 @@ STORE = PredictJobStore()
 
 def _load_rows_source(root: str, relative_paths: list[str]) -> Iterator[tuple[str, Any, str]]:
     """Yield (relative_path, PIL image or None, error message)."""
-    from PIL import Image, UnidentifiedImageError
+    from PIL import UnidentifiedImageError
     for relative in relative_paths:
         full = os.path.join(root, relative)
         try:
-            image = Image.open(full)
-            image.load()
-            yield relative, image, ""
+            # open_image() takes the first frame of an animated GIF / multi-page
+            # TIFF and reads HEIC when the plugin is installed.
+            yield relative, image_formats.open_image(full), ""
         except (UnidentifiedImageError, OSError, ValueError) as exc:
-            yield relative, None, f"Could not read this picture ({type(exc).__name__})."
+            why = image_formats.refusal_for(relative)
+            yield relative, None, (why or f"Could not read this picture ({type(exc).__name__}).")
 
 
 def predict_stream(store: PredictJobStore, job_id: str, layers: list, settings: dict) -> Iterator[str]:

@@ -374,7 +374,7 @@ export default function UseMyModel({ layers, settings, backendOnline, onNotify }
               <input aria-label="Run name (optional)" value={jobName} maxLength={80} placeholder="Optional name, e.g. March product photos" onChange={(event) => setJobName(event.target.value)} />
               <label className="home-cta predict-picker">
                 {busy ? 'Working…' : 'Choose pictures or a ZIP'}
-                <input type="file" hidden multiple disabled={busy || !backendOnline} accept=".jpg,.jpeg,.png,.bmp,.webp,.zip"
+                <input type="file" hidden multiple disabled={busy || !backendOnline} accept=".jpg,.jpeg,.png,.bmp,.webp,.tif,.tiff,.gif,.heic,.heif,.zip"
                        onChange={(event) => { void addPictures(event.target.files); event.currentTarget.value = '' }} />
               </label>
               {!backendOnline && <p className="hint predict-warn">The local Python engine is not responding. Start CNNbuddy with its normal start command, then return here.</p>}
