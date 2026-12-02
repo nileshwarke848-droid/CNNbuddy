@@ -4,7 +4,7 @@
 // that exact same backend and opens it without a browser chrome.
 'use strict';
 
-const { app, BrowserWindow, shell, Tray, Menu, nativeImage } = require('electron');
+const { app, BrowserWindow, shell, Tray, Menu, nativeImage, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
@@ -16,10 +16,15 @@ const APP_URL = `http://127.0.0.1:${PORT}`;
 const HEALTH_URL = `${APP_URL}/api/health`;
 const READY_TIMEOUT_MS = 60000;
 
+// Keep logs, browser data, and the bundled backend's writable files together
+// under %APPDATA%\\CNNbuddy rather than using the developer package name.
+app.setName('CNNbuddy');
+
 let backendProcess = null;
 let win = null;
 let tray = null;
 let isQuitting = false;
+let keepRunningInTray = false;
 
 function repoPath(...parts) {
   return path.join(ROOT, ...parts);
@@ -32,7 +37,22 @@ function venvPython() {
   return repoPath('backend', '.venv', 'bin', 'python');
 }
 
+function packagedBackend() {
+  return path.join(process.resourcesPath, 'runtime', 'backend', 'CNNbuddyBackend', 'CNNbuddyBackend.exe');
+}
+
+function appIconPath() {
+  return app.isPackaged
+    ? path.join(process.resourcesPath, 'assets', 'AppIcon-1024.png')
+    : repoPath('assets', 'AppIcon-1024.png');
+}
+
 function isInstalled() {
+  if (app.isPackaged) {
+    return fs.existsSync(packagedBackend()) &&
+      fs.existsSync(path.join(process.resourcesPath, 'shared', 'dataset_meta.json')) &&
+      fs.existsSync(appIconPath());
+  }
   return fs.existsSync(venvPython()) && fs.existsSync(repoPath('frontend', 'dist', 'index.html'));
 }
 
@@ -82,9 +102,20 @@ function startBackend() {
   } catch (err) {
     console.error(`could not open backend log file (${err}); starting without one`);
   }
-  const child = spawn(venvPython(), [repoPath('backend', 'main.py')], {
-    cwd: ROOT,
-    env: { ...process.env, CNNbuddy_PORT: PORT },
+  const packaged = app.isPackaged;
+  const dataRoot = path.join(app.getPath('userData'), 'data');
+  const command = packaged ? packagedBackend() : venvPython();
+  const args = packaged ? [] : [repoPath('backend', 'main.py')];
+  const env = { ...process.env, CNNbuddy_PORT: PORT };
+  if (packaged) {
+    fs.mkdirSync(dataRoot, { recursive: true });
+    env.CNNBUDDY_DATA_DIR = dataRoot;
+    env.CNNBUDDY_SHARED_DIR = path.join(process.resourcesPath, 'shared');
+    env.CNNBUDDY_HOST = (env.CNNBUDDY_LAN_GROUPS === '1' || env.CNNBUDDY_LAN_TRAINING === '1') ? '0.0.0.0' : '127.0.0.1';
+  }
+  const child = spawn(command, args, {
+    cwd: packaged ? dataRoot : ROOT,
+    env,
     windowsHide: true,
     stdio,
   });
@@ -119,14 +150,40 @@ function setLoginItem(enabled) {
   }
 }
 
+function traySettingsPath() {
+  return path.join(app.getPath('userData'), 'desktop-settings.json');
+}
+
+function loadTraySetting() {
+  try {
+    const settings = JSON.parse(fs.readFileSync(traySettingsPath(), 'utf8'));
+    keepRunningInTray = settings.keepRunningInTray === true;
+  } catch { keepRunningInTray = false; }
+}
+
+function setKeepRunningInTray(enabled) {
+  keepRunningInTray = !!enabled;
+  try {
+    const settingsPath = traySettingsPath();
+    fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
+    fs.writeFileSync(settingsPath, JSON.stringify({ keepRunningInTray }, null, 2), { mode: 0o600 });
+  } catch (err) { console.error(`could not save background setting: ${err}`); }
+}
+
 function setupTray() {
   if (tray) return;
   try {
-    const icon = nativeImage.createFromPath(repoPath('assets', 'AppIcon-1024.png')).resize({ width: 16, height: 16 });
+    const icon = nativeImage.createFromPath(appIconPath()).resize({ width: 16, height: 16 });
     tray = new Tray(icon);
     tray.setToolTip('CNNbuddy — local server running');
     const menu = Menu.buildFromTemplate([
       { label: 'Open CNNbuddy', click: showAndFocusWindow },
+      {
+        label: 'Keep running in tray after closing the window',
+        type: 'checkbox',
+        checked: keepRunningInTray,
+        click: (item) => setKeepRunningInTray(!!item.checked),
+      },
       {
         label: 'Start with Windows',
         type: 'checkbox',
@@ -159,21 +216,33 @@ function showErrorPage(title, detail) {
   if (!win) return;
   const safeTitle = escapeHtml(title);
   const safeDetail = escapeHtml(detail);
-  const html = `<!doctype html><html><head><title>${safeTitle}</title>
-<style>body{font-family:system-ui;max-width:640px;margin:80px auto;line-height:1.5;color:#2b2620}code,pre{background:#eee5d8;padding:2px 6px;border-radius:6px}pre{padding:12px;white-space:pre-wrap}</style>
-</head><body><h1>${safeTitle}</h1><pre>${safeDetail}</pre></body></html>`;
+  const recoveryHint = app.isPackaged
+    ? 'If this keeps happening, run the CNNbuddy Setup installer again and choose Repair or Install. Your projects and training files are kept in your Windows user folder.'
+    : 'If setup is incomplete, close this window, run install.bat from your CNNbuddy folder, and open CNNbuddy again.';
+  const safeRecoveryHint = escapeHtml(recoveryHint);
+  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${safeTitle} · CNNbuddy</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;padding:32px 18px;display:grid;place-items:center;background:#faf7ef;color:#262119;font:15px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+.card{width:min(100%,680px);padding:clamp(24px,5vw,44px);border:1px solid #e5dece;border-radius:24px;background:#fffdf8;box-shadow:0 22px 54px rgba(38,33,25,.1)}
+.brand{display:flex;align-items:center;gap:12px;margin-bottom:30px}.logo{display:grid;place-items:center;width:44px;height:44px;border-radius:14px;background:#29251e;color:white;font-size:23px}.brand strong{display:block;font:600 19px Georgia,serif}.brand small{color:#8f887c;font-size:12px}
+.kicker{color:#a94f24;font-size:11px;font-weight:750;letter-spacing:.13em;text-transform:uppercase}h1{margin:8px 0 12px;font:600 clamp(28px,5vw,40px)/1.15 Georgia,serif;letter-spacing:-.03em}p{color:#585249}.detail{margin:20px 0;padding:16px;border:1px solid #ece6d9;border-radius:12px;background:#f7f3eb;color:#474136;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.65 ui-monospace,Consolas,monospace}.hint{padding:14px 16px;border-left:3px solid #c4632e;border-radius:0 10px 10px 0;background:#f6e7d9;color:#60402b;font-size:13px}.foot{margin-top:22px;color:#8f887c;font-size:12px}
+</style></head><body><main class="card"><div class="brand"><span class="logo">🧠</span><span><strong>CNNbuddy</strong><small>Your local AI workshop</small></span></div><span class="kicker">A quick fix may help</span><h1>${safeTitle}</h1><p>CNNbuddy could not open its workspace yet. Your saved project files have not been removed.</p><div class="detail">${safeDetail}</div><div class="hint">${safeRecoveryHint} If it still does not start, share the exact message above when asking for help.</div><div class="foot">CNNbuddy runs on this computer. This screen does not send your project data anywhere.</div></main></body></html>`;
   win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
 }
 
 async function createMainWindow() {
+  loadTraySetting();
+  const { width: availableWidth, height: availableHeight } = screen.getPrimaryDisplay().workAreaSize;
+  const windowWidth = Math.max(760, Math.min(1500, availableWidth - 32));
+  const windowHeight = Math.max(600, Math.min(950, availableHeight - 32));
   win = new BrowserWindow({
-    width: 1500,
-    height: 950,
-    minWidth: 1100,
-    minHeight: 700,
+    width: windowWidth,
+    height: windowHeight,
+    minWidth: Math.min(1100, windowWidth),
+    minHeight: Math.min(700, windowHeight),
     backgroundColor: '#f5efe4',
     title: 'CNNbuddy',
-    icon: repoPath('assets', 'AppIcon-1024.png'),
+    icon: appIconPath(),
     autoHideMenuBar: true,
     webPreferences: {
       contextIsolation: true,
@@ -184,7 +253,7 @@ async function createMainWindow() {
 
   // Open target=_blank / external links in the system browser, never in-app.
   win.on('close', (event) => {
-    if (isQuitting || !tray) return; // no tray → closing quits normally
+    if (isQuitting || !tray || !keepRunningInTray) return; // opt-in: otherwise closing quits
     event.preventDefault();
     win.hide();
     try { tray.displayBalloon({ title: 'CNNbuddy', content: 'Still running in the system tray — right-click the icon and choose Quit to stop it.' }); } catch {}
@@ -235,7 +304,10 @@ if (!gotLock) {
   });
 
   app.whenReady().then(createMainWindow);
-  app.on('window-all-closed', () => app.quit());
+  app.on('window-all-closed', () => {
+    // Keep the backend alive only when the user opted in to tray background mode.
+    if (!keepRunningInTray || !tray || isQuitting) app.quit();
+  });
   app.on('before-quit', () => { isQuitting = true; if (tray) { tray.destroy(); tray = null; } killBackendTree(); });
   app.on('quit', killBackendTree);
 }

@@ -9,8 +9,19 @@ interface Group {
   isOwner: boolean
   ownerSupported: boolean
   generation: number
+  retentionSeconds: number
+  autoSync: { enabled: boolean; peerUrls: string[]; intervalSeconds: number; lastSuccess?: number; lastError?: string }
   members: string[]
   revokedPeers: string[]
+}
+interface Attachment {
+  fileId: string
+  name: string
+  size: number
+}
+interface SharedFile extends Attachment {
+  complete: boolean
+  author: string
 }
 interface Message {
   author: string
@@ -18,11 +29,18 @@ interface Message {
   text: string
   timestamp: number
   seq: number
+  attachment?: Attachment
 }
 interface NearbyPeer {
   peerId: string
   address: string
   peerUrl: string
+}
+
+function formatBytes(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
 export default function LanGroups() {
@@ -31,6 +49,7 @@ export default function LanGroups() {
   const [groups, setGroups] = useState<Group[]>([])
   const [activeId, setActiveId] = useState('')
   const [messages, setMessages] = useState<Message[]>([])
+  const [sharedFiles, setSharedFiles] = useState<SharedFile[]>([])
   const [name, setName] = useState('My home group')
   const [inviteCode, setInviteCode] = useState('')
   const [createdCode, setCreatedCode] = useState('')
@@ -40,6 +59,8 @@ export default function LanGroups() {
   const [text, setText] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
+  const [autoSyncEnabled, setAutoSyncEnabled] = useState(false)
+  const [autoSyncInterval, setAutoSyncInterval] = useState(300)
 
   const request = async (url: string, init?: RequestInit) => {
     const response = await fetch(url, init)
@@ -61,6 +82,12 @@ export default function LanGroups() {
     setMessages(data.messages || [])
   }, [])
 
+  const refreshFiles = useCallback(async (id: string) => {
+    if (!id) { setSharedFiles([]); return }
+    const data = await request(`/api/lan-files/${id}`)
+    setSharedFiles(data.files || [])
+  }, [])
+
   useEffect(() => {
     request('/api/lan-groups/status')
       .then(async (data) => {
@@ -71,8 +98,16 @@ export default function LanGroups() {
   }, [refreshGroups])
 
   useEffect(() => {
-    if (enabled && activeId) refreshMessages(activeId).catch((error) => setNotice(error.message))
-  }, [enabled, activeId, refreshMessages])
+    if (!enabled || !activeId) return
+    const refresh = () => {
+      refreshMessages(activeId).catch((error) => setNotice(error.message))
+      refreshFiles(activeId).catch((error) => setNotice(error.message))
+      refreshGroups().catch((error) => setNotice(error.message))
+    }
+    refresh()
+    const timer = window.setInterval(refresh, 60_000)
+    return () => window.clearInterval(timer)
+  }, [enabled, activeId, refreshMessages, refreshFiles, refreshGroups])
 
   const run = async (action: () => Promise<void>) => {
     setBusy(true)
@@ -128,6 +163,16 @@ export default function LanGroups() {
     setNotice('Computer removed from this computer’s current group. Give the new invite only to computers you want to keep, and update them promptly; old-key computers may still sync among themselves until updated. Previously copied messages cannot be recalled.')
   })
 
+  const setRetention = (seconds: number) => run(async () => {
+    if (!activeId) return
+    await request(`/api/lan-groups/${activeId}/retention`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ seconds }),
+    })
+    await refreshGroups()
+    await refreshMessages(activeId)
+    setNotice(seconds ? 'This PC now removes message text and associated file chunks older than 24 hours from its active app data. Other group members keep any copies they received.' : 'This PC now keeps group history permanently in encrypted local storage.')
+  })
+
   const send = () => run(async () => {
     if (!activeId) return
     await request(`/api/lan-groups/${activeId}/messages`, {
@@ -136,6 +181,28 @@ export default function LanGroups() {
     setText('')
     await refreshMessages(activeId)
     await refreshGroups()
+  })
+
+  const shareFile = (file: File | undefined) => {
+    if (!file || !activeId) return
+    void run(async () => {
+      const form = new FormData()
+      form.append('file', file)
+      const data = await request(`/api/lan-files/${activeId}`, { method: 'POST', body: form })
+      await refreshMessages(activeId)
+      await refreshFiles(activeId)
+      await refreshGroups()
+      setNotice(`Added “${data.file.name}” to this computer and signed its file receipt into the group feed. Press Sync messages, then Sync shared files on other computers.`)
+    })
+  }
+
+  const syncFiles = () => run(async () => {
+    if (!activeId || !peerUrl.trim()) return
+    const result = await request(`/api/lan-groups/${activeId}/files/sync`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ peerUrl }),
+    })
+    await refreshFiles(activeId)
+    setNotice(`File sync complete: sent ${result.filesSent} file(s), received ${result.filesReceived} file(s). SHA-256 checks passed for completed files.`)
   })
 
   const discover = () => run(async () => {
@@ -158,6 +225,26 @@ export default function LanGroups() {
 
   const activeGroup = groups.find((group) => group.id === activeId)
 
+  useEffect(() => {
+    setPeerUrl(activeGroup?.autoSync?.peerUrls?.[0] || '')
+    setAutoSyncEnabled(Boolean(activeGroup?.autoSync?.enabled))
+    setAutoSyncInterval(activeGroup?.autoSync?.intervalSeconds || 300)
+  }, [activeGroup?.id, activeGroup?.autoSync?.enabled, activeGroup?.autoSync?.intervalSeconds])
+
+  const saveAutoSync = () => run(async () => {
+    if (!activeId) return
+    const existingPeers = activeGroup?.autoSync?.peerUrls || []
+    const peers = peerUrl.trim() ? [peerUrl.trim()] : (autoSyncEnabled ? existingPeers : [])
+    const result = await request(`/api/lan-groups/${activeId}/auto-sync`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: autoSyncEnabled, peerUrls: peers, intervalSeconds: autoSyncInterval }),
+    })
+    await refreshGroups()
+    setNotice(result.enabled
+      ? `Automatic sync is on for ${result.peerUrls.length} trusted peer${result.peerUrls.length === 1 ? '' : 's'}. This computer must stay running and connected.`
+      : 'Automatic sync is off. Manual sync is still available.')
+  })
+
   const copyCode = async () => {
     try {
       await navigator.clipboard.writeText(createdCode)
@@ -170,12 +257,12 @@ export default function LanGroups() {
       <div className="view-inner lan-groups">
         <div className="view-hero">
           <h1>Home computer groups <span className="pro-badge">LAN</span></h1>
-          <p>Share short messages between CNNbuddy computers on the same trusted home or office network. No account or online service needed.</p>
+          <p>Share messages and files directly with trusted CNNbuddy peers on your LAN or over the Internet using HTTPS. There is no built-in relay, so Internet peers need a publicly reachable HTTPS address.</p>
         </div>
 
         <div className="lan-safety panel">
           <strong>Before you start</strong>
-          <p>This feature encrypts message contents while they travel between joined computers and rejects changed or forged messages. Your IP address and roughly how much data is sent remain visible. Messages, group keys, and the owner’s signing key are <b>not encrypted while saved</b> in <code>backend/data/lan_groups.json</code>. Keep invite codes private, use only trusted computers, and avoid public Wi-Fi. A group owner can remove a known message-author computer or replace the invite, but all computers you keep must then enter the new code. This cannot erase messages or secrets already copied by another computer.</p>
+          <p>Messages and local group settings are encrypted in app storage; on Windows, the storage key is protected with Windows DPAPI. On other systems, the key file is restricted to your OS account. File chunks are encrypted on disk and during transfer, and signed hash checks catch changes. Your IP address and transfer size remain visible. Keep the CNNbuddy data folder and OS account protected; disk/OS backups may retain older copies. Files are limited to 128 MiB each. Public Internet peers require HTTPS with a valid certificate; private LAN IPs may use HTTP because the shared group key still encrypts the payload. Keep invite codes private and share only with trusted people. Removing a member cannot recall data already copied.</p>
         </div>
 
         {enabled === false && !statusUnavailable && (
@@ -251,17 +338,48 @@ export default function LanGroups() {
                 {activeGroup && activeGroup.ownerSupported && !activeGroup.isOwner && <p className="hint">Only the computer that created this group can replace invites or remove known members.</p>}
                 {activeGroup && !activeGroup.ownerSupported && <p className="hint">This older group has no owner key for safe membership changes. Create a new group and invite trusted computers to use these controls.</p>}
                 <div className="lan-sync-box">
-                  <label htmlFor="lan-peer">Other computer’s address</label>
+                  <label htmlFor="lan-retention">Message history on this PC</label>
+                  <select id="lan-retention" value={activeGroup?.retentionSeconds ?? 0} disabled={busy}
+                          onChange={(event) => setRetention(Number(event.target.value))}>
+                    <option value={0}>Keep permanently (encrypted locally)</option>
+                    <option value={86400}>Temporary — hide after 24 hours on this PC</option>
+                  </select>
+                  <small>Temporary mode removes message text and related local file chunks older than 24 hours from this PC’s active CNNbuddy data, using periodic cleanup while the backend is running and cleanup again at startup. Peers keep copies they already received. Signed hash checkpoints stay so newer messages remain verifiable. Rewriting app data cannot promise forensic erasure from SSD snapshots or backups.</small>
+                  <label htmlFor="lan-peer">Other computer’s private LAN IP or Internet HTTPS address</label>
                   <div className="lan-form-row">
-                    <input id="lan-peer" value={peerUrl} onChange={(event) => setPeerUrl(event.target.value)} placeholder="http://192.168.1.42:8000" />
+                    <input id="lan-peer" value={peerUrl} onChange={(event) => setPeerUrl(event.target.value)} placeholder="http://192.168.1.42:8000 or https://peer.example.com" />
                     <button className="home-cta" disabled={busy || !peerUrl.trim()} onClick={sync}>{busy ? 'Working…' : 'Sync'}</button>
                   </div>
-                  <small>Find computers on your local network with the button below, or type a private IP address. Sync again whenever you want new messages.</small>
+                  <small>Find computers on your local network with the button below, or enter a private LAN address / publicly reachable HTTPS peer address. Both computers must be online and reachable; sync messages first so both know the signed file receipts.</small>
+                  <button className="home-cta" disabled={busy || !peerUrl.trim()} onClick={syncFiles}>{busy ? 'Working…' : 'Sync shared files'}</button>
+                  <div className="lan-auto-sync">
+                    <label><input type="checkbox" checked={autoSyncEnabled} disabled={busy} onChange={(event) => setAutoSyncEnabled(event.target.checked)} /> Turn on automatic background sync to this trusted peer</label>
+                    <label htmlFor="lan-auto-interval">Check about every</label>
+                    <select id="lan-auto-interval" value={autoSyncInterval} disabled={busy} onChange={(event) => setAutoSyncInterval(Number(event.target.value))}>
+                      <option value={60}>1 minute</option><option value={300}>5 minutes</option><option value={900}>15 minutes</option><option value={3600}>1 hour</option><option value={86400}>24 hours</option>
+                    </select>
+                    <button className="home-cta" disabled={busy || (autoSyncEnabled && !peerUrl.trim() && !(activeGroup?.autoSync?.peerUrls?.length))} onClick={saveAutoSync}>Save automatic sync</button>
+                    <small>Only the address above (or an already saved address) is contacted. This setting does not discover peers or open an incoming Internet port; a public HTTPS peer you explicitly enter can still be contacted if reachable. It syncs messages and files while CNNbuddy is running; missed checks retry later. Last success: {activeGroup?.autoSync?.lastSuccess ? new Date(activeGroup.autoSync.lastSuccess * 1000).toLocaleString() : 'not yet'}. {activeGroup?.autoSync?.lastError ? `Last issue: ${activeGroup.autoSync.lastError}` : ''} In the desktop app, enable “Keep running in tray after closing the window” in the tray menu to keep it working with the window closed; choose Quit to stop background activity.</small>
+                  </div>
                   <button className="home-cta lan-find" disabled={busy} onClick={discover}>{busy ? 'Looking…' : 'Find nearby CNNbuddy computers'}</button>
                   {nearbyPeers.map((peer) => <button key={peer.peerId} className="lan-peer-choice" onClick={() => { setPeerUrl(peer.peerUrl); setNotice(`Selected computer ${peer.peerId.slice(0, 8)}. Sync to exchange messages.`) }}>
                     <strong>CNNbuddy computer {peer.peerId.slice(0, 8)}</strong><span>{peer.address}</span>
                   </button>)}
                 </div>
+                <section className="lan-sync-box">
+                  <h3>Files shared in this group</h3>
+                  <p className="hint">Files are split into 1 MiB chunks, encrypted on this PC and while sent, and checked against the signed SHA-256 receipt. Each file is limited to 128 MiB and each group to 100 files / 512 MiB total. At a sustained 20 Mbps, 128 MiB takes about 55 seconds in ideal conditions; actual transfers can take longer, and this LAN-only version does not combine bandwidth across multiple computers. Share only files you have permission to distribute; LAN peers who know the invite can receive them.</p>
+                  <label className="home-cta" style={{ display: 'inline-block', cursor: 'pointer' }}>
+                    Choose a file to share
+                    <input type="file" hidden disabled={busy} onChange={(event) => { shareFile(event.target.files?.[0]); event.currentTarget.value = '' }} />
+                  </label>
+                  {sharedFiles.length === 0 ? <p className="hint">No file receipts in this group yet.</p> : sharedFiles.map((file) => (
+                    <div className="lan-member-row" key={file.fileId}>
+                      <span>📎 {file.name} · {formatBytes(file.size)} · {file.complete ? 'verified on this PC' : 'not downloaded here'}</span>
+                      {file.complete && <a className="home-cta" href={`/api/lan-files/${activeId}/${file.fileId}`} download={file.name}>Download</a>}
+                    </div>
+                  ))}
+                </section>
                 <div className="lan-messages" aria-live="polite">
                   {messages.length === 0 ? <p className="hint">No messages yet. Send one, then sync with another computer.</p> : messages.map((message) => (
                     <div key={`${message.author}-${message.seq}`} className={`lan-message ${message.mine ? 'mine' : ''}`}>

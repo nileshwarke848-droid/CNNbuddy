@@ -4,11 +4,13 @@ import os
 import threading
 import torch
 import torch.nn as nn
-from .model import build_model
+from .model import build_model, estimate_model_parameters
 from .datasets import get_builtin, get_custom, get_csv
 
-MODEL_DIR = os.path.join(os.path.dirname(__file__), "..", "data")
-MODEL_PATH = os.path.join(MODEL_DIR, "model.pt")
+from .paths import DATA_DIR, data_path
+
+MODEL_DIR = DATA_DIR
+MODEL_PATH = data_path("model.pt")
 
 
 def build_mlp(in_features: int, num_classes: int):
@@ -32,11 +34,18 @@ def train_stream(layers: list, settings: dict):
 
 
 def _train_stream(layers: list, settings: dict):
-    dataset = settings.get("dataset", "mnist")
+    dataset = str(settings.get("dataset", "")).strip()
+    if not dataset:
+        yield json.dumps({"type": "error", "message": "Choose a dataset first. CNNbuddy does not select or bundle training data by default."}) + "\n"
+        return
+    if not any(layer.get("type") not in {"start", "end", "note"} for layer in layers):
+        yield json.dumps({"type": "error", "message": "Add at least one trainable block to the empty canvas before training."}) + "\n"
+        return
     try:
         epochs = int(settings.get("epochs", 5))
         batch_size = int(settings.get("batchSize", 32))
         lr = float(settings.get("learningRate", 0.001))
+        cpu_threads = int(settings.get("cpuThreads", 2))
     except (TypeError, ValueError):
         yield json.dumps({"type": "error", "message": "Training settings aren't numbers — epochs, batch size and learning rate must be numeric. Check the values in the Train panel."}) + "\n"
         return
@@ -50,14 +59,20 @@ def _train_stream(layers: list, settings: dict):
     if epochs < 1:
         yield json.dumps({"type": "error", "message": "Epochs must be at least 1 — set it to something like 5 and press Train again."}) + "\n"
         return
-    if epochs > 1000:
-        yield json.dumps({"type": "log", "message": f"Epochs {epochs} is a lot — clamped to 1000 so the run can't starve your PC."}) + "\n"
-        epochs = 1000
-    batch_size = min(max(batch_size, 1), 512)
+    if epochs > 100:
+        yield json.dumps({"type": "log", "message": f"Epochs {epochs} is above the 100-epoch limit; clamped to 100 to bound this run."}) + "\n"
+        epochs = 100
+    if batch_size > 128:
+        yield json.dumps({"type": "log", "message": f"Batch size {batch_size} is above the 128-example limit; clamped to 128 to reduce memory use."}) + "\n"
+    batch_size = min(max(batch_size, 1), 128)
+    cpu_threads = min(max(cpu_threads, 1), 4)
     lr = min(max(lr, 1e-7), 1.0)
 
+    # Bound CPU parallelism; DataLoader workers remain zero by default so examples
+    # are fetched incrementally without spawning extra worker processes.
+    torch.set_num_threads(cpu_threads)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    yield json.dumps({"type": "log", "message": f"Using device: {device}"}) + "\n"
+    yield json.dumps({"type": "log", "message": f"Using device: {device}; CPU threads limited to {cpu_threads}; batch size {batch_size}."}) + "\n"
 
     try:
         if dataset.startswith("custom:"):
@@ -81,6 +96,8 @@ def _train_stream(layers: list, settings: dict):
             model = build_mlp(in_features=in_channels, num_classes=num_classes).to(device)
             yield json.dumps({"type": "log", "message": f"CSV mode: training a compact MLP on {in_channels} numeric features (CNNs are built for images). The canvas layout is ignored for CSVs."}) + "\n"
         else:
+            estimated = estimate_model_parameters(layers, num_classes=num_classes, in_channels=in_channels, input_size=input_size)
+            yield json.dumps({"type": "log", "message": f"Model size estimate: {estimated:,} parameters (limit: 5,000,000)."}) + "\n"
             model = build_model(layers, num_classes=num_classes, in_channels=in_channels, input_size=input_size).to(device)
     except Exception as e:
         yield json.dumps({"type": "error", "message": f"Could not build the model: {e}"}) + "\n"

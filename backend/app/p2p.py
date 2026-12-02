@@ -125,9 +125,10 @@ class FeedEntry:
     author_pub: str
     seq: int
     prev_hash: str          # "" for genesis
-    body: str
+    body: str | None
     timestamp: float
     sig: str = ""
+    opaque_hash: str | None = None  # signed digest checkpoint after local expiry erases body text
 
     def payload(self) -> dict:
         return {
@@ -139,6 +140,8 @@ class FeedEntry:
         }
 
     def entry_hash(self) -> str:
+        if self.opaque_hash is not None:
+            return self.opaque_hash
         return hashlib.sha256(_canonical(self.payload())).hexdigest()
 
     def author_id(self) -> str:

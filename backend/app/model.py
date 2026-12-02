@@ -2,6 +2,8 @@
 import torch
 import torch.nn as nn
 
+from .model_limits import estimate_model_parameters
+
 
 def _activation(kind: str):
     table = {

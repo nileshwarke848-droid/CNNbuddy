@@ -6,7 +6,9 @@ import torch
 from .model import build_model, ResidualBlock
 from .shapes import dataset_meta
 
-MODEL_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "model.pt")
+from .paths import data_path
+
+MODEL_PATH = data_path("model.pt")
 
 
 def _thumbnail(mat: np.ndarray, thumb: int = 12):

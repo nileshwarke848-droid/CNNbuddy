@@ -1,0 +1,69 @@
+/* Mode chooser and LLM workspace — polished, but still uses local system fonts/assets. */
+.mode-select-page {
+  position: relative;
+  isolation: isolate;
+  overflow: auto;
+  padding: 54px clamp(22px, 6vw, 84px) 64px;
+  background:
+    radial-gradient(ellipse at 83% 6%, rgba(226, 190, 147, .2), transparent 38%),
+    radial-gradient(ellipse at 5% 46%, rgba(184, 201, 177, .16), transparent 34%),
+    linear-gradient(180deg, rgba(255, 253, 248, .72), rgba(250, 247, 239, .18));
+}
+.mode-select-hero { max-width: 1000px; margin: 0 auto 34px; }
+.mode-kicker { display: inline-flex; align-items: center; gap: 8px; margin-bottom: 15px; color: var(--clay-strong); font-size: 10px; font-weight: 800; letter-spacing: .17em; text-transform: uppercase; }
+.mode-kicker::before { content: ""; width: 20px; height: 1px; background: currentColor; }
+.mode-select-hero h1 { max-width: 780px; font-family: var(--display); font-size: clamp(34px, 4.4vw, 52px); letter-spacing: -.045em; line-height: 1.06; margin-bottom: 15px; }
+.mode-select-hero > p { color: var(--ink-2); font-size: 15px; max-width: 62ch; line-height: 1.7; }
+.mode-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; max-width: 1000px; margin: 0 auto; }
+.mode-card {
+  position: relative; isolation: isolate; overflow: hidden; text-align: left;
+  display: flex; flex-direction: column; align-items: flex-start; min-height: 354px;
+  padding: 28px; border: 1px solid rgba(222, 212, 196, .9); border-radius: 23px;
+  background: rgba(255, 255, 255, .88); color: var(--ink); box-shadow: 0 8px 26px rgba(54, 43, 27, .055);
+  cursor: pointer; transition: transform .2s ease, box-shadow .2s ease, border-color .2s ease; font: inherit;
+}
+.mode-card::before { content: ""; position: absolute; z-index: -1; width: 220px; height: 220px; border-radius: 50%; right: -86px; top: -108px; background: radial-gradient(circle, rgba(222, 191, 155, .30), rgba(222, 191, 155, 0) 72%); transition: transform .25s ease; }
+.mode-card-llm::before { background: radial-gradient(circle, rgba(170, 186, 208, .28), rgba(170, 186, 208, 0) 72%); }
+.mode-card:hover { transform: translateY(-4px); box-shadow: 0 18px 42px rgba(54, 43, 27, .12); border-color: #cbb99f; }
+.mode-card:hover::before { transform: scale(1.3); }
+.mode-card:focus-visible { outline: 3px solid rgba(196, 99, 46, .6); outline-offset: 3px; }
+.mode-card-icon { display: grid; place-items: center; flex: 0 0 auto; width: 52px; height: 52px; border: 1px solid rgba(229, 222, 207, .8); border-radius: 17px; background: linear-gradient(145deg, #fff, #f2eadc); box-shadow: 0 4px 12px rgba(38, 33, 25, .07); font-size: 24px; }
+.mode-card-llm .mode-card-icon { background: linear-gradient(145deg, #fff, #e8eef5); }
+.mode-card-status { display: inline-flex; align-items: center; gap: 6px; margin: 17px 0 8px; font-size: 9px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
+.mode-card-status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 14%, transparent); }
+.mode-card-status.ready { color: var(--green); }
+.mode-card-status.mixed { color: var(--clay-strong); }
+.mode-card-status.planned { color: var(--amber); }
+.mode-card h2, .llm-path-card h2 { font-family: var(--display); font-size: 27px; letter-spacing: -.025em; line-height: 1.18; margin-bottom: 11px; }
+.mode-card > p, .llm-path-card > p { color: var(--ink-2); font-size: 13px; line-height: 1.75; max-width: 58ch; }
+.mode-card-tags { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 17px; }
+.mode-card-tags span { padding: 6px 10px; border: 1px solid rgba(229, 222, 207, .9); border-radius: 999px; background: rgba(250, 247, 239, .72); color: var(--ink-2); font-size: 10px; }
+.mode-card-action { display: flex; width: 100%; justify-content: space-between; align-items: center; margin-top: auto; padding-top: 26px; color: var(--clay-strong); font-size: 12px; font-weight: 750; letter-spacing: .01em; }
+.mode-card-action span { display: grid; place-items: center; width: 29px; height: 29px; border-radius: 50%; background: var(--clay-soft); transition: transform .18s ease; }
+.mode-card:hover .mode-card-action span { transform: translateX(3px); }
+.mode-note { max-width: 1000px; margin: 20px auto 0; padding: 17px 20px; border: 1px solid rgba(234, 219, 198, .95); border-radius: 15px; background: rgba(255, 250, 241, .82); }
+.mode-note strong { font-size: 11px; letter-spacing: .02em; }
+.mode-note p { margin-top: 4px; color: var(--ink-2); font-size: 12px; line-height: 1.7; }
+.mode-back { margin: 0 0 22px; padding: 8px 11px; border: 1px solid transparent; border-radius: 9px; background: transparent; color: var(--ink-2); font: inherit; font-size: 12px; cursor: pointer; transition: background .15s ease, border-color .15s ease; }
+.mode-back:hover { border-color: var(--line); background: rgba(255,255,255,.7); color: var(--clay-strong); }
+.llm-hero { margin-bottom: 24px; }
+.llm-path-list { display: grid; grid-template-columns: 1fr; gap: 14px; max-width: 900px; margin: 0 auto; }
+.llm-path-card { padding: 25px 27px; border: 1px solid rgba(222, 212, 196, .9); border-radius: 19px; background: rgba(255,255,255,.91); box-shadow: 0 8px 26px rgba(54,43,27,.05); }
+.llm-path-card.future { background: rgba(255,253,248,.91); }
+.llm-path-title { display: flex; align-items: center; gap: 15px; margin-bottom: 12px; }
+.llm-path-title .mode-card-status { margin: 0 0 5px; }
+.llm-path-title h2 { margin: 0; }
+.llm-path-card > p { max-width: 76ch; margin-bottom: 16px; }
+.llm-reality-note { margin-top: 12px; padding: 14px 16px; border: 1px solid #eadfbf; border-left: 3px solid var(--amber); border-radius: 0 11px 11px 0; background: rgba(250,242,210,.72); color: #5d4d18; font-size: 12px; line-height: 1.7; }
+.llm-reality-note strong { display: block; margin-bottom: 3px; }
+@media (max-width: 760px) {
+  .mode-select-page { padding: 30px 16px 38px; }
+  .mode-cards { grid-template-columns: 1fr; gap: 13px; }
+  .mode-card { min-height: 0; padding: 22px; }
+  .mode-card-action { padding-top: 20px; }
+  .llm-path-card { padding: 19px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mode-card, .mode-card::before, .mode-card-action span { transition: none; }
+  .mode-card:hover { transform: none; }
+}

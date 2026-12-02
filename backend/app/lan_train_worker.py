@@ -54,7 +54,8 @@ def run(config: dict) -> int:
                             timeout=timedelta(minutes=5))
     try:
         torch.manual_seed(1234)
-        train_set, test_set, channels, input_size = _datasets(config["dataset"], os.path.join("data", "lan-training"))
+        from .paths import data_path
+        train_set, test_set, channels, input_size = _datasets(config["dataset"], data_path("lan-training"))
         sampler = DistributedSampler(train_set, num_replicas=world_size, rank=rank, shuffle=True, seed=1234)
         batch_size = int(config["batchSize"])
         train_loader = DataLoader(train_set, batch_size=batch_size, sampler=sampler,

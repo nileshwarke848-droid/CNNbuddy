@@ -1,8 +1,9 @@
 """Opt-in, home-network feed sharing for CNNbuddy.
 
 This is a small LAN feature, not a public peer-to-peer network. Users exchange
-an invite code and sync signed, append-only message feeds over a trusted private
-network. Message payloads are encrypted in transit; local key files are not.
+an invite code and sync signed, append-only message feeds and bounded file chunks
+over a trusted private network. Payloads are encrypted in transit; group metadata
+and local group state is authenticated-encrypted at rest using a protected local key.
 """
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ import os
 import secrets
 import socket
 import tempfile
+import shutil
 import threading
 import time
 import urllib.error
@@ -32,9 +34,15 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from .p2p import FeedEntry, FeedStore, generate_node_keypair, node_id
 
-DATA_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "data", "lan_groups.json"))
+from .paths import data_path
+from .local_storage_crypto import load_json as load_encrypted_json, load_or_create_key, save_json as save_encrypted_json
+
+DATA_PATH = data_path("lan_groups.json")
 MAX_GROUPS = 20
 MAX_GROUP_PEERS = 30
+MAX_AUTO_SYNC_PEERS = 10
+MIN_AUTO_SYNC_INTERVAL_SECONDS = 60
+MAX_AUTO_SYNC_INTERVAL_SECONDS = 86_400
 MAX_ACTIONS_PER_MINUTE = 30
 MAX_MESSAGE_CHARS = 2000
 MAX_FEED_ENTRIES = 2000
@@ -60,6 +68,19 @@ def is_local_browser_request(client_ip: str, origin: str | None) -> bool:
         return parsed.scheme in {"http", "https"} and is_local and parsed.port in allowed_ports
     except (TypeError, ValueError):
         return False
+
+
+class _NoPeerRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_PEER_OPENER = urllib.request.build_opener(_NoPeerRedirect())
+
+
+def _peer_urlopen(request, timeout: float = 20):
+    """Keep peer sync on the URL explicitly entered by the user; do not follow redirects."""
+    return _PEER_OPENER.open(request, timeout=timeout)
 
 
 def _canonical(value: Any) -> bytes:
@@ -95,19 +116,28 @@ def _decrypt_payload(group_id: str, key_hex: str, timestamp: str, nonce: str, pu
 
 
 def _entry_dict(entry: FeedEntry) -> dict[str, Any]:
-    return {**entry.payload(), "sig": entry.sig}
+    value = {**entry.payload(), "sig": entry.sig}
+    if entry.opaque_hash is not None:
+        value["entry_hash"] = entry.opaque_hash
+    return value
 
 
 def _entry_from(value: Any) -> FeedEntry:
     if not isinstance(value, dict):
         raise ValueError("A shared message was not in the expected format.")
     try:
+        raw_body = value.get("body")
+        if raw_body is not None and not isinstance(raw_body, str):
+            raise ValueError
+        opaque_hash = value.get("entry_hash") if raw_body is None else None
+        if opaque_hash is not None and (not isinstance(opaque_hash, str) or len(opaque_hash) != 64):
+            raise ValueError
         entry = FeedEntry(author_pub=str(value["author_pub"]), seq=int(value["seq"]),
-                          prev_hash=str(value["prev_hash"]), body=str(value["body"]),
-                          timestamp=float(value["timestamp"]), sig=str(value["sig"]))
+                          prev_hash=str(value["prev_hash"]), body=raw_body,
+                          timestamp=float(value["timestamp"]), sig=str(value["sig"]), opaque_hash=opaque_hash)
     except (KeyError, TypeError, ValueError, OverflowError) as exc:
         raise ValueError("A shared message was missing valid fields.") from exc
-    if len(entry.body) > MAX_MESSAGE_CHARS or entry.seq < 0:
+    if (entry.body is not None and len(entry.body) > MAX_MESSAGE_CHARS) or entry.seq < 0:
         raise ValueError("A shared message was too long or had an invalid position.")
     return entry
 
@@ -170,8 +200,13 @@ class LanGroupStore:
         self._discovery_stop = threading.Event()
         self._discovery_ready = threading.Event()
         self._discovery_thread: threading.Thread | None = None
+        self._retention_stop = threading.Event()
+        self._retention_thread: threading.Thread | None = None
+        self._auto_sync_runtime: dict[tuple[str, str], dict[str, Any]] = {}
+        self._auto_sync_run_lock = threading.Lock()
         self._private_key: Ed25519PrivateKey
         self._groups: dict[str, dict[str, Any]] = {}
+        self._storage_key = load_or_create_key(self.path)
         self._load()
 
     @property
@@ -181,6 +216,39 @@ class LanGroupStore:
     @property
     def discovery_listening(self) -> bool:
         return bool(self._discovery_thread and self._discovery_thread.is_alive())
+
+    def start_retention_worker(self, interval_seconds: float = 60.0) -> None:
+        """Periodically redact expired local message bodies even if the chat view is closed."""
+        with self._lock:
+            if self._retention_thread and self._retention_thread.is_alive():
+                return
+            self._retention_stop.clear()
+            self._retention_thread = threading.Thread(
+                target=self._retention_loop, args=(max(1.0, float(interval_seconds)),),
+                name="cnnbuddy-chat-retention", daemon=True)
+            self._retention_thread.start()
+
+    def stop_retention_worker(self) -> None:
+        self._retention_stop.set()
+        thread = self._retention_thread
+        if thread and thread.is_alive():
+            thread.join(timeout=2.0)
+
+    def _retention_loop(self, interval_seconds: float) -> None:
+        while not self._retention_stop.wait(interval_seconds):
+            try:
+                self.prune_expired_groups()
+                self.run_auto_sync_once()
+            except Exception:
+                # The next pass retries; never crash the local app over background work.
+                continue
+
+    def prune_expired_groups(self) -> int:
+        with self._lock:
+            changed = sum(1 for group in self._groups.values() if self._prune_expired(group))
+            if changed:
+                self._save()
+            return changed
 
     def start_discovery(self) -> None:
         with self._lock:
@@ -250,9 +318,18 @@ class LanGroupStore:
 
     def _load(self) -> None:
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        migrated_plaintext = False
         if os.path.isfile(self.path):
             with open(self.path, "r", encoding="utf-8") as file:
-                saved = json.load(file)
+                envelope = json.load(file)
+            if isinstance(envelope, dict) and envelope.get("format") == "cnnbuddy.encrypted-local-state.v1":
+                saved = load_encrypted_json(self.path, self._storage_key, purpose="lan-groups")
+            elif isinstance(envelope, dict) and set(envelope) == {"private_key", "groups"}:
+                # Existing installs are upgraded in-place to authenticated encryption.
+                saved = envelope
+                migrated_plaintext = True
+            else:
+                raise ValueError("CNNbuddy's saved group file is damaged or has an unsupported format. It was left unchanged; make a backup before attempting repair.")
         else:
             saved = {}
         raw_key = bytes.fromhex(saved.get("private_key", "")) if saved.get("private_key") else b""
@@ -267,12 +344,17 @@ class LanGroupStore:
                 owner_raw = bytes.fromhex(item["owner_private_key"]) if item.get("owner_private_key") else None
                 self._groups[str(uuid.UUID(gid))] = {
                     "id": str(uuid.UUID(gid)), "name": str(item["name"]), "key": str(item["key"]),
-                    "generation": int(item.get("generation", 1)), "owner_key": Ed25519PrivateKey.from_private_bytes(owner_raw) if owner_raw else None,
+                    "generation": int(item.get("generation", 1)), "retention_seconds": int(item.get("retention_seconds", 0)),
+                    "auto_sync_enabled": bool(item.get("auto_sync_enabled", False)),
+                    "auto_sync_peers": [str(url) for url in item.get("auto_sync_peers", [])[:MAX_AUTO_SYNC_PEERS] if isinstance(url, str)],
+                    "auto_sync_interval_seconds": min(MAX_AUTO_SYNC_INTERVAL_SECONDS, max(MIN_AUTO_SYNC_INTERVAL_SECONDS, int(item.get("auto_sync_interval_seconds", 300)))),
+                    "owner_key": Ed25519PrivateKey.from_private_bytes(owner_raw) if owner_raw else None,
                     "owner_pub": item.get("owner_pub"), "revoked_peers": list(item.get("revoked_peers", [])), "feed": feed,
                 }
             except (ValueError, KeyError, TypeError):
                 continue
-        if not os.path.exists(self.path):
+        pruned_expired = any(self._prune_expired(group) for group in self._groups.values())
+        if not os.path.exists(self.path) or migrated_plaintext or pruned_expired:
             self._save()
 
     def _save(self) -> None:
@@ -281,29 +363,113 @@ class LanGroupStore:
         for gid, group in self._groups.items():
             owner_raw = group["owner_key"].private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw, serialization.NoEncryption()).hex() if group.get("owner_key") else None
             groups[gid] = {"name": group["name"], "key": group["key"], "generation": group.get("generation", 1),
+                           "retention_seconds": group.get("retention_seconds", 0),
+                           "auto_sync_enabled": group.get("auto_sync_enabled", False),
+                           "auto_sync_peers": list(group.get("auto_sync_peers", [])),
+                           "auto_sync_interval_seconds": group.get("auto_sync_interval_seconds", 300),
                            "owner_private_key": owner_raw, "owner_pub": group.get("owner_pub"),
                            "revoked_peers": list(group.get("revoked_peers", [])),
                            "entries": [_entry_dict(entry) for chain in group["feed"].chains.values() for entry in chain]}
         value = {"private_key": self._private_key.private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw, serialization.NoEncryption()).hex(), "groups": groups}
-        fd, temp_path = tempfile.mkstemp(prefix="lan-groups-", suffix=".tmp", dir=os.path.dirname(self.path))
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as file:
-                json.dump(value, file, ensure_ascii=False, separators=(",", ":")); file.flush(); os.fsync(file.fileno())
-            os.replace(temp_path, self.path)
-        finally:
-            if os.path.exists(temp_path):
-                os.unlink(temp_path)
+        save_encrypted_json(self.path, value, self._storage_key, purpose="lan-groups")
 
     def list_groups(self) -> list[dict[str, Any]]:
         with self._lock:
             return [self._group_summary(gid, group) for gid, group in self._groups.items()]
+
+    def _auto_sync_summary(self, group_id: str, group: dict[str, Any]) -> dict[str, Any]:
+        peers = list(group.get("auto_sync_peers", []))
+        states = [self._auto_sync_runtime.get((group_id, peer), {}) for peer in peers]
+        latest = max(states, key=lambda state: state.get("lastAttempt", 0), default={})
+        return {
+            "enabled": bool(group.get("auto_sync_enabled", False)),
+            "peerUrls": peers,
+            "intervalSeconds": int(group.get("auto_sync_interval_seconds", 300)),
+            "lastAttempt": latest.get("lastAttempt"),
+            "lastSuccess": latest.get("lastSuccess"),
+            "lastError": latest.get("lastError", ""),
+            "newMessages": latest.get("newMessages", 0),
+            "filesSent": latest.get("filesSent", 0),
+            "filesReceived": latest.get("filesReceived", 0),
+        }
+
+    def configure_auto_sync(self, group_id: str, enabled: bool, peer_urls: list[str], interval_seconds: int = 300) -> dict[str, Any]:
+        if type(enabled) is not bool or type(interval_seconds) is not int:
+            raise ValueError("Choose an on/off setting and a whole-number sync interval.")
+        if not MIN_AUTO_SYNC_INTERVAL_SECONDS <= interval_seconds <= MAX_AUTO_SYNC_INTERVAL_SECONDS:
+            raise ValueError("Automatic sync must run every 60 seconds to 24 hours; choose a safe interval.")
+        if not isinstance(peer_urls, list) or len(peer_urls) > MAX_AUTO_SYNC_PEERS:
+            raise ValueError(f"Save at most {MAX_AUTO_SYNC_PEERS} peers for automatic syncing.")
+        validated = []
+        for peer_url in peer_urls:
+            base = self._validate_peer_url(peer_url)
+            if base not in validated:
+                validated.append(base)
+        if enabled and not validated:
+            raise ValueError("Add at least one trusted peer address before turning automatic sync on.")
+        with self._lock:
+            group = self._get_group(group_id)
+            group["auto_sync_enabled"] = enabled
+            group["auto_sync_peers"] = validated
+            group["auto_sync_interval_seconds"] = interval_seconds
+            self._save()
+            return self._auto_sync_summary(group_id, group)
+
+    def run_auto_sync_once(self, now: float | None = None) -> int:
+        """Run due opt-in direct peer sync jobs. The local background worker never discovers peers or accepts new ones."""
+        if not self._auto_sync_run_lock.acquire(blocking=False):
+            return 0
+        now = time.time() if now is None else now
+        due: list[tuple[str, str]] = []
+        try:
+            with self._lock:
+                for group_id, group in self._groups.items():
+                    if not group.get("auto_sync_enabled"):
+                        continue
+                    interval = int(group.get("auto_sync_interval_seconds", 300))
+                    for peer_url in group.get("auto_sync_peers", [])[:MAX_AUTO_SYNC_PEERS]:
+                        state = self._auto_sync_runtime.setdefault((group_id, peer_url), {})
+                        if now - float(state.get("lastAttempt", 0)) >= interval:
+                            state.update({"lastAttempt": now, "lastError": ""})
+                            due.append((group_id, peer_url))
+            completed = 0
+            for group_id, peer_url in due:
+                try:
+                    with self._lock:
+                        group = self._groups.get(group_id)
+                        if not group or not group.get("auto_sync_enabled") or peer_url not in group.get("auto_sync_peers", []):
+                            continue
+                    message_result = self.sync_with_peer(group_id, peer_url)
+                    from .lan_files import FILE_STORE
+                    with self._lock:
+                        group = self._groups.get(group_id)
+                        still_enabled = bool(group and group.get("auto_sync_enabled") and peer_url in group.get("auto_sync_peers", []))
+                    if not still_enabled:
+                        continue
+                    file_result = FILE_STORE.sync_with_peer(self, group_id, peer_url)
+                    with self._lock:
+                        state = self._auto_sync_runtime[(group_id, peer_url)]
+                        state.update({"lastSuccess": time.time(), "lastError": "",
+                                      "newMessages": int(message_result.get("received", 0)),
+                                      "filesSent": int(file_result.get("filesSent", 0)),
+                                      "filesReceived": int(file_result.get("filesReceived", 0))})
+                    completed += 1
+                except Exception as exc:
+                    with self._lock:
+                        state = self._auto_sync_runtime[(group_id, peer_url)]
+                        state["lastError"] = str(exc)[:240]
+            return completed
+        finally:
+            self._auto_sync_run_lock.release()
 
     def _group_summary(self, gid: str, group: dict[str, Any]) -> dict[str, Any]:
         message_list = self.messages(gid)
         members = {self.peer_id}
         members.update(message["author"] for message in message_list)
         return {"id": gid, "name": group["name"], "peerId": self.peer_id,
-                "generation": group.get("generation", 1), "isOwner": group.get("owner_key") is not None,
+                "generation": group.get("generation", 1), "retentionSeconds": group.get("retention_seconds", 0),
+                "autoSync": self._auto_sync_summary(gid, group),
+                "isOwner": group.get("owner_key") is not None,
                 "ownerSupported": group.get("owner_pub") is not None,
                 "members": sorted(members), "revokedPeers": sorted(group.get("revoked_peers", [])),
                 "messageCount": len(message_list), "lastMessage": message_list[-1]["text"] if message_list else ""}
@@ -316,7 +482,7 @@ class LanGroupStore:
             if len(self._groups) >= MAX_GROUPS:
                 raise ValueError("This computer can join up to 20 LAN groups.")
             gid = str(uuid.uuid4()); key_hex = secrets.token_hex(32); owner_key = self._private_key
-            group = {"id": gid, "name": name, "key": key_hex, "generation": 1, "owner_key": owner_key,
+            group = {"id": gid, "name": name, "key": key_hex, "generation": 1, "retention_seconds": 0, "owner_key": owner_key,
                      "owner_pub": self._public_key_hex(), "revoked_peers": [], "feed": FeedStore()}
             self._groups[gid] = group; self._save()
             return {"id": gid, "name": name, "inviteCode": _invite_code(gid, name, key_hex, 1, owner_key), "peerId": self.peer_id, "ownerSupported": True}
@@ -337,7 +503,7 @@ class LanGroupStore:
             if len(self._groups) >= MAX_GROUPS:
                 raise ValueError("This computer can join up to 20 LAN groups.")
             self._groups[gid] = {"id": gid, "name": invite["name"], "key": invite["key"],
-                                 "generation": invite["generation"], "owner_key": None,
+                                 "generation": invite["generation"], "retention_seconds": 0, "owner_key": None,
                                  "owner_pub": invite.get("owner_pub"), "revoked_peers": list(invite.get("revoked_peers", [])),
                                  "feed": FeedStore()}
             self._save()
@@ -381,17 +547,67 @@ class LanGroupStore:
             return {"inviteCode": self._new_group_invite(group), "removedPeerId": peer_id,
                     "generation": group["generation"], "name": group["name"]}
 
+    def _prune_expired(self, group: dict[str, Any]) -> bool:
+        retention = int(group.get("retention_seconds", 0))
+        if retention != 86_400:
+            return False
+        cutoff = time.time() - retention
+        expired_file_ids: set[str] = set()
+        changed = False
+        from .lan_files import parse_manifest_body
+        for chain in group["feed"].chains.values():
+            for entry in chain:
+                if entry.body is not None and entry.timestamp < cutoff:
+                    manifest = parse_manifest_body(entry.body)
+                    if manifest:
+                        expired_file_ids.add(manifest["fileId"])
+                    entry.opaque_hash = entry.entry_hash()
+                    entry.body = None
+                    changed = True
+        if expired_file_ids:
+            still_referenced = set()
+            for chain in group["feed"].chains.values():
+                for entry in chain:
+                    if entry.body:
+                        manifest = parse_manifest_body(entry.body)
+                        if manifest:
+                            still_referenced.add(manifest["fileId"])
+            from .lan_files import FILE_STORE
+            for file_id in expired_file_ids - still_referenced:
+                shutil.rmtree(FILE_STORE._file_dir(group["id"], file_id), ignore_errors=True)
+        return changed
+
+    def set_retention(self, group_id: str, seconds: int) -> dict[str, Any]:
+        """Set this computer's local retention: keep or redact older than 24 hours."""
+        if seconds not in (0, 86_400):
+            raise ValueError("Choose permanent history or automatic removal from this PC after 24 hours.")
+        with self._lock:
+            group = self._get_group(group_id)
+            group["retention_seconds"] = seconds
+            self._prune_expired(group)
+            self._save()
+            return {"id": group_id, "retentionSeconds": seconds}
+
     def messages(self, group_id: str) -> list[dict[str, Any]]:
         with self._lock:
             group = self._get_group(group_id)
             messages = []
+            if self._prune_expired(group):
+                self._save()
             revoked = set(group.get("revoked_peers", []))
+            from .lan_files import parse_manifest_body
             for chain in group["feed"].chains.values():
                 for entry in chain:
                     author = entry.author_id()
-                    if author not in revoked:
-                        messages.append({"author": author, "mine": author == self.peer_id,
-                                         "text": entry.body, "timestamp": entry.timestamp, "seq": entry.seq})
+                    if author not in revoked and entry.body is not None:
+                        attachment = parse_manifest_body(entry.body)
+                        text = (f"Shared file: {attachment['name']} ({attachment['size']:,} bytes)"
+                                if attachment else entry.body)
+                        message = {"author": author, "mine": author == self.peer_id,
+                                   "text": text, "timestamp": entry.timestamp, "seq": entry.seq}
+                        if attachment:
+                            message["attachment"] = attachment
+                        messages.append(message)
             return sorted(messages, key=lambda item: (item["timestamp"], item["author"], item["seq"]))
 
     def post_message(self, group_id: str, text: str) -> dict[str, Any]:
@@ -479,7 +695,7 @@ class LanGroupStore:
                                          headers={"Content-Type": "application/json", "X-CNNbuddy-Time": timestamp,
                                                   "X-CNNbuddy-Nonce": nonce}, method="POST")
         try:
-            with urllib.request.urlopen(request, timeout=8) as response:
+            with _peer_urlopen(request, timeout=20) as response:
                 body = response.read(MAX_REQUEST_BYTES + 1)
             if len(body) > MAX_REQUEST_BYTES:
                 raise ValueError("The other computer returned a sync response that is too large.")
@@ -491,7 +707,7 @@ class LanGroupStore:
                 detail = None
             raise ValueError(str(detail or "The other computer refused the sync request.")) from exc
         except (OSError, urllib.error.URLError, json.JSONDecodeError, UnicodeDecodeError) as exc:
-            raise ValueError("Could not reach that CNNbuddy computer. Check its private IP, port, and firewall.") from exc
+            raise ValueError("Could not reach that CNNbuddy peer. Check the address, TLS certificate (for HTTPS), firewall/router, and whether its backend is online.") from exc
         response_payload = _decrypt_payload(group_id, group["key"], data.get("time", ""), nonce, "response", data.get("envelope"))
         if not isinstance(response_payload, dict) or not isinstance(response_payload.get("entries"), list):
             raise ValueError("The other computer returned invalid sync data.")
@@ -510,22 +726,40 @@ class LanGroupStore:
     def _validate_peer_url(peer_url: str) -> str:
         try:
             parsed = urllib.parse.urlsplit(str(peer_url).strip())
-            if parsed.scheme != "http" or not parsed.hostname or parsed.username or parsed.password:
+            if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
                 raise ValueError
             if parsed.path not in ("", "/") or parsed.query or parsed.fragment:
                 raise ValueError
-            address = ipaddress.ip_address(parsed.hostname.split("%", 1)[0])
-            if (not (address.is_private or address.is_loopback or address.is_link_local)
-                    or address.is_unspecified or address.is_multicast):
-                raise ValueError
-            port = parsed.port or 8000
+            port = parsed.port or (443 if parsed.scheme == "https" else 8000)
             if not 1 <= port <= 65535:
                 raise ValueError
+            is_dns_name = False
+            try:
+                literal = ipaddress.ip_address(parsed.hostname.split("%", 1)[0])
+                addresses = [literal]
+            except ValueError:
+                is_dns_name = True
+                # Internet peers must use HTTPS and resolve exclusively to public IPs;
+                # this also blocks DNS names that point back into local/private networks.
+                if parsed.scheme != "https" or parsed.hostname.casefold() in {"localhost", "localhost.localdomain"}:
+                    raise ValueError
+                answers = socket.getaddrinfo(parsed.hostname, port, type=socket.SOCK_STREAM)
+                addresses = [ipaddress.ip_address(answer[4][0].split("%", 1)[0]) for answer in answers]
+                if not addresses:
+                    raise ValueError
+            all_private = all(address.is_private or address.is_loopback or address.is_link_local for address in addresses)
+            if any(address.is_unspecified or address.is_multicast or address.is_reserved for address in addresses):
+                raise ValueError
+            if parsed.scheme == "http" and not all_private:
+                raise ValueError
+            if is_dns_name and any(not address.is_global for address in addresses):
+                raise ValueError
+            host = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
+            return f"{parsed.scheme}://{host}:{port}"
         except Exception as exc:
-            raise ValueError("Enter a private-network IP like http://192.168.1.42:8000. Public internet addresses are blocked.") from exc
-        host = f"[{parsed.hostname}]" if address.version == 6 else parsed.hostname
-        return f"http://{host}:{port}"
+            raise ValueError("Use http:// with a private LAN IP, or https:// with a public host/IP and a valid TLS certificate. Public plain-HTTP peers and private-network DNS targets are blocked.") from exc
 
 
 # Shared identity for local group APIs and LAN training.
 STORE = LanGroupStore()
+STORE.start_retention_worker()

@@ -181,6 +181,9 @@ export const TOOLS: Tool[] = [
 
   /* ── Coming soon (visible, honest, never fake) ────────────── */
   { id: 'blk_resblock', label: 'Residual Block', icon: '🧬', cat: 'blocks', color: C.block, kind: 'core', badge: 'NEW', desc: 'Skip connection — two convs that learn a correction, not the whole picture', creates: [L('resblock', 'Residual Block', { filters: 32, stride: 1 })] },
+  { id: 'blk_conv_unit', label: 'Conv → BatchNorm → ReLU', icon: '🧱', cat: 'blocks', color: C.block, kind: 'composite', desc: 'A common, compatible image-feature unit. Inserts three editable blocks.', creates: [conv(32), bn(), relu()] },
+  { id: 'blk_double_conv', label: 'Double Conv Block', icon: '🏗️', cat: 'blocks', color: C.block, kind: 'composite', desc: 'Two conv-normalize-activate units followed by pooling. Good for a small image CNN.', creates: [conv(32), bn(), relu(), conv(32), bn(), relu(), pool()] },
+  { id: 'blk_dense_head', label: 'Small Dense Head', icon: '🧠', cat: 'blocks', color: C.block, kind: 'composite', desc: 'Flatten → Dense → ReLU → Dropout. Add after convolution features; choose output width for your task.', creates: [flat(), dense(64), relu(), drop(0.2)] },
   { id: 'soon_inception', label: 'Inception Block', icon: '🔺', cat: 'soon', color: C.soon, kind: 'soon', badge: 'SOON', desc: 'Parallel branches — needs multi-path execution' },
   { id: 'soon_unet', label: 'U-Net', icon: '🏥', cat: 'soon', color: C.soon, kind: 'soon', badge: 'SOON', desc: 'Encoder/decoder with skips — segmentation' },
   { id: 'soon_attention', label: 'Spatial Attention', icon: '👁️', cat: 'soon', color: C.soon, kind: 'soon', badge: 'SOON', desc: 'Learn where to look' },

@@ -42,6 +42,56 @@ def test_invite_join_messages_and_persistence(tmp_path):
     assert loaded_again.peer_id == guest.peer_id
 
 
+def test_opt_in_auto_sync_is_persisted_and_only_runs_due_trusted_peers(tmp_path, monkeypatch):
+    from app.lan_files import FILE_STORE
+
+    path = str(tmp_path / "auto-sync.json")
+    store = LanGroupStore(path)
+    created = store.create_group("Auto sync")
+    peer = "http://192.168.1.42:8000"
+    with pytest.raises(ValueError, match="at least one trusted peer"):
+        store.configure_auto_sync(created["id"], True, [], 300)
+
+    configured = store.configure_auto_sync(created["id"], True, [peer], 300)
+    assert configured["enabled"] is True
+    assert configured["peerUrls"] == ["http://192.168.1.42:8000"]
+    assert configured["intervalSeconds"] == 300
+
+    calls = []
+    monkeypatch.setattr(store, "sync_with_peer", lambda gid, url: calls.append(("messages", gid, url)) or {"received": 2})
+    monkeypatch.setattr(FILE_STORE, "sync_with_peer", lambda groups, gid, url: calls.append(("files", gid, url)) or {"filesSent": 1, "filesReceived": 0})
+    assert store.run_auto_sync_once(now=1000) == 1
+    assert [call[0] for call in calls] == ["messages", "files"]
+    assert store.run_auto_sync_once(now=1100) == 0
+    assert store.run_auto_sync_once(now=1300) == 1
+
+    restored = LanGroupStore(path)
+    assert restored.list_groups()[0]["autoSync"]["enabled"] is True
+    assert restored.list_groups()[0]["autoSync"]["peerUrls"] == [peer]
+    restored.configure_auto_sync(created["id"], False, [], 300)
+    assert restored.list_groups()[0]["autoSync"]["enabled"] is False
+
+
+def test_turning_auto_sync_off_cancels_queued_file_exchange(tmp_path, monkeypatch):
+    from app.lan_files import FILE_STORE
+
+    store = LanGroupStore(str(tmp_path / "cancel-auto-sync.json"))
+    created = store.create_group("Cancel sync")
+    peer = "http://192.168.1.42:8000"
+    store.configure_auto_sync(created["id"], True, [peer], 60)
+    calls = []
+
+    def sync_messages(group_id, peer_url):
+        calls.append("messages")
+        store.configure_auto_sync(group_id, False, [], 60)
+        return {"received": 0}
+
+    monkeypatch.setattr(store, "sync_with_peer", sync_messages)
+    monkeypatch.setattr(FILE_STORE, "sync_with_peer", lambda *args: calls.append("files") or {})
+    assert store.run_auto_sync_once(now=1000) == 0
+    assert calls == ["messages"]
+
+
 def test_older_unsigned_invites_still_join_but_cannot_manage_members(tmp_path):
     import base64
     import uuid
@@ -237,15 +287,25 @@ def test_group_management_routes_accept_only_local_cnn_buddy_origins():
     assert not is_local_browser_request("127.0.0.1", "http://localhost:9000")
 
 
-def test_invites_and_peer_addresses_are_restricted(tmp_path):
+def test_invites_and_peer_addresses_are_restricted(tmp_path, monkeypatch):
     store = LanGroupStore(str(tmp_path / "node.json"))
     store.create_group("Test")
     with pytest.raises(ValueError, match="invite code"):
         store.join_group("not an invite")
     assert store._validate_peer_url("http://192.168.1.24:8000") == "http://192.168.1.24:8000"
     assert store._validate_peer_url("http://127.0.0.1") == "http://127.0.0.1:8000"
-    for url in ("https://192.168.1.24", "http://example.com", "http://8.8.8.8", "http://192.168.1.24/path"):
-        with pytest.raises(ValueError, match="private-network IP"):
+    assert store._validate_peer_url("https://8.8.8.8") == "https://8.8.8.8:443"
+    monkeypatch.setattr("app.lan_groups.socket.getaddrinfo", lambda *_a, **_k: [
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443)),
+    ])
+    assert store._validate_peer_url("https://peer.example.com") == "https://peer.example.com:443"
+    monkeypatch.setattr("app.lan_groups.socket.getaddrinfo", lambda *_a, **_k: [
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.168.1.9", 443)),
+    ])
+    with pytest.raises(ValueError, match="valid TLS certificate"):
+        store._validate_peer_url("https://private-peer.example.com")
+    for url in ("http://example.com", "http://8.8.8.8", "http://192.168.1.24/path", "https://user:pass@8.8.8.8"):
+        with pytest.raises(ValueError, match="valid TLS certificate"):
             store._validate_peer_url(url)
 
 

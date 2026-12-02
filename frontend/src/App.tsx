@@ -12,14 +12,18 @@ import {
   NodeTypes
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
+import './components/modes.css'
 
-import { LayerNode, LayerType, LAYER_META, defaultModel, uid, TrainSettings, TrainPoint, generatePythonCode, generateKerasCode, generateTrainingScript, generateDdpTrainingScript, generatePipelineTrainingScript } from './lib/types'
+import { LayerNode, LayerType, LAYER_META, uid, TrainSettings, TrainPoint, generatePythonCode, generateKerasCode, generateTrainingScript, generateDdpTrainingScript, generatePipelineTrainingScript } from './lib/types'
+import { PRESET_MODELS } from './lib/tools'
 import { datasetMeta, simulateShapes } from './lib/simulate'
 import { FALLBACK_GUIDE, FALLBACK_FAQ, FALLBACK_ABOUT, GuideData, FaqItem } from './lib/content'
 import { loadRegistry, saveToRegistry, cloneLayers, SavedModel } from './lib/registry'
 import { Tool } from './lib/tools'
 import ToolPalette from './components/ToolPalette'
 import HomeView from './components/HomeView'
+import ModeSelect from './components/ModeSelect'
+import LlmWorkspace from './components/LlmWorkspace'
 import LayersEditor from './components/LayersEditor'
 import CombinerView from './components/CombinerView'
 import PropertiesPanel from './components/PropertiesPanel'
@@ -40,15 +44,16 @@ import { CustomDataset } from './components/CustomDatasets'
 const API = '/api'
 const STORAGE_KEY = 'cnnbuddy.project'
 
-export type View = 'home' | 'maker' | 'layers' | 'combiner' | 'agent' | 'game' | 'groups' | 'lan-training' | 'vault' | 'guide' | 'faq'
+export type View = 'mode-select' | 'home' | 'llm' | 'maker' | 'layers' | 'combiner' | 'agent' | 'game' | 'groups' | 'lan-training' | 'vault' | 'guide' | 'faq'
 
 const defaultSettings: TrainSettings = {
-  dataset: 'mnist',
+  dataset: '',
   epochs: 5,
   batchSize: 32,
   learningRate: 0.001,
   optimizer: 'adam',
-  lrSchedule: 'none'
+  lrSchedule: 'none',
+  cpuThreads: 2
 }
 
 function sanitizeLayers(value: unknown): LayerNode[] | null {
@@ -81,7 +86,9 @@ function loadStoredProject() {
 const nodeTypes: NodeTypes = { cnn: CNNNode }
 
 const crumbFor: Record<View, string> = {
-  home: 'Home',
+  'mode-select': 'Choose a workspace',
+  home: 'Small–Mid Models',
+  llm: 'LLMs & Agents',
   maker: 'Studio › CNN Maker',
   layers: 'Studio › Layers Editor',
   combiner: 'Studio › Combiner',
@@ -108,7 +115,7 @@ export default function App() {
   const [logs, setLogs] = useState<string[]>([])
   const [backendOnline, setBackendOnline] = useState(false)
   const [toast, setToast] = useState('')
-  const [view, setView] = useState<View>('home')
+  const [view, setView] = useState<View>('mode-select')
 
   const [registryModels, setRegistryModels] = useState<SavedModel[]>(() => loadRegistry())
   const reloadRegistry = useCallback(() => setRegistryModels(loadRegistry()), [])
@@ -475,13 +482,14 @@ export default function App() {
   }
 
   const loadStarter = () => {
-    setLayers(defaultModel())
-    setSettings(defaultSettings)
+    const starter = PRESET_MODELS.find((preset) => preset.id === 'starter_cnn')
+    setLayers(starter ? starter.layers.map((spec) => ({ id: uid(), type: spec.type, label: spec.label, params: { ...spec.params } })) : [])
+    setSettings({ ...defaultSettings, dataset: '' })
     setProjectName('Starter CNN')
     setWeights(null)
     setSelectedId(null)
     setView('maker')
-    showToast('Starter CNN loaded — press Train when ready')
+    showToast('Optional starter blocks added — choose a dataset before training')
   }
 
   const loadPreset = (preset: { name: string; layers: { type: LayerType; label: string; params: Record<string, number | string> }[] }) => {
@@ -554,6 +562,10 @@ export default function App() {
   }
 
   const train = async () => {
+    if (!settings.dataset) {
+      showToast('Choose or import a dataset in the Train panel first')
+      return
+    }
     if (!layers.some((l) => !['start', 'end', 'note'].includes(l.type))) {
       showToast('Canvas is blank — add at least one Conv2D or Dense block first')
       log('Nothing to train yet — the canvas has no trainable blocks.')
@@ -784,8 +796,15 @@ export default function App() {
         </button>
 
         <div className="nav-section">
-          <h4>Studio</h4>
-          <div className={`nav-item ${view === 'home' ? 'active' : ''}`} onClick={() => setView('home')}>⌂ Home</div>
+          <h4>Workspaces</h4>
+          <div className={`nav-item ${view === 'mode-select' ? 'active' : ''}`} onClick={() => setView('mode-select')}>⌂ Choose a workspace</div>
+          <div className={`nav-item ${view === 'home' || view === 'maker' || view === 'layers' || view === 'combiner' ? 'active' : ''}`} onClick={() => setView('home')}>🧩 Small–Mid Models</div>
+          <div className={`nav-item ${view === 'llm' || view === 'agent' ? 'active' : ''}`} onClick={() => setView('llm')}>💬 LLMs &amp; Agents</div>
+        </div>
+
+        <div className="nav-section">
+          <h4>Small–Mid Studio</h4>
+          <div className={`nav-item ${view === 'home' ? 'active' : ''}`} onClick={() => setView('home')}>⌂ Overview</div>
           <div className={`nav-item ${view === 'maker' ? 'active' : ''}`} onClick={() => setView('maker')}>🎨 CNN Maker</div>
           <div className={`nav-item ${view === 'combiner' ? 'active' : ''}`} onClick={() => setView('combiner')}>🧬 Combiner <span className="new-pill">New</span></div>
           <div className={`nav-item ${view === 'layers' ? 'active' : ''}`} onClick={() => setView('layers')}>🧱 Layers Editor <span className="new-pill">New</span></div>
@@ -820,14 +839,14 @@ export default function App() {
       <div className="main">
         <header className="topbar">
           <span className="crumb">{crumbFor[view]}<span className="crumb-sep">›</span></span>
-          {view !== 'vault' && <input
+          {view !== 'vault' && view !== 'mode-select' && view !== 'llm' && <input
             aria-label="Project name"
             className="project-name"
             value={projectName}
             onChange={(e) => setProjectName(e.target.value)}
             placeholder="Project name"
           />}
-          {view !== 'home' && (
+          {view !== 'home' && view !== 'mode-select' && view !== 'llm' && (
             <div className="top-actions">
               <button onClick={saveProject}>Save</button>
               <label className="btn-label">
@@ -843,6 +862,20 @@ export default function App() {
             </div>
           )}
         </header>
+
+        {view === 'mode-select' && (
+          <ModeSelect
+            onChooseSmallMid={() => setView('home')}
+            onChooseLlm={() => setView('llm')}
+          />
+        )}
+
+        {view === 'llm' && (
+          <LlmWorkspace
+            onOpenAgent={() => setView('agent')}
+            onBack={() => setView('mode-select')}
+          />
+        )}
 
         {view === 'home' && (
           <HomeView
@@ -930,7 +963,7 @@ export default function App() {
                     title={weights?.trained ? 'Download the trained weights (PyTorch .pt)' : 'Train a model first — the .pt download unlocks after a real training run'}
                     onClick={(e) => { if (!weights?.trained) { e.preventDefault(); showToast('Train a model first — then the .pt download works.') } }}
                   >⬇ .pt</a>
-                  <button className="reset-link" onClick={loadStarter} title="Insert a ready-made two-conv network you can then train or rip apart">⇪ Insert starter CNN</button>
+                  <button className="reset-link" onClick={loadStarter} title="Optional: insert a starter architecture. No model or dataset is selected by default.">⇪ Insert optional starter CNN</button>
                 </span>
               </div>
               {layers.length === 0 && (
@@ -939,7 +972,7 @@ export default function App() {
                   <h2>Blank canvas</h2>
                   <p>The way n8n starts with nothing on the board — here too.<br />Add a <strong>Start</strong> marker, a <strong>🔍 Conv2D</strong>, or a whole <strong>🧱 block</strong> from the Toolbox on the left.</p>
                   <div className="canvas-empty-ctas">
-                    <button className="home-cta primary" onClick={loadStarter}>⇪ Insert starter CNN</button>
+                    <button className="home-cta primary" onClick={loadStarter}>⇪ Insert optional starter CNN</button>
                     <button className="home-cta" onClick={() => setView('combiner')}>🧬 Build from the Combiner</button>
                   </div>
                 </div>

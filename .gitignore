@@ -7,6 +7,12 @@ data/
 *.egg-info/
 .DS_Store
 
+# Windows standalone app build outputs (generated locally/CI)
+desktop/runtime/
+desktop/build/pyinstaller/
+desktop/build/standalone-smoke/
+desktop/dist/
+
 # pipeline/DDP export shard outputs
 cnnbuddy_model_stage*.pt
 train_ddp.py

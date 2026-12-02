@@ -1,6 +1,6 @@
 # "Every computer around you, connected — and messages load when you come online"
 
-**Status: reference core plus a small LAN-only app feature.** `backend/app/p2p.py` remains a tested in-memory reference core. CNNbuddy also has opt-in Home computer groups (`backend/app/lan_groups.py`) with on-demand local UDP discovery and manual syncing of signed, AES-GCM-encrypted messages over HTTP between private IP addresses. This is not an always-on directory or full P2P messenger. There is no relay, and local message/key files are not encrypted at rest; use only with trusted computers.
+**Status: reference core plus a small LAN-only app feature.** `backend/app/p2p.py` remains a tested in-memory reference core. CNNbuddy also has opt-in Home computer groups (`backend/app/lan_groups.py`) with on-demand local UDP discovery and manual syncing of signed, AES-GCM-encrypted messages over HTTP between private IP addresses. Groups now support bounded content-addressed file attachments (`backend/app/lan_files.py`): the signed feed carries a SHA-256 receipt and peers transfer independently encrypted chunks directly. This is not an always-on directory or full P2P messenger. There is no built-in relay. Group state is encrypted at rest with a Windows DPAPI-protected key or (on other platforms) an owner-only key file; attachment chunks are separately encrypted on disk. Use only with trusted computers and protect OS accounts/backups.
 
 ## 1. What you described, in architecture terms
 
@@ -31,7 +31,7 @@ That is exactly **gossip + anti-entropy over signed append-only feeds** (Secure 
 In pure P2P, a message moves only when sender and receiver (or a common peer) are online. WhatsApp's second grey/blue tick requires a store-and-forward server owned by someone. Offline delivery without any servers is impossible; the practical compromises:
 
 - **Always-on friend shard**: one friend's PC with port-forwarding stores everyone's missing tails — store-and-forward without a company.
-- **CNNbuddy's current LAN groups**: computers sync only when CNNbuddy is running and the user presses Sync. You can ask CNNbuddy to find devices on the local network, or enter a private IP address. This is useful for a small trusted home network but is not offline delivery while a computer is off.
+- **CNNbuddy's current LAN groups**: computers sync only when CNNbuddy is running and the user presses Sync; file receipts sync with messages, and file bytes require a separate **Sync shared files** action. You can ask CNNbuddy to find devices on the local network, or enter a private IP address. Attachments are limited to 128 MiB per file and are transferred in verified 1 MiB chunks. This is useful for a small trusted home network but is not offline delivery while a computer is off.
 - **Delay-tolerant mesh**: Bluetooth/WiFi-direct (Briar model) for emergencies — high latency, not internet scale.
 
 ## 5. Capacity & behaviour (honest numbers)
@@ -45,7 +45,7 @@ In pure P2P, a message moves only when sender and receiver (or a common peer) ar
 | State | Meaning |
 |---|---|
 | **Now (v1.8.1)** | Tested P2P reference core plus opt-in LAN group create/join, on-demand local UDP discovery, signed messages encrypted during private-IP HTTP sync, request limits, and a small UI. Still needs a real multi-computer test. |
-| **Next** | Encrypt saved message files, add optional store-and-forward relay and training/model sharing; each needs separate design and testing. The small LAN groups feature now supports creator-controlled invite rotation and removal of known message authors, with the limitations documented in the Guide. |
+| **Next** | Test HTTPS Internet sync and resumable file transfer across real PCs; add a carefully operated relay only if deployment/hosting is authorized. Message state encryption and local 24-hour redaction are implemented but still need real Windows DPAPI testing. The small LAN groups feature supports creator-controlled invite rotation and removal of known message authors, with limitations documented in the Guide. |
 | **Phase 3 (possible)** | Internet pilot for a friend circle with explicit topic allowlist + reputation, one always-on relay; ~one person's months |
 | **Never, honestly** | "No restrictions, no servers, no moderation, billions of users" — the three walls above don't care how the UI looks |
 

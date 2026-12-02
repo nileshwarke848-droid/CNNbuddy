@@ -66,11 +66,25 @@ Home computer groups are off until you turn them on. On **each** computer, resta
 - **macOS/Linux:** `CNNBUDDY_LAN_GROUPS=1 ./start.sh`
 - **Windows Command Prompt:** `set CNNBUDDY_LAN_GROUPS=1 && start.bat`
 
-In the app, create a group on one computer, share its invite code privately, and join from the other computer. Press **Find nearby CNNbuddy computers**, choose one, and press **Sync**. Both computers must be running. If Find does not work, you can enter the other computer’s private network address yourself.
+In the app, create a group on one computer, share its invite code privately, and join from the other computer. Press **Find nearby CNNbuddy computers**, choose one, and press **Sync**. Both computers must be running and reachable. Or enter a trusted peer's private LAN address. Public Internet peers require a valid HTTPS setup; routers and firewalls may still block them.
 
-**Safety:** messages are encrypted while moving between joined computers, but message history, group keys, and the creator’s signing key are not encrypted in the saved file (`backend/data/lan_groups.json`). The group creator can remove a known message author or replace the invite. Either action rotates the shared key, so older invite codes can no longer sync with the current group; every computer you want to keep must enter the new invite before syncing with the updated group. Until all computers are updated, old-key computers may still sync with one another. Only computers whose message has synced to the creator can be listed. Rotation cannot erase messages or secrets already copied to another computer. Older groups created before owner keys were added must be recreated to use these controls. Never post invite codes publicly. If your firewall asks, allow UDP port 39572 (finding computers) and TCP port 8000 (syncing) on your private network only. This feature does not use the public internet, store messages in CNNbuddy’s cloud, or share training power.
+For repeat sharing, enter the trusted peer address, turn on **automatic background sync**, choose an interval (1 minute to 24 hours), and save. This syncs messages and files only with that address; it does not discover or add peers. It works only while the local CNNbuddy backend and peer are both running/reachable. In the desktop app, use the tray menu's **Keep running in tray after closing the window** option to explicitly allow closed-window background operation, then close the window. Choose **Quit CNNbuddy** in the tray menu to stop the backend and syncing. A standalone web app/browser does not keep syncing after its backend is stopped. Automatic sync has not yet been validated on separate real computers.
 
-## 8. Where to go next
+**Safety and limits:** group state uses authenticated encryption at rest with a Windows user-protected key or an owner-only key file on other systems; messages/files are also encrypted in transit. Computer addresses and approximate traffic size remain visible. The group creator can remove a known message author or replace the invite. Either action rotates the shared key; every computer you keep must enter the new invite before syncing with the updated group. Copied messages cannot be recalled. Never post invite codes publicly. If your firewall asks, allow UDP port 39572 (finding computers) and TCP port 8000 (syncing) on your private network only. This is a small direct-peer feature—not a hosted chat service, relay, offline delivery, or shared training-power network. See [LAN_GROUP_SECURITY.md](./LAN_GROUP_SECURITY.md) for the full limits.
+
+## 8. Beginner-friendly AI choices
+
+You do not need to train a model to use AI. CNNbuddy's **My Agent** can connect to an existing provider such as OpenAI/ChatGPT (you supply your own provider key; their service may charge) or to a local Ollama model if you install and run Ollama. An online provider sends your prompt, and any enabled knowledge-pack excerpts, to that provider. A local model can keep prompts on this computer when Ollama is actually running locally, but may be slower or give weaker answers.
+
+A simple way to choose:
+- **Older/lower-memory computer:** start with a small quantized local model or a hosted model; do not download a model until you check its size and provider privacy/cost.
+- **More memory and a capable GPU:** larger local models may fit and respond faster. Exact fit depends on model size, quantization, context length, operating system, and free memory; CNNbuddy does not automatically benchmark or guarantee fit.
+- **Classification / “which option should I choose?” tasks:** a small decision-tree or other focused model can be cheaper and easier to explain than a chat LLM. CNNbuddy does not yet provide a no-code decision-model builder or a model router that automatically chooses between AI systems.
+- **Learning how an AI learns:** CNNbuddy can train bounded small image models. General table, text, audio, local-LLM management, and training a language model from scratch are planned—not current capabilities. Existing-model use is different from training from scratch.
+
+Use only data you are allowed to share. The knowledge-pack switch is optional, and My Agent's current document matching is basic word matching, not a guarantee of correct answers.
+
+## 9. Where to go next
 
 - What the app can't do → [WHATS_MISSING.md](./WHATS_MISSING.md)
 - Everything it *can* do → [WHAT_IT_CAN_DO.md](./WHAT_IT_CAN_DO.md)

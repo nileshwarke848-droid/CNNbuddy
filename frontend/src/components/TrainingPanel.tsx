@@ -109,7 +109,8 @@ export default function TrainingPanel({ layers, settings, onChange, training, on
 
       <label>Dataset
         <select value={settings.dataset} onChange={(e) => set('dataset', e.target.value)}>
-          <optgroup label="Built-in (one click)">
+          <option value="">Choose a dataset… (nothing selected by default)</option>
+          <optgroup label="Optional built-in examples (download when selected)">
             {builtin.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
           </optgroup>
           {custom.length > 0 && (
@@ -120,6 +121,7 @@ export default function TrainingPanel({ layers, settings, onChange, training, on
         </select>
       </label>
 
+      <p className="hint">CNNbuddy starts with no dataset or pre-trained AI. Choose an optional built-in example, or explicitly pick your own files below. Your selected files are copied into CNNbuddy’s local app storage on this PC; training reads examples in batches (CSV files are indexed and fetched by row). CNNbuddy does not keep watching the original drive folder.</p>
       <CustomDatasets
         datasets={datasets}
         selected={settings.dataset}
@@ -158,16 +160,25 @@ export default function TrainingPanel({ layers, settings, onChange, training, on
 
       <div className="grid2">
         <label>Epochs
-          <input type="number" min={1} value={settings.epochs} onChange={(e) => set('epochs', Number(e.target.value))} />
+          <input type="number" min={1} max={100} value={settings.epochs} onChange={(e) => set('epochs', Math.min(100, Math.max(1, Number(e.target.value) || 1)))} />
           <small>Times to go through data</small>
         </label>
         <label>Batch size
-          <input type="number" min={1} value={settings.batchSize} onChange={(e) => set('batchSize', Number(e.target.value))} />
-          <small>Images at once</small>
+          <input type="number" min={1} max={128} value={settings.batchSize} onChange={(e) => set('batchSize', Math.min(128, Math.max(1, Number(e.target.value) || 1)))} />
+          <small>Images at once (max 128)</small>
         </label>
         <label>Learning rate
           <input type="number" step="0.0001" min={0} value={settings.learningRate} onChange={(e) => set('learningRate', Number(e.target.value))} />
           <small>How fast it learns</small>
+        </label>
+        <label title="Limits how many CPU cores the training process uses. This is a workload limit, not a guarantee about temperature or hardware.">
+          CPU threads
+          <select value={settings.cpuThreads ?? 2} onChange={(e) => set('cpuThreads', Number(e.target.value))}>
+            <option value={1}>1 — lightest</option>
+            <option value={2}>2 — balanced</option>
+            <option value={4}>4 — faster, more CPU</option>
+          </select>
+          <small>Training workload limit</small>
         </label>
         <label>Optimizer
           <select value={settings.optimizer} onChange={(e) => set('optimizer', e.target.value)}>
