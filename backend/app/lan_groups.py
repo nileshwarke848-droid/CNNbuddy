@@ -41,6 +41,7 @@ DATA_PATH = data_path("lan_groups.json")
 MAX_GROUPS = 20
 MAX_GROUP_PEERS = 30
 MAX_AUTO_SYNC_PEERS = 10
+AUTO_SYNC_BUDGET_SECONDS = 25.0
 MIN_AUTO_SYNC_INTERVAL_SECONDS = 60
 MAX_AUTO_SYNC_INTERVAL_SECONDS = 86_400
 MAX_ACTIONS_PER_MINUTE = 30
@@ -385,12 +386,23 @@ class LanGroupStore:
             "enabled": bool(group.get("auto_sync_enabled", False)),
             "peerUrls": peers,
             "intervalSeconds": int(group.get("auto_sync_interval_seconds", 300)),
+            "maxPeers": MAX_AUTO_SYNC_PEERS,
             "lastAttempt": latest.get("lastAttempt"),
             "lastSuccess": latest.get("lastSuccess"),
             "lastError": latest.get("lastError", ""),
             "newMessages": latest.get("newMessages", 0),
             "filesSent": latest.get("filesSent", 0),
             "filesReceived": latest.get("filesReceived", 0),
+            # Per-peer detail so one unreachable computer does not hide the others' results.
+            "peers": [{
+                "url": peer,
+                "lastAttempt": state.get("lastAttempt"),
+                "lastSuccess": state.get("lastSuccess"),
+                "lastError": state.get("lastError", ""),
+                "newMessages": int(state.get("newMessages", 0) or 0),
+                "filesSent": int(state.get("filesSent", 0) or 0),
+                "filesReceived": int(state.get("filesReceived", 0) or 0),
+            } for peer, state in zip(peers, states)],
         }
 
     def configure_auto_sync(self, group_id: str, enabled: bool, peer_urls: list[str], interval_seconds: int = 300) -> dict[str, Any]:
@@ -412,28 +424,54 @@ class LanGroupStore:
             group["auto_sync_enabled"] = enabled
             group["auto_sync_peers"] = validated
             group["auto_sync_interval_seconds"] = interval_seconds
+            # Forget run history for addresses that are no longer trusted, so a re-added peer starts clean.
+            for stale in [key for key in self._auto_sync_runtime if key[0] == group["id"] and key[1] not in validated]:
+                del self._auto_sync_runtime[stale]
             self._save()
             return self._auto_sync_summary(group_id, group)
 
-    def run_auto_sync_once(self, now: float | None = None) -> int:
+    def _next_due_auto_sync(self, now: float) -> tuple[str, str] | None:
+        """Claim the single most overdue sync job and stamp it.
+
+        Claiming one job at a time means a slow or unreachable computer cannot make
+        the whole batch look attempted, so jobs that never started stay due next pass.
+        """
+        with self._lock:
+            oldest: tuple[float, str, str] | None = None
+            for group_id, group in self._groups.items():
+                if not group.get("auto_sync_enabled"):
+                    continue
+                interval = int(group.get("auto_sync_interval_seconds", 300))
+                for peer_url in group.get("auto_sync_peers", [])[:MAX_AUTO_SYNC_PEERS]:
+                    state = self._auto_sync_runtime.setdefault((group_id, peer_url), {})
+                    last_attempt = float(state.get("lastAttempt", 0))
+                    if now - last_attempt < interval:
+                        continue
+                    if oldest is None or last_attempt < oldest[0]:
+                        oldest = (last_attempt, group_id, peer_url)
+            if oldest is None:
+                return None
+            _, group_id, peer_url = oldest
+            self._auto_sync_runtime[(group_id, peer_url)].update({"lastAttempt": now, "lastError": ""})
+            return group_id, peer_url
+
+    def run_auto_sync_once(self, now: float | None = None, budget_seconds: float = AUTO_SYNC_BUDGET_SECONDS) -> int:
         """Run due opt-in direct peer sync jobs. The local background worker never discovers peers or accepts new ones."""
         if not self._auto_sync_run_lock.acquire(blocking=False):
             return 0
         now = time.time() if now is None else now
-        due: list[tuple[str, str]] = []
+        deadline = time.monotonic() + max(0.0, float(budget_seconds))
+        completed = 0
+        attempts = 0
         try:
-            with self._lock:
-                for group_id, group in self._groups.items():
-                    if not group.get("auto_sync_enabled"):
-                        continue
-                    interval = int(group.get("auto_sync_interval_seconds", 300))
-                    for peer_url in group.get("auto_sync_peers", [])[:MAX_AUTO_SYNC_PEERS]:
-                        state = self._auto_sync_runtime.setdefault((group_id, peer_url), {})
-                        if now - float(state.get("lastAttempt", 0)) >= interval:
-                            state.update({"lastAttempt": now, "lastError": ""})
-                            due.append((group_id, peer_url))
-            completed = 0
-            for group_id, peer_url in due:
+            # The first job always runs; later ones only while this pass stays inside its time budget,
+            # so one unreachable computer cannot delay local history cleanup for hours.
+            while attempts == 0 or time.monotonic() < deadline:
+                job = self._next_due_auto_sync(now)
+                if job is None:
+                    break
+                attempts += 1
+                group_id, peer_url = job
                 try:
                     with self._lock:
                         group = self._groups.get(group_id)
@@ -448,16 +486,19 @@ class LanGroupStore:
                         continue
                     file_result = FILE_STORE.sync_with_peer(self, group_id, peer_url)
                     with self._lock:
-                        state = self._auto_sync_runtime[(group_id, peer_url)]
-                        state.update({"lastSuccess": time.time(), "lastError": "",
-                                      "newMessages": int(message_result.get("received", 0)),
-                                      "filesSent": int(file_result.get("filesSent", 0)),
-                                      "filesReceived": int(file_result.get("filesReceived", 0))})
+                        # The peer may have been unsaved while this run was in flight; then there is nothing to record.
+                        state = self._auto_sync_runtime.get((group_id, peer_url))
+                        if state is not None:
+                            state.update({"lastSuccess": time.time(), "lastError": "",
+                                          "newMessages": int(message_result.get("received", 0)),
+                                          "filesSent": int(file_result.get("filesSent", 0)),
+                                          "filesReceived": int(file_result.get("filesReceived", 0))})
                     completed += 1
                 except Exception as exc:
                     with self._lock:
-                        state = self._auto_sync_runtime[(group_id, peer_url)]
-                        state["lastError"] = str(exc)[:240]
+                        state = self._auto_sync_runtime.get((group_id, peer_url))
+                        if state is not None:
+                            state["lastError"] = str(exc)[:240]
             return completed
         finally:
             self._auto_sync_run_lock.release()

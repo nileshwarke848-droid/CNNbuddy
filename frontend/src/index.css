@@ -1139,3 +1139,100 @@ a.weights-btn { text-decoration: none; display: inline-flex; align-items: center
 .local-vault-empty, .local-vault-footnote { color: var(--ink-3); font-size: 12px; line-height: 1.6; }
 .local-vault-footnote { margin: 14px 4px; }
 @media (max-width: 760px) { .local-vault-page { padding: 18px 12px; } .local-vault-card { padding: 17px; } .local-vault-save, .local-vault-item { align-items: stretch; flex-direction: column; } .local-vault-item-actions { justify-content: flex-start; } }
+
+/* ---------- Home computer groups (LAN) ----------
+   This screen previously used class names with no styles at all, so it rendered
+   as an unstyled stack. These rules match the Warm Studio tokens used elsewhere. */
+.lan-groups { max-width: 1180px; }
+.lan-groups .panel { border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; background: var(--card-warm); box-shadow: var(--shadow-sm); }
+.lan-groups .panel h2 { margin: 0 0 7px; font-size: 16px; }
+.lan-groups .panel h3 { margin: 14px 0 6px; font-size: 13.5px; letter-spacing: .01em; }
+.lan-groups .hint { margin: 6px 0 10px; }
+.lan-groups textarea { display: block; width: 100%; min-width: 0; margin-top: 5px; padding: 10px 11px; border: 1px solid var(--line); border-radius: 10px; background: #fff; color: var(--ink); font: inherit; resize: vertical; overflow-wrap: anywhere; }
+.lan-groups textarea:focus { border-color: var(--clay); box-shadow: var(--ring); outline: none; }
+.lan-groups pre { overflow-wrap: anywhere; white-space: pre-wrap; background: var(--cream); border: 1px solid var(--line); border-radius: 9px; padding: 10px 12px; font: 12px var(--mono); margin: 6px 0 12px; }
+.lan-groups small { display: block; color: var(--ink-3); font-size: 11.5px; line-height: 1.55; margin-top: 6px; overflow-wrap: anywhere; }
+.lan-groups .home-cta:disabled { opacity: .55; cursor: not-allowed; }
+.lan-groups .home-cta.danger { color: #a52f23; border-color: #dfaaa2; }
+
+.lan-safety { margin-bottom: 16px; background: var(--amber-bg); border-color: #ead9a0; }
+.lan-safety strong { font-size: 13px; }
+.lan-safety p { margin: 5px 0 0; color: var(--ink-2); font-size: 12.5px; line-height: 1.6; }
+.lan-enable { margin-bottom: 16px; }
+
+.lan-columns { display: grid; grid-template-columns: minmax(0, 340px) minmax(0, 1fr); gap: 16px; align-items: start; }
+.lan-left { display: grid; gap: 14px; min-width: 0; }
+.lan-chat { min-width: 0; }
+.lan-chat-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.lan-groups .lan-chat-head h2 { margin: 0; }
+.lan-chat-head .home-cta { margin: 0; flex: 0 0 auto; }
+.lan-groups .lan-alert-note { display: block; margin-top: 2px; }
+.lan-alert-hint { margin-top: 10px; }
+
+.lan-form-row { display: flex; gap: 8px; align-items: center; margin-top: 5px; }
+.lan-form-row input { flex: 1 1 auto; min-width: 0; margin-top: 0; }
+.lan-form-row .home-cta { flex: 0 0 auto; margin: 0; }
+
+.lan-group-choice { display: flex; align-items: center; gap: 8px; width: 100%; margin: 7px 0; padding: 10px 11px; text-align: left; border: 1px solid var(--line); border-radius: 10px; background: #fff; font: inherit; color: var(--ink); cursor: pointer; }
+.lan-group-choice:hover { border-color: #d9cdb2; box-shadow: var(--shadow-sm); }
+.lan-group-choice.active { border-color: var(--clay); background: var(--clay-soft); }
+.lan-group-choice strong { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; }
+.lan-group-choice span { flex: 0 0 auto; color: var(--ink-3); font-size: 11.5px; }
+.lan-unread-pill { flex: 0 0 auto; font-style: normal; font-size: 10.5px; font-weight: 700; letter-spacing: .04em; color: #FFF6EE; background: var(--clay); border-radius: 999px; padding: 2px 8px; }
+
+.lan-unread-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 10px 0; padding: 9px 11px; border: 1px solid #ead9a0; border-radius: 10px; background: var(--amber-bg); color: var(--amber); font-size: 12.5px; }
+.lan-unread-banner .home-cta { margin: 0; }
+
+.lan-sync-box { margin: 14px 0; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+.lan-sync-box > label { margin: 12px 0 4px; }
+.lan-sync-box > .home-cta { margin-top: 8px; }
+.lan-member-tools .home-cta { margin-top: 8px; }
+.lan-member-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 8px 0; padding: 9px 10px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--card-warm); font-size: 12.5px; overflow-wrap: anywhere; }
+.lan-member-row .home-cta { margin: 0; flex: 0 0 auto; }
+.lan-code-wrap { margin-top: 12px; }
+.lan-code-wrap textarea { font: 11.5px var(--mono); }
+.lan-find { display: block; width: 100%; }
+
+.lan-peer-choice { display: flex; align-items: center; gap: 8px; margin: 7px 0; }
+.lan-peer-pick { flex: 1 1 auto; min-width: 0; display: grid; gap: 2px; padding: 9px 10px; text-align: left; border: 1px solid var(--line); border-radius: 10px; background: #fff; font: inherit; color: var(--ink); cursor: pointer; }
+.lan-peer-pick:hover { border-color: #d9cdb2; }
+.lan-peer-pick strong { font-size: 12.5px; }
+.lan-peer-pick span { color: var(--ink-3); font-size: 11.5px; overflow-wrap: anywhere; }
+.lan-peer-choice .home-cta { margin: 0; flex: 0 0 auto; }
+
+.lan-auto-sync { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--line); }
+.lan-peer-list { display: grid; gap: 7px; margin: 8px 0 10px; }
+.lan-saved-peer { display: grid; gap: 4px; padding: 9px 10px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--card-warm); }
+.lan-saved-url { font: 12px var(--mono); color: var(--ink); overflow-wrap: anywhere; }
+.lan-saved-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.lan-saved-actions .home-cta { margin: 0; min-height: 32px; padding: 5px 10px; font-size: 12px; }
+.lan-groups small.lan-peer-ok { color: var(--green); margin-top: 2px; }
+.lan-groups small.lan-peer-error { color: #9b3429; margin-top: 2px; }
+.lan-groups small.lan-empty { color: var(--ink-3); }
+.lan-groups small.lan-unsaved { color: var(--amber); font-weight: 600; }
+.lan-check { display: flex !important; align-items: flex-start; gap: 8px; margin: 12px 0 4px !important; font-weight: 500 !important; line-height: 1.45; }
+.lan-check input[type="checkbox"] { flex: 0 0 auto; width: auto; margin: 2px 0 0; accent-color: var(--clay); }
+
+.lan-file-picker { margin-bottom: 10px; }
+.lan-risk { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 700; font-style: normal; letter-spacing: .03em; vertical-align: 1px; }
+.lan-risk.runnable { background: var(--red-bg); color: var(--red); }
+.lan-risk.container { background: var(--amber-bg); color: var(--amber); }
+
+.lan-search { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 16px 0 8px; }
+.lan-search input { flex: 1 1 220px; min-width: 0; margin: 0; }
+.lan-search .home-cta { margin: 0; flex: 0 0 auto; }
+.lan-groups .lan-search small { flex: 1 0 100%; margin-top: 0; }
+
+.lan-messages { display: grid; gap: 8px; max-height: 420px; overflow-y: auto; margin: 8px 0 12px; padding: 4px 2px; }
+.lan-message { padding: 9px 11px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+.lan-message.mine { background: var(--clay-soft); border-color: #e6cdb8; }
+.lan-groups .lan-message small { display: block; margin: 0 0 3px; color: var(--ink-3); font-size: 11px; }
+.lan-message p { font-size: 13.5px; line-height: 1.55; color: var(--ink); overflow-wrap: anywhere; white-space: pre-wrap; }
+
+.lan-compose { display: flex; gap: 8px; align-items: flex-end; }
+.lan-compose textarea { flex: 1 1 auto; min-width: 0; margin: 0; }
+.lan-compose .home-cta { flex: 0 0 auto; margin: 0; }
+
+.lan-notice { position: sticky; bottom: 12px; z-index: 2; margin-top: 14px; padding: 11px 13px; border: 1px solid #b8d6be; border-radius: 10px; background: var(--green-bg); color: var(--green); font-size: 12.5px; line-height: 1.55; overflow-wrap: anywhere; }
+
+@media (max-width: 900px) { .lan-columns { grid-template-columns: 1fr; } }
