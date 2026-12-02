@@ -32,7 +32,7 @@ def test_onnx_export_config_normalizes_and_bounds_layers():
     assert config["layers"][0]["params"]["filters"] == 8
     with pytest.raises(ValueError, match="Flatten"):
         export.validate_onnx_config(FLAT_THEN_CONV, "mnist")
-    with pytest.raises(ValueError, match="CSV"):
+    with pytest.raises(ValueError, match="spreadsheet"):   # exports still refuse csv: datasets
         export.validate_onnx_config(STARTER, "csv:my_data")
 
 
@@ -100,9 +100,12 @@ def test_conv_after_flatten_refused(fn):
 
 @pytest.mark.parametrize("fn", [export.export_pytorch_code, export.export_keras_code])
 def test_csv_dataset_refused(fn):
+    """Code export is picture-only. A spreadsheet model does train from the canvas
+    now, so the refusal must say the export is missing — not that the canvas is ignored."""
     with pytest.raises(ValueError) as ei:
         fn(STARTER, "csv:my_data")
-    assert "CSV" in str(ei.value)
+    assert "spreadsheet" in str(ei.value)
+    assert "ignores the canvas" not in str(ei.value)
 
 
 def test_keras_unknown_gate_refused():

@@ -12,6 +12,7 @@ import torch
 from torchvision import datasets, transforms
 
 from .paths import DATA_DIR, data_path
+from . import tables as table_specs
 
 CUSTOM_ROOT = data_path("custom")
 CSV_ROOT = data_path("csv")
@@ -26,11 +27,17 @@ def _loader_kwargs():
     return {"num_workers": _NUM_WORKERS, "pin_memory": _PIN}
 
 
-class _CsvRowsDataset(Dataset):
-    """Read and normalize individual CSV rows only when a DataLoader requests a batch."""
-    def __init__(self, path, offsets, labels, means, stds):
-        self.path, self.offsets, self.labels = path, offsets, labels
-        self.means, self.stds = means, stds
+class _TableRowsDataset(Dataset):
+    """Read and encode individual spreadsheet rows only when a batch is asked for.
+
+    Encoding comes from backend/app/tables.py — the very same recipe used at
+    prediction time, so a row is turned into numbers identically in both places.
+    """
+
+    def __init__(self, path, offsets, spec):
+        self.path, self.offsets, self.spec = path, offsets, spec
+        self.label_index = int(spec["labelColumn"]["index"])
+        self.regression = spec.get("task") == "number"
         self._handle = None
 
     def __len__(self):
@@ -40,9 +47,16 @@ class _CsvRowsDataset(Dataset):
         if self._handle is None or self._handle.closed:
             self._handle = open(self.path, "rb")
         self._handle.seek(self.offsets[index])
-        row = next(csv.reader([self._handle.readline().decode("utf-8", errors="ignore")]))
-        values = [(float(value) - self.means[i]) / self.stds[i] for i, value in enumerate(row[:-1])]
-        return torch.tensor(values, dtype=torch.float32), torch.tensor(self.labels[index], dtype=torch.long)
+        raw = self._handle.readline().decode("utf-8", errors="replace").rstrip("\r\n")
+        row = next(csv.reader([raw]))
+        features, _missing, _unknown = table_specs.encode_row(row, self.spec)
+        target = table_specs.label_target(row[self.label_index], self.spec)
+        if target is None:                       # filtered out when the recipe was built
+            target = 0.0
+        x = torch.tensor(features, dtype=torch.float32)
+        if self.regression:
+            return x, torch.tensor([float(target)], dtype=torch.float32)
+        return x, torch.tensor(int(target), dtype=torch.long)
 
     def __del__(self):
         handle = getattr(self, "_handle", None)
@@ -167,70 +181,33 @@ def get_custom(name: str, batch_size: int = 32, augment: bool = False):
             len(full_test.classes), 3, 64)
 
 
-def get_csv(name: str, batch_size: int = 64):
-    """Create lazy CSV datasets: only offsets/labels are indexed; features load per batch."""
+def get_table(name: str, spec: dict, batch_size: int = 64):
+    """DataLoaders for a table (spreadsheet) model.
+
+    The train/held-back split and every scaling number live in `spec`, which is
+    the recipe built by backend/app/tables.py and saved beside the weights, so a
+    later prediction run encodes new rows exactly the same way.
+
+    Returns (train_loader, test_loader, task, in_features, outputs).
+    """
     path = os.path.join(CSV_ROOT, f"{name}.csv")
     if not os.path.isfile(path):
         raise ValueError(f"CSV dataset '{name}' not found.")
-    with open(path, "rb") as f:
-        header_line = f.readline().decode("utf-8", errors="ignore")
-        header = next(csv.reader([header_line]), [])
-        n_cols = len(header)
-        if n_cols < 2:
-            raise ValueError("CSV needs a header row, at least one feature column, and a label column.")
-        offsets, labels, label_map = [], [], {}
-        while True:
-            offset = f.tell()
-            raw = f.readline()
-            if not raw:
-                break
-            try:
-                row = next(csv.reader([raw.decode("utf-8", errors="ignore")]))
-                if len(row) != n_cols:
-                    continue
-                [float(value) for value in row[:-1]]
-            except (ValueError, csv.Error, StopIteration):
-                continue
-            label = row[-1].strip()
-            if label not in label_map:
-                label_map[label] = len(label_map)
-            offsets.append(offset)
-            labels.append(label_map[label])
-
-    if len(offsets) < 2:
-        raise ValueError("CSV has no usable numeric rows (each row must fit on one line).");
-    if len(label_map) < 2:
-        raise ValueError("CSV label column has fewer than 2 classes.")
-
-    indices = list(range(len(offsets)))
-    random.Random(42).shuffle(indices)
-    n_test = max(1, int(0.2 * len(indices)))
-    test_idx, train_idx = indices[:n_test], indices[n_test:]
-
-    # Two passes over training rows for stable normalization; never use test rows.
-    n_feat = n_cols - 1
-    sums = [0.0] * n_feat
-    with open(path, "rb") as f:
-        for index in train_idx:
-            f.seek(offsets[index])
-            row = next(csv.reader([f.readline().decode("utf-8", errors="ignore")]))
-            for j, value in enumerate(row[:-1]):
-                sums[j] += float(value)
-    feat_mean = [value / len(train_idx) for value in sums]
-    variances = [0.0] * n_feat
-    with open(path, "rb") as f:
-        for index in train_idx:
-            f.seek(offsets[index])
-            row = next(csv.reader([f.readline().decode("utf-8", errors="ignore")]))
-            for j, value in enumerate(row[:-1]):
-                variances[j] += (float(value) - feat_mean[j]) ** 2
-    feat_std = [(variance / len(train_idx)) ** 0.5 or 1.0 for variance in variances]
-
-    train_set = _CsvRowsDataset(path, [offsets[i] for i in train_idx], [labels[i] for i in train_idx], feat_mean, feat_std)
-    test_set = _CsvRowsDataset(path, [offsets[i] for i in test_idx], [labels[i] for i in test_idx], feat_mean, feat_std)
+    train_offsets = list(spec.get("trainOffsets") or [])
+    test_offsets = list(spec.get("testOffsets") or [])
+    if not train_offsets:
+        raise ValueError("That spreadsheet has no usable training rows left.")
+    if not test_offsets:
+        raise ValueError("That spreadsheet has no rows left to check the score on — add more rows (20+ is sensible).")
+    in_features = int(spec.get("featureCount") or 0)
+    if in_features < 1:
+        raise ValueError("No column in that spreadsheet could be turned into numbers.")
+    outputs = 1 if spec.get("task") == "number" else max(2, len(spec.get("labels") or []))
+    train_set = _TableRowsDataset(path, train_offsets, spec)
+    test_set = _TableRowsDataset(path, test_offsets, spec)
     return (DataLoader(train_set, batch_size=batch_size, shuffle=True, **_loader_kwargs()),
             DataLoader(test_set, batch_size=batch_size, **_loader_kwargs()),
-            len(label_map), n_cols - 1, n_cols - 1)
+            str(spec.get("task") or "category"), in_features, outputs)
 
 
 _NUM_CACHE: dict = {}
@@ -350,50 +327,73 @@ def _image_health(name: str) -> dict:
 
 
 def _csv_health(name: str) -> dict:
+    """Plain-English report for a spreadsheet dataset.
+
+    Uses the very same recipe builder that training uses, so what this report
+    says is what will actually happen: which columns become numbers, which are
+    ignored and why, and whether the answer column is a category or a number.
+    """
     path = os.path.join(CSV_ROOT, f"{name}.csv")
-    warnings, tips = [], []
     if not os.path.isfile(path):
         return {"dataset": f"csv:{name}", "kind": "csv", "ok": False,
-                "summary": f"CSV '{name}' not found.", "warnings": ["missing file"], "tips": []}
-    with open(path, newline="", encoding="utf-8", errors="ignore") as f:
-        rows = list(csv.reader(f))
-    if len(rows) < 3:
+                "summary": f"CSV '{name}' not found.", "warnings": ["missing file"], "tips": [], "classes": []}
+    try:
+        spec = table_specs.build_spec(path, max_rows=20_000)
+    except table_specs.TableError as exc:
         return {"dataset": f"csv:{name}", "kind": "csv", "ok": False,
-                "summary": "Needs a header row and at least 2 data rows.", "warnings": ["too few rows"], "tips": []}
-    header, data = rows[0], rows[1:]
-    n_cols = len(header)
-    usable = 0
-    bad = 0
-    for r in data:
-        if len(r) != n_cols:
-            bad += 1
-            continue
-        try:
-            [float(v) for v in r[:-1]]
-            usable += 1
-        except ValueError:
-            bad += 1
-    labels = {r[-1].strip() for r in data if r}
-    counts = {}
-    for r in data:
-        if r:
-            counts[r[-1].strip()] = counts.get(r[-1].strip(), 0) + 1
-    if usable < 50:
-        warnings.append(f"Only {usable} numeric rows — validation will be noisy. 200+ rows trains much more reliably.")
-    if bad:
-        warnings.append(f"{bad} row(s) skipped (wrong width or non-numeric features).")
-    if len(labels) < 2:
-        warnings.append("Label column has fewer than 2 classes.")
-    elif len(labels) > 20:
-        tips.append(f"{len(labels)} classes — CSV mode trains a compact MLP; that many classes may be hard without more rows.")
-    if counts:
-        lo, hi = min(counts.values()), max(counts.values())
+                "summary": str(exc), "warnings": [str(exc)], "tips": [], "classes": []}
+
+    rows = spec["rows"]
+    kept = [c for c in spec["columns"] if c["kind"] != "skipped"]
+    skipped = [c for c in spec["columns"] if c["kind"] == "skipped"]
+    warnings, tips = [], []
+
+    if rows["train"] < 50:
+        warnings.append(f"Only {rows['train']} training rows — the score will be noisy. 200+ rows trains much more reliably.")
+    if rows["skippedWidth"]:
+        warnings.append(f"{rows['skippedWidth']} row(s) will be skipped because they do not match the header's column count "
+                        "(a cell containing a line break does this).")
+    if rows["unusableLabel"]:
+        warnings.append(f"{rows['unusableLabel']} row(s) have an unusable answer in '{spec['labelColumn']['name']}' and will be ignored.")
+    if rows["truncatedRows"]:
+        tips.append(f"This report read the first {rows['rowLimit']:,} rows; training reads up to {table_specs.MAX_ROWS:,}.")
+    for col in skipped[:5]:
+        warnings.append(f"Column '{col['name']}' will be ignored — {col.get('reason') or 'not usable'}.")
+    if len(skipped) > 5:
+        tips.append(f"…and {len(skipped) - 5} more column(s) will be ignored.")
+
+    counts = spec.get("labelCounts") or {}
+    classes = [{"name": label, "count": int(counts.get(label, 0))} for label in spec["labels"]]
+    if classes:
+        lo, hi = min(c["count"] for c in classes), max(c["count"] for c in classes)
         if hi > 0 and lo / hi < 0.5:
-            warnings.append("Class imbalance detected — some labels appear much less often. Accuracy will be skewed.")
+            small = [c["name"] for c in classes if c["count"] == lo]
+            warnings.append(f"Answer imbalance: '{', '.join(small[:3])}' appears {lo} time(s) vs {hi} for the commonest answer. "
+                            "The model will favor the common answers.")
+        if len(classes) > 20:
+            tips.append(f"{len(classes)} different answers from {rows['train']} rows — that many answers needs a lot of rows to learn well.")
+    if spec["task"] == "number":
+        stats = spec.get("labelStats") or {}
+        summary = (f"{rows['usable']} usable rows · estimating the number in '{spec['labelColumn']['name']}' "
+                   f"(training values {stats.get('min'):g}…{stats.get('max'):g}) · {spec['featureCount']} input number(s) per row.")
+    else:
+        summary = (f"{rows['usable']} usable rows · {len(spec['labels'])} possible answers for "
+                   f"'{spec['labelColumn']['name']}' · {spec['featureCount']} input number(s) per row.")
+
     return {
-        "dataset": f"csv:{name}", "kind": "csv", "ok": usable >= 2 and len(labels) >= 2 and not warnings,
-        "summary": f"{usable} usable rows · {len(labels)} classes · {n_cols - 1} feature column(s).",
-        "usableRows": usable, "skippedRows": bad, "classes": sorted(labels),
+        "dataset": f"csv:{name}", "kind": "csv",
+        "ok": rows["train"] >= 2 and len(kept) > 0 and not warnings,
+        "summary": summary,
+        "task": spec["task"],
+        "taskWhy": spec["taskWhy"],
+        "labelColumn": spec["labelColumn"]["name"],
+        "featureCount": spec["featureCount"],
+        "columns": [{"name": c["name"], "kind": c["kind"], "reason": c.get("reason", ""),
+                     "width": c.get("width", 0)} for c in spec["columns"]],
+        "notes": spec["notes"],
+        "classes": classes,
+        "usableRows": rows["usable"], "skippedRows": rows["skippedWidth"],
+        "trainRows": rows["train"], "testRows": rows["test"],
         "warnings": warnings, "tips": tips,
     }
 

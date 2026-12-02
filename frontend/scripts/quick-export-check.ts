@@ -56,8 +56,10 @@ assert(generatePythonCode(bnAfterFlatten as any, 'mnist').includes('nn.BatchNorm
 
 refuses(() => generatePythonCode(resblockModel as any, 'mnist'), 'Residual')
 refuses(() => generateKerasCode(resblockModel as any, 'mnist'), 'Residual')
-refuses(() => generatePythonCode(starter as any, 'csv:data'), 'CSV')
-refuses(() => generateKerasCode(starter as any, 'csv:data'), 'CSV')
+// Spreadsheet models DO train from the canvas now — the refusal is about code
+// export not covering them yet, so the message must say "spreadsheet".
+refuses(() => generatePythonCode(starter as any, 'csv:data'), 'spreadsheet')
+refuses(() => generateKerasCode(starter as any, 'csv:data'), 'spreadsheet')
 refuses(() => generatePythonCode(flatThenConv as any, 'mnist'), 'Flatten')
 refuses(() => generateKerasCode(flatThenConv as any, 'mnist'), 'Flatten')
 

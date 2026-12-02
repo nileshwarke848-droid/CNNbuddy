@@ -22,8 +22,9 @@ from app.datasets import dataset_health, list_custom, list_csv, safe_slug, safe_
 from app.export import export_pytorch_code, export_keras_code, export_onnx_model, KerasUnsupportedError
 from app.content import GUIDE, FAQ, ABOUT
 from app.shapes import simulate_shapes, dataset_meta
-from app.model import build_model
-from app.model_limits import estimate_model_parameters
+from app.model import build_model, build_table_model
+from app.model_limits import estimate_model_parameters, plan_table_model
+from app import tables as table_specs
 from app.rl.runner import RUNNER, LATEST as RL_LATEST
 from app.rl.desktop_bridge import probe as desktop_probe
 from app.lan_groups import MAX_REQUEST_BYTES, STORE as LAN_GROUPS, is_local_browser_request
@@ -380,7 +381,7 @@ def train(req: TrainRequest):
 @app.post("/api/export")
 def export(req: ExportRequest, request: Request):
     if str(req.dataset).lower().startswith("csv:"):
-        raise HTTPException(400, "CSV training ignores the canvas and builds a built-in MLP — there is no CNN to export. Export applies to image datasets (mnist / fashion / cifar10 / custom folders).")
+        raise HTTPException(400, "Code export covers picture models only so far — a spreadsheet model does train from your canvas blocks, but there is no export for it yet. Use an image dataset (mnist / fashion / cifar10 / your own image folder).")
     try:
         if req.kind == "keras":
             return {"filename": "model_keras.py", "code": export_keras_code(req.layers, req.dataset)}
@@ -418,7 +419,7 @@ def check_model(req: CheckRequest):
     Returns {ok, params?, outputShape?, error?} — always 200, the error is data."""
     ds = (req.dataset or "mnist").lower()
     if ds.startswith("csv:"):
-        return {"ok": False, "error": "CSV training ignores the canvas and builds a built-in MLP — there is no canvas model to check."}
+        return _check_table_model(req, ds.split(":", 1)[1])
     try:
         import torch
         if not any(layer.get("type") not in {"start", "end", "note"} for layer in req.layers):
@@ -662,6 +663,101 @@ async def gradcam_endpoint(layers: str = Form(...), dataset: str = Form("mnist")
     if "error" in result:
         raise HTTPException(400, result["error"])
     return result
+
+
+def _table_spec_for(name: str) -> dict:
+    """Read a spreadsheet and work out how it would be learned from.
+
+    Used by the pre-flight check and the Train panel's answer-column picker.
+    Raises HTTPException with a sentence a beginner can act on.
+    """
+    try:
+        slug = safe_slug(name)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    path = os.path.join(CSV_ROOT, f"{slug}.csv")
+    if not os.path.isfile(path):
+        raise HTTPException(404, f"Spreadsheet '{slug}' is not on this computer any more — upload it again.")
+    try:
+        return table_specs.build_spec(path, max_rows=20_000)
+    except table_specs.TableError as exc:
+        raise HTTPException(400, f"Spreadsheet problem: {exc}") from exc
+
+
+def _table_outputs(spec: dict) -> int:
+    return 1 if spec.get("task") == "number" else max(2, len(spec.get("labels") or []))
+
+
+def _check_table_model(req: "CheckRequest", name: str) -> dict:
+    """Pre-flight for a spreadsheet model: same idea as the picture check."""
+    spec = _table_spec_for(name)
+    outputs = _table_outputs(spec)
+    features = int(spec.get("featureCount") or 0)
+    try:
+        plan = plan_table_model(req.layers, features, outputs, task=spec.get("task") or "category")
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc), "table": _table_plan_payload(spec, plan=None)}
+    try:
+        import torch
+        model, _ = build_table_model(req.layers, features, outputs, task=spec.get("task") or "category")
+        model.eval()
+        with torch.no_grad():
+            out = model(torch.zeros(2, features))
+        return {"ok": True, "params": plan["parameters"], "outputShape": list(out.shape),
+                "table": _table_plan_payload(spec, plan)}
+    except Exception as exc:                       # noqa: BLE001 — the error is the answer
+        return {"ok": False, "error": str(exc), "table": _table_plan_payload(spec, plan)}
+
+
+def _table_plan_payload(spec: dict, plan: Optional[dict]) -> dict:
+    payload = {
+        "task": spec.get("task"),
+        "taskWhy": spec.get("taskWhy"),
+        "labelColumn": (spec.get("labelColumn") or {}).get("name"),
+        "labels": spec.get("labels") or [],
+        "featureCount": spec.get("featureCount"),
+        "rows": spec.get("rows") or {},
+        "columns": [{"name": c["name"], "kind": c["kind"], "reason": c.get("reason", ""), "width": c.get("width", 0)}
+                    for c in spec.get("columns") or []],
+        "notes": spec.get("notes") or [],
+    }
+    if plan is not None:
+        payload.update({"used": plan["used"], "skipped": plan["skipped"],
+                        "fallback": plan["fallback"], "parameters": plan["parameters"]})
+    return payload
+
+
+@app.get("/api/datasets/csv/{name}/columns")
+def csv_columns(request: Request, name: str):
+    """What CNNbuddy makes of a spreadsheet: which columns it can learn from,
+    which it will ignore and why, and whether the answer is a category or a number."""
+    _require_local_browser(request)
+    spec = _table_spec_for(name)
+    return {"name": safe_slug(name), **_table_plan_payload(spec, None)}
+
+
+@app.get("/api/tables")
+def tables_list(request: Request):
+    """Saved spreadsheet models — the ones 🔎 Use my model can label new rows with."""
+    _require_local_browser(request)
+    return {"tables": table_specs.list_tables(), "limits": {
+        "maxRows": table_specs.MAX_ROWS,
+        "maxFeatures": table_specs.MAX_FEATURES,
+        "maxCategories": table_specs.MAX_CATEGORIES,
+        "maxFileBytes": table_specs.MAX_FILE_BYTES,
+    }}
+
+
+@app.delete("/api/tables/{name}")
+def tables_delete(request: Request, name: str):
+    _require_local_browser(request)
+    try:
+        slug = safe_slug(name)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if not table_specs.delete_table(slug):
+        raise HTTPException(404, f"No saved spreadsheet model called '{slug}'.")
+    return {"deleted": slug}
 
 
 class PredictRunRequest(BaseModel):

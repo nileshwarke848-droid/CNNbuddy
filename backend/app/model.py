@@ -2,7 +2,7 @@
 import torch
 import torch.nn as nn
 
-from .model_limits import estimate_model_parameters
+from .model_limits import estimate_model_parameters, plan_table_model
 
 
 def _activation(kind: str):
@@ -136,6 +136,41 @@ def build_model(layers: list, num_classes: int = 10, in_channels: int = 1, input
 
     model = nn.Sequential(*modules)
     return model
+
+
+def build_table_model(layers: list, in_features: int, outputs: int, task: str = "category"):
+    """Build a spreadsheet (table) model from the user's canvas.
+
+    All the *decisions* — which canvas blocks apply to a row of numbers, in what
+    order, how wide, what gets skipped and why — live in the PyTorch-free
+    ``model_limits.plan_table_model`` so they can be unit-tested anywhere and
+    shared with the pre-flight check. This function only turns that plan into
+    real layers.
+
+    Returns (model, plan).
+    """
+    plan = plan_table_model(layers, in_features, outputs, task=task)
+    modules = []
+    for step in plan["steps"]:
+        op = step.get("op")
+        if op == "linear":
+            modules.append(nn.Linear(int(step["in"]), int(step["out"])))
+        elif op == "dropout":
+            modules.append(nn.Dropout(float(step["rate"])))
+        elif op == "batchnorm":
+            modules.append(nn.BatchNorm1d(int(step["width"])))
+        elif op == "activation":
+            modules.append(_activation(str(step["kind"])))
+        else:
+            raise ValueError(f"Unknown table model step '{op}'")
+    if not modules:
+        raise ValueError("The spreadsheet model plan produced no layers.")
+    model = nn.Sequential(*modules)
+    actual = sum(p.numel() for p in model.parameters())
+    if abs(actual - int(plan["parameters"])) > 8:
+        # The estimate and the real thing must agree, or the pre-flight check lies.
+        raise ValueError(f"Internal mismatch: planned {plan['parameters']:,} parameters but built {actual:,}.")
+    return model, plan
 
 
 def model_summary(model) -> str:

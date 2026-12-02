@@ -159,7 +159,7 @@ def _sim(layers, in_channels, input_size):
 
 def _guard_csv(dataset: str):
     if str(dataset).lower().startswith("csv:"):
-        raise ValueError("CSV training ignores the canvas and builds a built-in MLP — there is no CNN to export. Export applies to image datasets.")
+        raise ValueError("Code export covers picture models only so far — a spreadsheet model does train from your canvas blocks, but there is no export for it yet. Use an image dataset (mnist / fashion / cifar10 / your own image folder).")
 
 
 def _guard_order(layers):

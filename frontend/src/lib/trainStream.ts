@@ -7,6 +7,10 @@ export interface TrainOutcome {
   ok: boolean
   accuracy?: number
   valAccuracy?: number
+  /** Average mistake in the answer column's own units (number-estimating runs). */
+  meanAbsoluteError?: number
+  /** 'mae' when the run estimated a number instead of picking a category. */
+  metric?: 'accuracy' | 'mae'
   epochs?: number
   log: string[]
   error?: string
@@ -30,6 +34,8 @@ export async function trainAndCollect(
   const log: string[] = []
   let accuracy: number | undefined
   let valAccuracy: number | undefined
+  let meanAbsoluteError: number | undefined
+  let metric: 'accuracy' | 'mae' = 'accuracy'
   let sawError: string | undefined
 
   const handleLine = (line: string) => {
@@ -40,11 +46,22 @@ export async function trainAndCollect(
         log.push(data.message)
         onLine?.(data.message)
       } else if (data.type === 'epoch') {
-        valAccuracy = data.point.valAccuracy
-        accuracy = data.point.accuracy
-        onLine?.(`Epoch ${data.point.epoch} — acc ${(data.point.accuracy * 100).toFixed(0)}% · val ${(data.point.valAccuracy * 100).toFixed(0)}%`)
+        if (data.metric === 'mae' || data.point.metric === 'mae') {
+          metric = 'mae'
+          onLine?.(`Epoch ${data.point.epoch} — average error ${data.point.error} (held-back rows ${data.point.valLoss})`)
+        } else {
+          valAccuracy = data.point.valAccuracy
+          accuracy = data.point.accuracy
+          const acc = typeof data.point.accuracy === 'number' ? data.point.accuracy : 0
+          const val = typeof data.point.valAccuracy === 'number' ? data.point.valAccuracy : 0
+          onLine?.(`Epoch ${data.point.epoch} — acc ${(acc * 100).toFixed(0)}% · val ${(val * 100).toFixed(0)}%`)
+        }
       } else if (data.type === 'done') {
         accuracy = data.accuracy
+        if (data.metric === 'mae') {
+          metric = 'mae'
+          meanAbsoluteError = data.meanAbsoluteError
+        }
       } else if (data.type === 'error') {
         sawError = data.message
         log.push(`Error: ${data.message}`)
@@ -63,6 +80,6 @@ export async function trainAndCollect(
   buffer += decoder.decode()
   if (buffer.trim()) handleLine(buffer)
 
-  if (sawError) return { ok: false, log, error: sawError, accuracy, valAccuracy }
-  return { ok: true, accuracy, valAccuracy, epochs: settings.epochs, log }
+  if (sawError) return { ok: false, log, error: sawError, accuracy, valAccuracy, meanAbsoluteError, metric }
+  return { ok: true, accuracy, valAccuracy, meanAbsoluteError, metric, epochs: settings.epochs, log }
 }

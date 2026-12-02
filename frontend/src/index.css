@@ -997,6 +997,21 @@ a.weights-btn { text-decoration: none; display: inline-flex; align-items: center
 .health-classes { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
 .health-chip { font-size: 10.5px; font-family: var(--mono); background: rgba(255,255,255,.65); border: 1px solid rgba(0,0,0,.08); border-radius: 999px; padding: 2px 9px; }
 
+/* ===== Spreadsheet (table) model picker ===== */
+.table-picker { border: 1px solid #E8E0D0; border-radius: 14px; padding: 10px 12px; margin: 8px 0 12px; background: #FCFAF5; }
+.table-picker .grid2 { margin-bottom: 4px; }
+.table-report { border-top: 1px dashed #E2D9C6; margin-top: 8px; padding-top: 8px; }
+.table-report .hint { max-width: none; }
+ul.table-columns { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+ul.table-columns li.tcol { font-size: 11.5px; line-height: 1.5; display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap;
+  padding: 3px 8px; border-radius: 8px; background: rgba(255,255,255,.7); border: 1px solid rgba(0,0,0,.06); }
+ul.table-columns li.tcol .tcol-icon { font-size: 11px; }
+ul.table-columns li.tcol em { font-style: normal; color: #6B5320; font-size: 10.5px; }
+ul.table-columns li.tcol-number strong { color: #1F5B3A; }
+ul.table-columns li.tcol-category strong { color: #4E79A7; }
+ul.table-columns li.tcol-skipped { opacity: .78; }
+ul.table-columns li.tcol-skipped strong { color: #8F887C; text-decoration: line-through; text-decoration-thickness: 1px; }
+
 /* ===== Plain-English verdict ===== */
 .verdict { border-radius: 12px; padding: 11px 13px; font-size: 12.5px; line-height: 1.6; margin-bottom: 10px; }
 .verdict ul { margin: 5px 0 0; padding-left: 16px; }

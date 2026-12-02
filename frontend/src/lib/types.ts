@@ -32,15 +32,24 @@ export interface TrainSettings {
   resume?: boolean    // continue from the saved model.pt instead of starting fresh
   lrSchedule?: 'none' | 'cosine' | 'step'
   cpuThreads?: number
+  /* Spreadsheet (csv:) datasets only: which column holds the answer, and whether
+     that answer is a named group or a number to estimate. 'auto' lets CNNbuddy
+     look at the column and decide, then tell you what it decided. */
+  labelColumn?: string
+  tableTask?: 'auto' | 'category' | 'number'
 }
 
 export interface TrainPoint {
   epoch: number
   loss: number
+  /* accuracy is 0/absent for number-estimating (regression) runs — those report
+     `error` and `valLoss`, which are average mistakes in the column's own units. */
   accuracy: number
   valLoss?: number
   valAccuracy?: number
   learningRate?: number
+  error?: number
+  metric?: 'accuracy' | 'mae'
 }
 
 export const LAYER_META: Record<
@@ -170,7 +179,7 @@ const needsFlatten = (ls: LayerNode[], idx: number) => {
 const dimOf = (sh: string) => (sh.includes('×') ? flatDim(sh) : Number(sh))
 const isCsv = (ds: string) => String(ds).toLowerCase().startsWith('csv:')
 const QUICK_EXPORT_UNSUPPORTED = (ls: LayerNode[], dataset = 'mnist') => {
-  if (isCsv(dataset)) return "CSV training ignores the canvas and builds a built-in MLP — there is no CNN to export. Export applies to image datasets (mnist / fashion / cifar10 / custom folders)."
+  if (isCsv(dataset)) return "Code export covers picture models only so far — a spreadsheet model does train from your canvas blocks, but there is no export for it yet. Use an image dataset (mnist / fashion / cifar10 / your own image folder)."
   if (ls.some((l) => l.type === 'resblock')) return "🧬 Residual Blocks need the skip-connection graph — quick export cannot emit them. Start the backend (cd backend && python main.py) and press Export again; it will emit the PyTorch twin with the skip connections intact."
   const flat = ls.findIndex((l) => l.type === 'flatten')
   if (flat !== -1 && ls.slice(flat + 1).some((l) => ['conv2d', 'maxpool', 'avgpool', 'resblock', 'dropout2d'].includes(l.type)))
@@ -294,7 +303,7 @@ const torchModelPart = (layers: LayerNode[], ds: string, header: string): string
 export function generateTrainingScript(layers: LayerNode[], settings: TrainSettings): string {
   const ds = String(settings.dataset ?? 'mnist').toLowerCase()
   if (ds.startsWith('csv:')) {
-    throw new Error('CSV training ignores the canvas and builds a built-in MLP — there is no script to export. Use an image dataset (mnist / fashion / cifar10).')
+    throw new Error('A spreadsheet model does train from your canvas blocks, but the training-script export only covers the built-in picture datasets (mnist / fashion / cifar10) so far.')
   }
   if (ds.startsWith('custom:')) {
     throw new Error('Training-script export covers the built-in datasets (mnist / fashion / cifar10). For your own images, use Export PyTorch and point its ImageFolder at your folder.')
@@ -378,7 +387,7 @@ export function generateTrainingScript(layers: LayerNode[], settings: TrainSetti
 export function generateDdpTrainingScript(layers: LayerNode[], settings: TrainSettings): string {
   const ds = String(settings.dataset ?? 'mnist').toLowerCase()
   if (ds.startsWith('csv:')) {
-    throw new Error('DDP export trains image datasets (mnist / fashion / cifar10 / your local image folder) — CSVs use a built-in MLP and are not exported.')
+    throw new Error('DDP export trains picture datasets (mnist / fashion / cifar10 / your local image folder) — spreadsheet models are not exported yet.')
   }
   const isCustom = ds.startsWith('custom:')
   const customName = isCustom ? ds.split(':')[1] : null
@@ -529,13 +538,13 @@ export function generateDdpTrainingScript(layers: LayerNode[], settings: TrainSe
    node, activations flow forward, gradients flow backward hop-by-hop. The model's WEIGHTS,
    gradients and optimizer state genuinely are split (that is the honest "combined RAM" for one
    model), but RAM is NOT pooled for arbitrary use, and one-batch-at-a-time means throughput is
-   NOT DDP. ResBlocks refused (sequential slices only). CSV refused (built-in MLP lives on one PC).
+   NOT DDP. ResBlocks refused (sequential slices only). CSV refused (spreadsheet models are not exported yet).
    NOTE: every node iterates the SAME dataset in the SAME seeded order — pipeline parallelism
    shows every node every sample; data is not sharded (that part belongs to DDP). */
 export function generatePipelineTrainingScript(layers: LayerNode[], settings: TrainSettings): string {
   const ds = String(settings.dataset ?? 'mnist').toLowerCase()
   if (ds.startsWith('csv:')) {
-    throw new Error('Pipeline export trains image datasets (mnist / fashion / cifar10 / your local image folder) — CSVs use a built-in MLP on one PC.')
+    throw new Error('Pipeline export trains picture datasets (mnist / fashion / cifar10 / your local image folder) — spreadsheet models are not exported yet.')
   }
   const isCustom = ds.startsWith('custom:')
   const customName = isCustom ? ds.split(':')[1] : null

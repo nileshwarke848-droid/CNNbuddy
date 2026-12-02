@@ -114,6 +114,9 @@ export default function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [training, setTraining] = useState(false)
   const [history, setHistory] = useState<TrainPoint[]>([])
+  /* 'mae' once a spreadsheet run starts estimating a number — the results chart
+     and verdict then talk about average error instead of accuracy. */
+  const [trainMetric, setTrainMetric] = useState<'accuracy' | 'mae'>('accuracy')
   const [logs, setLogs] = useState<string[]>([])
   const [backendOnline, setBackendOnline] = useState(false)
   const [toast, setToast] = useState('')
@@ -575,6 +578,7 @@ export default function App() {
     }
     setTraining(true)
     setHistory([])
+    setTrainMetric('accuracy')
     let sawError = false
     try {
       const res = await fetch(`${API}/train`, {
@@ -593,12 +597,30 @@ export default function App() {
           if (data.type === 'log') log(data.message)
           if (data.type === 'epoch') {
             setHistory((h) => [...h, data.point])
-            log(`Epoch ${data.point.epoch} — loss ${data.point.loss}, acc ${(data.point.accuracy * 100).toFixed(1)}%${data.point.learningRate ? `, LR ${data.point.learningRate}` : ''}`)
+            if (data.metric === 'mae' || data.point.metric === 'mae') {
+              setTrainMetric('mae')
+              log(`Epoch ${data.point.epoch} — average error ${data.point.error} on training rows, ${data.point.valLoss} on rows it had not seen (in your column's own units)${data.point.learningRate ? `, LR ${data.point.learningRate}` : ''}`)
+            } else {
+              log(`Epoch ${data.point.epoch} — loss ${data.point.loss}, acc ${(data.point.accuracy * 100).toFixed(1)}%${data.point.learningRate ? `, LR ${data.point.learningRate}` : ''}`)
+            }
           }
           if (data.type === 'done') {
-            log(`Training complete! Final accuracy ${(data.accuracy * 100).toFixed(1)}% — weights saved on this PC`)
-            showToast('Trained ✔ — real weights loaded into the canvas')
-            loadWeights()
+            if (data.metric === 'mae') {
+              setTrainMetric('mae')
+              log(`Training complete! On rows it had not seen, its answers were off by ${data.meanAbsoluteError} on average — spreadsheet model saved on this PC`)
+              log(`Use it now: open 🔎 Use my model and add a new spreadsheet to label.`)
+              showToast('Trained ✔ — spreadsheet model saved')
+            } else {
+              log(`Training complete! Final accuracy ${(data.accuracy * 100).toFixed(1)}% — weights saved on this PC`)
+              if (data.table) {
+                log(`Spreadsheet model saved for “${data.table.name}” — ${data.table.featureCount} input number(s) per row, ${data.table.task === 'number' ? 'estimating one number' : `${data.table.labels.length} possible answers`}.`)
+                log(`Use it now: open 🔎 Use my model and add a new spreadsheet to label.`)
+                showToast('Trained ✔ — spreadsheet model saved')
+              } else {
+                showToast('Trained ✔ — real weights loaded into the canvas')
+                loadWeights()
+              }
+            }
           }
           if (data.type === 'error') {
             sawError = true
@@ -670,7 +692,7 @@ export default function App() {
   const exportCode = async (kind: 'pytorch' | 'keras', mode: 'backend' | 'quick') => {
     const ds = String(settings.dataset).toLowerCase()
     if (ds.startsWith('csv:')) {
-      showToast('CSV training ignores the canvas and builds a built-in MLP — there is no CNN to export. Export applies to image datasets.')
+      showToast('Code export covers picture models only so far — a spreadsheet model does train from your canvas blocks, but there is no export for it yet.')
       return
     }
     if (mode === 'backend') {
@@ -1009,7 +1031,7 @@ export default function App() {
                 onDatasetsChanged={refreshDatasets}
                 onNotify={showToast}
               />
-              <ResultsChart data={history} logs={logs} />
+              <ResultsChart data={history} logs={logs} metric={trainMetric} />
               <GradCamPanel layers={layers} dataset={settings.dataset} backendOnline={backendOnline} />
             </aside>
           </div>
