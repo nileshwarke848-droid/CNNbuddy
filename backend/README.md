@@ -13,6 +13,7 @@ Plain words: the Python side that does the math. If the frontend is the **face**
 | `app/paths.py` | Chooses where shared read-only files and writable user data live. Source installs keep their existing folders; the standalone Windows app writes projects, datasets, and weights under the Windows user profile so updates do not overwrite them. |
 | `app/datasets.py` | Dataset loaders: MNIST/Fashion/CIFAR ✓, your image folders/ZIPs ✓, your CSVs ✓, augmentation, train/val split. |
 | `app/gradcam.py` | Grad-CAM: computes which pixels drove the decision, returns an overlay image. |
+| `app/predict.py` | **Use my model** (batch prediction): stages the user's own pictures in a job folder, runs the trained canvas model over them, writes a CSV spreadsheet (best guess, confidence, next two guesses, needs-review flag), and can copy — never move — the pictures into one folder per label. The PyTorch part is imported lazily, so the limits, CSV, ZIP-safety and sorting logic are unit-tested without the AI engine. |
 | `app/weights.py` | Saves/loads `.pt` weight files; resume-training support. |
 | `app/export.py` | Server-side export helpers (backend reference exporter). |
 | `app/content.py` | The Guide + FAQ + About text the backend serves. Edit **together** with `frontend/src/lib/content.ts`. |

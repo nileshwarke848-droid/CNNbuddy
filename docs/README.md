@@ -5,7 +5,7 @@
 1. **[START_HERE.md](./START_HERE.md)** — zero-to-trained-your-first-CNN in ~20 minutes, no coding words required. (This is the one for you if you're a "vibecoder".)
 2. **[WHAT_IT_CAN_DO.md](./WHAT_IT_CAN_DO.md)** — the full feature list, explained in plain words with examples.
 3. **[WHATS_MISSING.md](./WHATS_MISSING.md)** — the honest list of what this app does **not** do, what would be needed, and what's planned. Read this so nobody sells you dreams.
-4. **[PRODUCT_VISION.md](./PRODUCT_VISION.md)** — the proposed next direction: two modes, more data types, a polished Windows app, and realistic steps toward LLMs and shared computing.
+4. **[PRODUCT_VISION.md](./PRODUCT_VISION.md)** — the proposed next direction: two modes, more data types, a polished Windows app, realistic steps toward LLMs and shared computing, and **why someone would pay** (what is sellable, what must be true first, and the agreed delivery order).
 
 **How it works underneath:**
 

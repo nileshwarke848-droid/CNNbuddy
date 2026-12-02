@@ -38,8 +38,21 @@ That's it. You built, trained and understood an AI. Everything else in this app 
 | 3 | Canvas | After training, your layers show the *actual* filters the CNN learned, drawn as thumbnails |
 | 4 | Guide | Plain-word explanations of every layer and setting (read at your own pace — it's a small encyclopedia, not a textbook) |
 | 5 | Grad-CAM | "Which pixels convinced it?" — a heatmap of what the CNN looked at when deciding |
-| 6 | Game Lab | Watch a CNN learn to play a tiny arcade game by itself (reinforcement learning [learning by trial, reward and punishment — no examples given]) |
-| 7 | Export | Turn your canvas into real Python code you can run anywhere |
+| 6 | Use my model | Put the trained model to work on **your own** pictures: a folder or ZIP in, a spreadsheet out |
+| 7 | Game Lab | Watch a CNN learn to play a tiny arcade game by itself (reinforcement learning [learning by trial, reward and punishment — no examples given]) |
+| 8 | Export | Turn your canvas into real Python code you can run anywhere |
+
+### Using your model on your own pictures (the part people actually want)
+
+Training on MNIST proves the idea; your own files are the point. Open **🔎 Use my model**:
+
+1. **Add your pictures** — choose a folder's worth of images or a ZIP. Labels are *not* needed.
+2. **Check the model** — the screen shows the trainable blocks on your canvas and the dataset they were trained on. These must match the saved weights; if they don't, it stops and tells you.
+3. **Set the review level** — 70% confidence is a sensible start. Below that, a file is treated as "a human should check this".
+4. **Run prediction** — you get progress as it works through the pictures, then a summary: how many were labelled, the average confidence, how many need a check.
+5. **Take the results** — download the CSV spreadsheet (opens in Excel, LibreOffice or Google Sheets), and optionally **copy** the pictures into one folder per label. Copying never moves, renames or deletes your originals.
+
+Two honest notes: confidence is the model's opinion, not a guarantee — always look at the review pile; and it classifies *whole pictures*, so it cannot read text inside an image (no OCR) or count objects in one. Limits are 5,000 pictures and 1 GB per job, and CNNbuddy keeps the last 5 jobs.
 
 ## 5. Words you'll meet (cheat sheet)
 

@@ -33,6 +33,7 @@ import GradCamPanel from './components/GradCamPanel'
 import AgentStudio from './components/AgentStudio'
 import CommandPalette from './components/CommandPalette'
 import GuideView from './components/GuideView'
+import UseMyModel from './components/UseMyModel'
 import FaqView from './components/FaqView'
 import GameLab from './components/GameLab'
 import LanGroups from './components/LanGroups'
@@ -44,7 +45,7 @@ import { CustomDataset } from './components/CustomDatasets'
 const API = '/api'
 const STORAGE_KEY = 'cnnbuddy.project'
 
-export type View = 'mode-select' | 'home' | 'llm' | 'maker' | 'layers' | 'combiner' | 'agent' | 'game' | 'groups' | 'lan-training' | 'vault' | 'guide' | 'faq'
+export type View = 'mode-select' | 'home' | 'llm' | 'maker' | 'layers' | 'combiner' | 'predict' | 'agent' | 'game' | 'groups' | 'lan-training' | 'vault' | 'guide' | 'faq'
 
 const defaultSettings: TrainSettings = {
   dataset: '',
@@ -92,6 +93,7 @@ const crumbFor: Record<View, string> = {
   maker: 'Studio › CNN Maker',
   layers: 'Studio › Layers Editor',
   combiner: 'Studio › Combiner',
+  predict: 'Studio › Use my model',
   agent: 'Studio › My Agent',
   game: 'Play › Game Lab',
   groups: 'Play › Home computer groups',
@@ -808,6 +810,7 @@ export default function App() {
           <div className={`nav-item ${view === 'maker' ? 'active' : ''}`} onClick={() => setView('maker')}>🎨 CNN Maker</div>
           <div className={`nav-item ${view === 'combiner' ? 'active' : ''}`} onClick={() => setView('combiner')}>🧬 Combiner <span className="new-pill">New</span></div>
           <div className={`nav-item ${view === 'layers' ? 'active' : ''}`} onClick={() => setView('layers')}>🧱 Layers Editor <span className="new-pill">New</span></div>
+          <div className={`nav-item ${view === 'predict' ? 'active' : ''}`} onClick={() => setView('predict')} title="Run your trained model over a folder of your own pictures and export a spreadsheet">🔎 Use my model <span className="new-pill">New</span></div>
           <div className={`nav-item ${view === 'agent' ? 'active' : ''}`} onClick={() => setView('agent')}>🤖 My Agent <span className="new-pill">New</span></div>
         </div>
 
@@ -1010,6 +1013,15 @@ export default function App() {
               <GradCamPanel layers={layers} dataset={settings.dataset} backendOnline={backendOnline} />
             </aside>
           </div>
+        )}
+
+        {view === 'predict' && (
+          <UseMyModel
+            layers={layers}
+            settings={settings}
+            backendOnline={backendOnline}
+            onNotify={showToast}
+          />
         )}
 
         {view === 'agent' && (

@@ -8,7 +8,7 @@ export default function GuideView({ guide, about }: { guide: GuideData; about: t
         <p>From zero to a trained neural network — the whole path, in plain words.</p>
       </div>
 
-      <h2 className="view-h2">1 · Your five steps to a trained model</h2>
+      <h2 className="view-h2">1 · Your six steps to a trained model</h2>
       <div className="steps">
         {guide.steps.map((s) => (
           <div key={s.n} className="step-card">
@@ -33,9 +33,24 @@ export default function GuideView({ guide, about }: { guide: GuideData; about: t
         ))}
       </div>
 
+      {guide.predict && guide.predict.length > 0 && (
+        <>
+          <h2 className="view-h2">3 · Use my model — put your trained model to work</h2>
+          <div className="layer-grid">
+            {guide.predict.map((item, i) => (
+              <div key={i} className="layer-card">
+                <div className="layer-icon">{item.icon}</div>
+                <div className="layer-name">{item.title}</div>
+                <p className="layer-plain">{item.body}</p>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+
       {guide.gamelab && guide.gamelab.length > 0 && (
         <>
-          <h2 className="view-h2">3 · The Game Lab — a CNN that learns by playing</h2>
+          <h2 className="view-h2">4 · The Game Lab — a CNN that learns by playing</h2>
           <div className="layer-grid">
             {guide.gamelab.map((g, i) => (
               <div key={i} className="layer-card">
@@ -50,7 +65,7 @@ export default function GuideView({ guide, about }: { guide: GuideData; about: t
 
       {guide.agent && guide.agent.length > 0 && (
         <>
-          <h2 className="view-h2">4 · My Agent: answer from your documents</h2>
+          <h2 className="view-h2">5 · My Agent: answer from your documents</h2>
           <div className="layer-grid">
             {guide.agent.map((item, i) => (
               <div key={i} className="layer-card">
@@ -65,7 +80,7 @@ export default function GuideView({ guide, about }: { guide: GuideData; about: t
 
       {guide.groups && guide.groups.length > 0 && (
         <>
-          <h2 className="view-h2">5 · Home computer groups: message safety and sync</h2>
+          <h2 className="view-h2">6 · Home computer groups: message safety and sync</h2>
           <div className="layer-grid">
             {guide.groups.map((item, i) => (
               <div key={i} className="layer-card">
@@ -80,7 +95,7 @@ export default function GuideView({ guide, about }: { guide: GuideData; about: t
 
       {guide.hardware && guide.hardware.length > 0 && (
         <>
-          <h2 className="view-h2">6 · What your hardware can build (the honest answers)</h2>
+          <h2 className="view-h2">7 · What your hardware can build (the honest answers)</h2>
           <div className="layer-grid">
             {guide.hardware.map((h, i) => (
               <div key={i} className="layer-card">
@@ -94,7 +109,7 @@ export default function GuideView({ guide, about }: { guide: GuideData; about: t
       )}
 
 
-      <h2 className="view-h2">7 · When training goes wrong</h2>
+      <h2 className="view-h2">8 · When training goes wrong</h2>
       <div className="trouble-grid">
         {guide.troubleshooting.map((t, i) => (
           <div key={i} className="trouble-card">

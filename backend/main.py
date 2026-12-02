@@ -17,6 +17,7 @@ from pydantic import BaseModel
 from app.train import train_stream, _TRAIN_LOCK
 from app.weights import inspect_model, MODEL_PATH
 from app.gradcam import gradcam
+from app.predict import STORE as PREDICT_STORE, MAX_PREVIEW_ROWS as PREDICT_PREVIEW_ROWS, MAX_UPLOAD_BYTES as PREDICT_MAX_UPLOAD_BYTES, MAX_IMAGES_PER_JOB as MAX_IMAGES_PER_PREDICT_JOB, MAX_STORED_JOBS as MAX_STORED_PREDICT_JOBS, build_csv as build_prediction_csv, predict_stream
 from app.datasets import dataset_health, list_custom, list_csv, safe_slug, safe_join, normalize_custom_root, scan_user_folder, CUSTOM_ROOT, CSV_ROOT, IMG_EXTS
 from app.export import export_pytorch_code, export_keras_code, export_onnx_model, KerasUnsupportedError
 from app.content import GUIDE, FAQ, ABOUT
@@ -64,6 +65,8 @@ async def cap_local_upload_requests(request: Request, call_next):
             return JSONResponse({"detail": "That training request is larger than expected."}, status_code=413)
         if request.url.path.startswith("/api/local-vault/") and size > 3 * 1024 * 1024:
             return JSONResponse({"detail": "Local project backup requests are limited to 3 MB."}, status_code=413)
+        if request.url.path.startswith("/api/predict/jobs") and size > PREDICT_MAX_UPLOAD_BYTES + 1024 * 1024:
+            return JSONResponse({"detail": "A batch prediction job is limited to 1 GB of pictures. Split the folder into smaller jobs."}, status_code=413)
     response = await call_next(request)
     if request.url.path.startswith(("/api/lan-groups/", "/api/lan-files/")):
         response.headers["Cache-Control"] = "no-store, private"
@@ -659,6 +662,102 @@ async def gradcam_endpoint(layers: str = Form(...), dataset: str = Form("mnist")
     if "error" in result:
         raise HTTPException(400, result["error"])
     return result
+
+
+class PredictRunRequest(BaseModel):
+    layers: List[Dict[str, Any]]
+    settings: Dict[str, Any] = {}
+
+
+@app.get("/api/predict/jobs")
+def predict_jobs_list(request: Request):
+    _require_local_browser(request)
+    return {"jobs": PREDICT_STORE.list_jobs(), "limits": {
+        "maxImagesPerJob": MAX_IMAGES_PER_PREDICT_JOB,
+        "maxUploadBytes": PREDICT_MAX_UPLOAD_BYTES,
+        "maxStoredJobs": MAX_STORED_PREDICT_JOBS,
+    }}
+
+
+@app.post("/api/predict/jobs")
+async def predict_jobs_create(request: Request, files: List[UploadFile] = File(...), name: str = Form("")):
+    """Stage the user's own pictures for batch prediction. Nothing is uploaded anywhere else."""
+    _require_local_browser(request)
+    job = None
+    try:
+        job = PREDICT_STORE.create_job(name)
+        for upload in files:
+            job = PREDICT_STORE.add_upload(job["id"], upload.filename or "", upload.file)
+        if job["images"] == 0:
+            raise ValueError("No usable pictures found. Add JPG, PNG, BMP or WEBP files — or a ZIP of them.")
+        return {"job": job}
+    except ValueError as exc:
+        if job is not None:
+            try:
+                PREDICT_STORE.delete_job(job["id"])
+            except ValueError:
+                pass
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.get("/api/predict/jobs/{job_id}")
+def predict_job_detail(job_id: str, request: Request):
+    _require_local_browser(request)
+    try:
+        meta = PREDICT_STORE.get_meta(job_id)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    preview: List[Dict[str, Any]] = []
+    try:
+        preview = PREDICT_STORE.load_rows(job_id)[:PREDICT_PREVIEW_ROWS]
+    except ValueError:
+        preview = []
+    return {"job": meta, "preview": preview,
+            "csvUrl": f"/api/predict/jobs/{meta['id']}/results.csv" if meta.get("summary") else ""}
+
+
+@app.post("/api/predict/jobs/{job_id}/run")
+def predict_job_run(job_id: str, req: PredictRunRequest, request: Request):
+    _require_local_browser(request)
+    return StreamingResponse(
+        predict_stream(PREDICT_STORE, job_id, req.layers, req.settings),
+        media_type="application/x-ndjson",
+    )
+
+
+@app.get("/api/predict/jobs/{job_id}/results.csv")
+def predict_job_csv(job_id: str, request: Request):
+    _require_local_browser(request)
+    try:
+        meta = PREDICT_STORE.get_meta(job_id)
+        text = build_prediction_csv(PREDICT_STORE.load_rows(job_id), meta.get("thresholdPercent", 70))
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    # utf-8-sig so Excel/LibreOffice open the labels correctly instead of guessing an encoding.
+    return StreamingResponse(
+        io.BytesIO(text.encode("utf-8-sig")), media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="cnnbuddy-predictions-{meta["id"]}.csv"'},
+    )
+
+
+@app.post("/api/predict/jobs/{job_id}/sort")
+def predict_job_sort(job_id: str, request: Request, thresholdPercent: float = Form(70)):
+    """Copy (never move) the pictures into one folder per guessed label."""
+    _require_local_browser(request)
+    try:
+        return PREDICT_STORE.sort_results(job_id, thresholdPercent)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.delete("/api/predict/jobs/{job_id}")
+def predict_job_delete(job_id: str, request: Request):
+    _require_local_browser(request)
+    try:
+        PREDICT_STORE.delete_job(job_id)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    return {"deleted": job_id}
 
 
 @app.post("/api/agent/chat")
