@@ -11,6 +11,8 @@ export type LayerType =
   | 'flatten'
   | 'dense'
   | 'resblock'
+  | 'gap'
+  | 'seblock'
   | 'start'
   | 'end'
   | 'note'
@@ -126,6 +128,20 @@ export const LAYER_META: Record<
     desc: 'Skip connection — learns a correction, not the whole picture',
     defaults: { filters: 32, stride: 1 }
   },
+  gap: {
+    label: 'Global Avg Pool',
+    icon: '🌐',
+    color: '#06b6d4',
+    desc: 'Squeezes each feature map to one number — the Dense after it needs only `channels` inputs, which keeps photo models under the parameter limit',
+    defaults: {}
+  },
+  seblock: {
+    label: 'SE Block',
+    icon: '🎚️',
+    color: '#0E8A6D',
+    desc: 'Channel attention: a tiny gate scores each feature map 0–1 and turns it up or down. Cheap in parameters, usually worth real accuracy',
+    defaults: { reduction: 8 }
+  },
   start: {
     label: 'Start',
     icon: '🟢',
@@ -173,7 +189,7 @@ const KERAS_ACT: Record<string, string> = {
 const flatDim = (sh: string) => sh.split('×').reduce((acc, t) => acc * (Number(t) || 0), 1)
 const needsFlatten = (ls: LayerNode[], idx: number) => {
   const before = ls.slice(0, idx)
-  if (before.some((x) => x.type === 'flatten')) return false
+  if (before.some((x) => x.type === 'flatten' || x.type === 'gap')) return false
   return idx === 0 || before.some((x) => x.type === 'conv2d' || x.type === 'maxpool' || x.type === 'avgpool')
 }
 const dimOf = (sh: string) => (sh.includes('×') ? flatDim(sh) : Number(sh))
@@ -181,8 +197,9 @@ const isCsv = (ds: string) => String(ds).toLowerCase().startsWith('csv:')
 const QUICK_EXPORT_UNSUPPORTED = (ls: LayerNode[], dataset = 'mnist') => {
   if (isCsv(dataset)) return "Code export covers picture models only so far — a spreadsheet model does train from your canvas blocks, but there is no export for it yet. Use an image dataset (mnist / fashion / cifar10 / your own image folder)."
   if (ls.some((l) => l.type === 'resblock')) return "🧬 Residual Blocks need the skip-connection graph — quick export cannot emit them. Start the backend (cd backend && python main.py) and press Export again; it will emit the PyTorch twin with the skip connections intact."
+  if (ls.some((l) => l.type === 'seblock')) return "🎚️ The SE Block branches (average the maps, score them, multiply), which quick export cannot emit. Start the backend (cd backend && python main.py) and press Export again; the PyTorch export includes the SEBlock class."
   const flat = ls.findIndex((l) => l.type === 'flatten')
-  if (flat !== -1 && ls.slice(flat + 1).some((l) => ['conv2d', 'maxpool', 'avgpool', 'resblock', 'dropout2d'].includes(l.type)))
+  if (flat !== -1 && ls.slice(flat + 1).some((l) => ['conv2d', 'maxpool', 'avgpool', 'resblock', 'dropout2d', 'gap', 'seblock'].includes(l.type)))
     return "That stack has a Conv/Pool layer after a Flatten — it can't run (the tensor is already 1-D). Move it above the Flatten, then export."
   return null
 }
@@ -214,6 +231,10 @@ export function generatePythonCode(layers: LayerNode[], dataset: string = 'mnist
       lines.push(kind === 'softmax' ? '    nn.Softmax(dim=1),' : `    nn.${nn}(),`)
     } else if (l.type === 'maxpool') lines.push(`    nn.MaxPool2d(${l.params.size}, stride=${l.params.stride}),`)
     else if (l.type === 'avgpool') lines.push(`    nn.AvgPool2d(${l.params.size}, stride=${l.params.stride}),`)
+    else if (l.type === 'gap') {
+      lines.push('    nn.AdaptiveAvgPool2d(1),  # global average pooling: each feature map becomes one number')
+      lines.push('    nn.Flatten(),')
+    }
     else if (l.type === 'batchnorm') {
       const sh = String(steps[i]?.inShape ?? '')
       lines.push(sh.includes('×') ? `    nn.BatchNorm2d(${Number(sh.split('×').pop()) || 32}),` : `    nn.BatchNorm1d(${dimOf(sh)}),`)
@@ -269,6 +290,7 @@ export function generateKerasCode(layers: LayerNode[], dataset: string = 'mnist'
       }
     } else if (l.type === 'maxpool') lines.push(`    layers.MaxPooling2D(pool_size=${l.params.size}, strides=${l.params.stride}),`)
     else if (l.type === 'avgpool') lines.push(`    layers.AveragePooling2D(pool_size=${l.params.size}, strides=${l.params.stride}),`)
+    else if (l.type === 'gap') lines.push('    layers.GlobalAveragePooling2D(),  # the result is already flat')
     else if (l.type === 'batchnorm') lines.push('    layers.BatchNormalization(),')
     else if (l.type === 'dropout') lines.push(`    layers.Dropout(${l.params.rate}),`)
     else if (l.type === 'dropout2d') lines.push(`    layers.SpatialDropout2D(${l.params.rate}),`)

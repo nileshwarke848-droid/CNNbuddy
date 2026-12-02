@@ -24,6 +24,35 @@ def _manager(tmp_path, name):
     return manager
 
 
+def test_shared_training_accepts_global_pooling_and_se_blocks():
+    config = validate_job_config(_job(layers=[
+        {"type": "conv2d", "params": {"filters": 16, "kernel": 3, "stride": 1, "padding": 1}},
+        {"type": "seblock", "params": {"reduction": 8}},
+        {"type": "maxpool", "params": {"size": 2, "stride": 2}},
+        {"type": "conv2d", "params": {"filters": 32, "kernel": 3, "stride": 1, "padding": 1}},
+        {"type": "gap"},
+        {"type": "dense", "params": {"units": 10}},
+    ]))
+    kinds = [layer["type"] for layer in config["layers"]]
+    assert kinds == ["conv2d", "seblock", "maxpool", "conv2d", "gap", "dense"]
+    # the SE gate is counted, and the Dense after GAP reads 32 numbers, not 32×14×14
+    assert config["estimatedParameters"] < 20_000
+
+
+def test_shared_training_refuses_an_se_block_after_flatten_and_a_silly_reduction():
+    with pytest.raises(ValueError, match="SE block cannot come after Flatten"):
+        validate_job_config(_job(layers=[{"type": "flatten"}, {"type": "seblock", "params": {"reduction": 8}},
+                                        {"type": "dense", "params": {"units": 10}}]))
+    with pytest.raises(ValueError, match="between 2 and 64"):
+        validate_job_config(_job(layers=[
+            {"type": "conv2d", "params": {"filters": 8, "kernel": 3, "stride": 1, "padding": 1}},
+            {"type": "seblock", "params": {"reduction": 500}},
+            {"type": "gap"}, {"type": "dense", "params": {"units": 10}}]))
+    with pytest.raises(ValueError, match="Global average pooling cannot come after Flatten"):
+        validate_job_config(_job(layers=[{"type": "flatten"}, {"type": "gap"},
+                                        {"type": "dense", "params": {"units": 10}}]))
+
+
 def test_config_validation_enforces_supported_job_and_bounds():
     config = validate_job_config(_job())
     assert config["dataset"] == "mnist"

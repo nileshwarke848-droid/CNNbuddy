@@ -16,6 +16,16 @@ def estimate_model_parameters(layers: list, num_classes: int = 10, in_channels: 
             if flat is not None: raise ValueError("Conv2D can't come after Flatten.")
             total += out * (channels // groups) * kernel * kernel + out
             channels = out; spatial = (spatial + 2 * pad - kernel) // stride + 1
+        elif t == "gap":
+            if flat is not None: raise ValueError("Global Average Pooling can't come after Flatten.")
+            spatial = 1
+        elif t == "seblock":
+            if flat is not None: raise ValueError("Squeeze-and-Excitation can't come after Flatten.")
+            reduction = int(p.get("reduction", 8))
+            if not 2 <= reduction <= 64:
+                raise ValueError("Squeeze-and-Excitation reduction must be between 2 and 64 (8 is a good default).")
+            hidden = max(2, channels // reduction)
+            total += channels * hidden + hidden + hidden * channels + channels
         elif t in ("maxpool", "avgpool"):
             if flat is not None: raise ValueError(f"{t} can't come after Flatten.")
             size = int(p.get("size", 2)); stride = int(p.get("stride", 2))

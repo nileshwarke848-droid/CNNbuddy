@@ -19,6 +19,8 @@ function chipsFor(l: LayerNode): string[] {
   const p = l.params
   switch (l.type) {
     case 'resblock': return [`${p.filters} filters`, `s${p.stride ?? 1}`, 'skip']
+    case 'gap': return ['global average', '→ 1×1']
+    case 'seblock': return [`÷${p.reduction ?? 8}`, 'channel gate']
     case 'conv2d': return [`${p.filters} filters`, `${p.kernel}×${p.kernel}`, `s${p.stride}`, `pad ${p.padding}`, Number(p.groups ?? 1) > 1 ? `groups ${p.groups}` : ''].filter(Boolean)
     case 'activation': return [String(p.kind).replace('_', ' ').toUpperCase()]
     case 'maxpool': case 'avgpool': return [`${p.size}×${p.size}`, `stride ${p.stride}`]

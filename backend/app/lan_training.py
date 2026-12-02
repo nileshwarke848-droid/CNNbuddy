@@ -59,6 +59,7 @@ _ALLOWED_LAYER_PARAMS = {
     "maxpool": {"size", "stride"}, "avgpool": {"size", "stride"},
     "batchnorm": set(), "dropout": {"rate"}, "dropout2d": {"rate"},
     "flatten": set(), "dense": {"units"}, "resblock": {"filters", "stride"},
+    "gap": set(), "seblock": {"reduction"},
 }
 
 
@@ -146,6 +147,21 @@ def _clean_layer_list(layers: Any, dataset: str) -> tuple[list[dict[str, Any]], 
                 estimated += channels * filters
             channels = filters; spatial = (spatial - 1) // stride + 1
             p = {"filters": filters, "stride": stride}
+        elif kind == "gap":
+            if flat is not None:
+                raise ValueError("Global average pooling cannot come after Flatten or Dense.")
+            # One number per feature map: the Dense after it reads `channels`.
+            flat = channels
+            spatial = 1
+        elif kind == "seblock":
+            if flat is not None:
+                raise ValueError("An SE block cannot come after Flatten or Dense.")
+            reduction = int(params.get("reduction", 8))
+            if not 2 <= reduction <= 64:
+                raise ValueError("The SE block's reduction must be between 2 and 64 (8 is the usual choice).")
+            hidden = max(2, channels // reduction)
+            estimated += channels * hidden + hidden + hidden * channels + channels
+            p = {"reduction": reduction}
         elif kind == "activation":
             activation = str(params.get("kind", "relu")).casefold()
             if activation not in _ACTIVATIONS:

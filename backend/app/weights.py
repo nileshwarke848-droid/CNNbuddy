@@ -3,7 +3,7 @@ import os
 import numpy as np
 import torch
 
-from .model import build_model, ResidualBlock
+from .model import build_model, ResidualBlock, SEBlock
 from .shapes import dataset_meta
 
 from .paths import data_path
@@ -36,7 +36,7 @@ def _hist(flat: np.ndarray, bins: int = 24):
 def inspect_model(layers, dataset: str = "mnist") -> dict:
     if dataset.startswith("csv:"):
         return {"trained": False, "params": 0, "dataset": dataset, "layers": [],
-                "note": "CSV datasets train a compact MLP — no CNN filters to show. Use an image dataset to inspect weights."}
+                "note": "Spreadsheet models have no picture filters to draw. Use a picture dataset to inspect filters; the Train panel shows what a spreadsheet model learned from."}
     meta = dataset_meta(dataset)
     model = build_model(layers, num_classes=meta["num_classes"],
                         in_channels=meta["in_channels"], input_size=meta["input_size"])
@@ -52,7 +52,7 @@ def inspect_model(layers, dataset: str = "mnist") -> dict:
 
     # Walk TOP-LEVEL modules in order; attach each to the index of the matching layer type.
     # (children() not modules() — a ResidualBlock shows up once, not as its 4 inner layers.)
-    layer_indices = {t: [] for t in ("conv2d", "dense", "batchnorm", "resblock")}
+    layer_indices = {t: [] for t in ("conv2d", "dense", "batchnorm", "resblock", "seblock")}
     for i, layer in enumerate(layers):
         t = layer.get("type")
         if t in layer_indices:
@@ -63,7 +63,7 @@ def inspect_model(layers, dataset: str = "mnist") -> dict:
         lst = layer_indices[t]
         return lst[seen] if seen < len(lst) else -1  # -1 = auto-appended classifier
 
-    per_type_seen = {"conv2d": 0, "dense": 0, "batchnorm": 0, "resblock": 0}
+    per_type_seen = {"conv2d": 0, "dense": 0, "batchnorm": 0, "resblock": 0, "seblock": 0}
 
     out = []
     with torch.no_grad():
@@ -80,6 +80,18 @@ def inspect_model(layers, dataset: str = "mnist") -> dict:
                     "shape": [module.conv2.out_channels, module.conv1.in_channels],
                     "params": int(params),
                     "note": "Residual (skip-connection) block — trained as one unit. Its two convs share the skip path.",
+                })
+                continue
+            if isinstance(module, SEBlock):
+                pos = layer_pos("seblock")
+                per_type_seen["seblock"] += 1
+                params = sum(p.numel() for p in module.parameters())
+                out.append({
+                    "type": "seblock",
+                    "layerIndex": pos,
+                    "shape": [module.channels, max(2, module.channels // module.reduction)],
+                    "params": int(params),
+                    "note": "Squeeze-and-Excitation gate — a tiny network that scores each feature map 0-1 and turns it up or down. There are no picture filters to draw here.",
                 })
                 continue
             if isinstance(module, torch.nn.Conv2d):

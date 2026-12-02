@@ -90,6 +90,24 @@ export default function PropertiesPanel({ layer, onUpdate, onDelete, onMove }: P
         </>
       )}
 
+      {layer.type === 'seblock' && (
+        <>
+          <label>Reduction (how far the gate squeezes before scoring)
+            <select value={String(p.reduction ?? 8)} onChange={(e) => set('reduction', Number(e.target.value))}>
+              <option value="4">4 — bigger gate, more parameters, can overfit small datasets</option>
+              <option value="8">8 — the standard default</option>
+              <option value="16">16 — cheapest gate</option>
+              <option value="32">32 — very cheap, for tiny models</option>
+            </select>
+          </label>
+          <p className="hint">Squeeze-and-Excitation: the block averages each feature map to one number, scores it 0–1, and multiplies the map by that score. Shape in = shape out, so you can drop it anywhere between convolutions. It decides <em>which kind</em> of feature to trust, not <em>where</em> in the picture to look (that is Spatial Attention, still coming).</p>
+        </>
+      )}
+
+      {layer.type === 'gap' && (
+        <p className="hint">No settings — Global Average Pooling always shrinks the grid to 1×1, leaving one number per feature map. The Dense layer after it therefore needs only <strong>channels</strong> inputs instead of channels × width × height. On 64×64 photos that is the difference between millions of parameters and a few thousand, which is what keeps your model under the 5-million limit.</p>
+      )}
+
       {layer.type === 'activation' && (
         <label>Kind
           <select value={String(p.kind)} onChange={(e) => set('kind', e.target.value)}>

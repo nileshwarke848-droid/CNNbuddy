@@ -105,6 +105,10 @@ export function estimateParams(layers: LayerNode[], dataset = 'mnist'): number |
         const k = Number(p.kernel ?? 3)
         const groups = Math.max(1, Number(p.groups ?? 1))
         total += f * ((channels * k * k) / groups) + f
+      } else if (l.type === 'seblock') {
+        const reduction = Math.max(2, Number(p.reduction ?? 8))
+        const hidden = Math.max(2, Math.floor(channels / reduction))
+        total += channels * hidden + hidden + hidden * channels + channels
       } else if (l.type === 'resblock') {
         const f = Number(p.filters ?? 32)
         total += f * (channels * 9) + f * 2        // conv1 (no bias) + bn1
@@ -144,7 +148,7 @@ export function modelVerdict(layers: LayerNode[]): { ok: boolean; issues: string
   if (last && (last.type === 'maxpool' || last.type === 'avgpool')) issues.push('Ends in a pooling layer — features shrink right before the guess. Usually you want Flatten → Dense at the end.')
   if (types.includes('dense') && types.includes('flatten')) {
     const firstDense = types.findIndex((t) => t === 'dense')
-    if (types.slice(0, firstDense).includes('flatten') === false && firstDense > 0 && types.slice(0, firstDense).some((t) => ['conv2d', 'maxpool', 'avgpool', 'batchnorm'].includes(t))) {
+    if (types.slice(0, firstDense).includes('flatten') === false && !types.slice(0, firstDense).includes('gap') && firstDense > 0 && types.slice(0, firstDense).some((t) => ['conv2d', 'maxpool', 'avgpool', 'batchnorm'].includes(t))) {
       issues.push('A Dense layer appears before Flatten — Flatten is auto-inserted at train time, but adding one yourself keeps the shape story clear.')
     }
   }

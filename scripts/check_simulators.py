@@ -45,6 +45,22 @@ CASES = [
         {"type": "avgpool", "label": "AvgPool", "params": {"size": 2, "stride": 2}},
         {"type": "dense", "label": "Dense", "params": {"units": 5}},
     ], "cifar10"),
+    ("global average pooling + SE", [
+        {"type": "conv2d", "label": "Conv2D", "params": {"filters": 32, "kernel": 3, "stride": 1, "padding": 1}},
+        {"type": "activation", "label": "ReLU", "params": {"kind": "relu"}},
+        {"type": "seblock", "label": "SE Block", "params": {"reduction": 8}},
+        {"type": "maxpool", "label": "MaxPool", "params": {"size": 2, "stride": 2}},
+        {"type": "conv2d", "label": "Conv2D", "params": {"filters": 64, "kernel": 3, "stride": 1, "padding": 1}},
+        {"type": "gap", "label": "Global Avg Pool", "params": {}},
+        {"type": "dropout", "label": "Dropout", "params": {"rate": 0.3}},
+        {"type": "dense", "label": "Dense", "params": {"units": 10}},
+    ], "cifar10"),
+    ("SE after global pooling", [
+        {"type": "conv2d", "label": "Conv2D", "params": {"filters": 16, "kernel": 3, "stride": 1, "padding": 1}},
+        {"type": "gap", "label": "Global Avg Pool", "params": {}},
+        {"type": "seblock", "label": "SE Block", "params": {"reduction": 4}},
+        {"type": "dense", "label": "Dense", "params": {"units": 10}},
+    ], "mnist"),
     ("activation after flatten", [
         {"type": "conv2d", "label": "Conv2D", "params": {"filters": 4, "kernel": 3, "stride": 1, "padding": 1}},
         {"type": "flatten", "label": "Flatten", "params": {}},

@@ -52,6 +52,32 @@ class ResidualBlock(nn.Module):
         return self.relu(out + identity)
 
 
+class SEBlock(nn.Module):
+    """Squeeze-and-Excitation: the model learns how much each feature map matters.
+
+    Averages each feature map to one number ("squeeze"), passes those numbers
+    through a tiny two-layer network, and multiplies each map by the 0-1 weight
+    it gets back ("excite"). The shape is unchanged, it costs very few
+    parameters, and it usually buys real accuracy. This is *channel* attention:
+    it decides which kinds of feature to trust, not where in the picture to look.
+    """
+
+    def __init__(self, channels: int, reduction: int = 8):
+        super().__init__()
+        self.channels = int(channels)
+        self.reduction = max(2, int(reduction))
+        hidden = max(2, self.channels // self.reduction)
+        self.pool = nn.AdaptiveAvgPool2d(1)
+        self.gate = nn.Sequential(
+            nn.Linear(self.channels, hidden), nn.ReLU(),
+            nn.Linear(hidden, self.channels), nn.Sigmoid(),
+        )
+
+    def forward(self, x):
+        scale = self.gate(self.pool(x).flatten(1)).unsqueeze(-1).unsqueeze(-1)
+        return x * scale
+
+
 def build_model(layers: list, num_classes: int = 10, in_channels: int = 1, input_size: int = 28):
     """layers: list of dicts {type, params}"""
     modules = []
@@ -63,7 +89,7 @@ def build_model(layers: list, num_classes: int = 10, in_channels: int = 1, input
     for layer in layers:
         t = layer.get("type")
         p = layer.get("params", {})
-        if flat_size is not None and t in ("conv2d", "maxpool", "avgpool", "resblock", "dropout2d"):
+        if flat_size is not None and t in ("conv2d", "maxpool", "avgpool", "resblock", "dropout2d", "gap", "seblock"):
             raise ValueError(f"'{t}' can't come after a Flatten — only Dense/Dropout/BatchNorm below it. Move it above the Flatten.")
         if t == "conv2d":
             out_ch = int(p.get("filters", 32))
@@ -91,6 +117,16 @@ def build_model(layers: list, num_classes: int = 10, in_channels: int = 1, input
             stride = int(p.get("stride", 2))
             modules.append(nn.AvgPool2d(size, stride=stride))
             spatial = (spatial - size) // stride + 1
+        elif t == "gap":
+            # Adaptive pool to 1x1, then flatten: a Dense after this needs only
+            # `channels` inputs instead of channels x width x height, which is what
+            # keeps real-photo models under the 5-million-parameter limit.
+            modules.append(nn.AdaptiveAvgPool2d(1))
+            modules.append(nn.Flatten())
+            spatial = 1
+            flat_size = channels
+        elif t == "seblock":
+            modules.append(SEBlock(channels, int(p.get("reduction", 8))))
         elif t == "resblock":
             f = int(p.get("filters", 32))
             stride = int(p.get("stride", 1))

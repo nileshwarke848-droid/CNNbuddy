@@ -356,6 +356,8 @@ export default function App() {
     const p = l.params
     switch (l.type) {
       case 'resblock': return [`${p.filters} filters`, `stride ${p.stride ?? 1}`, 'skip +']
+      case 'gap': return ['global average', '→ 1×1']
+      case 'seblock': return [`÷${p.reduction ?? 8}`, 'channel gate']
       case 'conv2d': return [`${p.filters} filters`, `${p.kernel}×${p.kernel}`, `stride ${p.stride}`, `pad ${p.padding}`, ...(Number(p.groups ?? 1) > 1 ? [`groups ${p.groups}`] : [])]
       case 'activation': return [String(p.kind).replace('_', ' ').toUpperCase()]
       case 'maxpool': return [`${p.size}×${p.size}`, `stride ${p.stride}`]
@@ -377,7 +379,7 @@ export default function App() {
     if (flat === -1) return new Set<string>()
     const bad = new Set<string>()
     for (const l of layers.slice(flat + 1)) {
-      if (['conv2d', 'maxpool', 'avgpool', 'resblock', 'dropout2d'].includes(l.type)) bad.add(l.id)
+      if (['conv2d', 'maxpool', 'avgpool', 'resblock', 'dropout2d', 'gap', 'seblock'].includes(l.type)) bad.add(l.id)
     }
     return bad
   }, [layers])

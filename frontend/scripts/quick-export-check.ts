@@ -1,5 +1,7 @@
 // Offline quick-export checks — runs without the backend (CI-friendly).
 import { generatePythonCode, generateKerasCode, generateDdpTrainingScript, generatePipelineTrainingScript } from '../src/lib/types'
+import { simulateShapes, datasetMeta } from '../src/lib/simulate'
+import { estimateParams } from '../src/lib/registry'
 
 const starter: any[] = [
   { id: '1', type: 'conv2d', label: 'Conv2D', params: { filters: 32, kernel: 3, stride: 1, padding: 1 } },
@@ -62,6 +64,49 @@ refuses(() => generatePythonCode(starter as any, 'csv:data'), 'spreadsheet')
 refuses(() => generateKerasCode(starter as any, 'csv:data'), 'spreadsheet')
 refuses(() => generatePythonCode(flatThenConv as any, 'mnist'), 'Flatten')
 refuses(() => generateKerasCode(flatThenConv as any, 'mnist'), 'Flatten')
+
+// ── Global Average Pooling: the Dense after it reads `channels`, not channels×w×h ──
+const gapModel: any[] = [
+  { id: 'a', type: 'conv2d', label: 'Conv2D', params: { filters: 32, kernel: 3, stride: 1, padding: 1 } },
+  { id: 'b', type: 'activation', label: 'ReLU', params: { kind: 'relu' } },
+  { id: 'c', type: 'maxpool', label: 'MaxPool', params: { size: 2, stride: 2 } },
+  { id: 'd', type: 'conv2d', label: 'Conv2D', params: { filters: 64, kernel: 3, stride: 1, padding: 1 } },
+  { id: 'e', type: 'gap', label: 'Global Avg Pool', params: {} },
+  { id: 'f', type: 'dropout', label: 'Dropout', params: { rate: 0.3 } },
+  { id: 'g', type: 'dense', label: 'Dense', params: { units: 10 } },
+]
+const gapSteps = simulateShapes(gapModel as any, datasetMeta('cifar10'))
+assert(gapSteps[4].outShape === '1×1×64', `GAP collapses the grid to 1×1 (got ${gapSteps[4].outShape})`)
+const torchGap = generatePythonCode(gapModel as any, 'cifar10')
+assert(torchGap.includes('nn.AdaptiveAvgPool2d(1)'), 'quick export emits the PyTorch GAP layer')
+assert(torchGap.includes('nn.Flatten()'), 'quick export flattens after GAP so Linear can read it')
+assert(torchGap.includes('nn.Linear(64, 10)'), 'Dense after GAP reads channels, not channels×w×h')
+assert(!torchGap.includes('nn.Linear(1024, 10)'), 'GAP must not leave a Flatten-sized Dense behind')
+const kerasGap = generateKerasCode(gapModel as any, 'cifar10')
+assert(kerasGap.includes('layers.GlobalAveragePooling2D()'), 'Keras export uses GlobalAveragePooling2D')
+assert(!kerasGap.includes('layers.Flatten(),'), 'Keras GAP already flattens — no extra Flatten emitted')
+
+// ── SE Block: real in training, but the offline quick export must refuse honestly ──
+const seModel: any[] = [
+  { id: 'a', type: 'conv2d', label: 'Conv2D', params: { filters: 16, kernel: 3, stride: 1, padding: 1 } },
+  { id: 'b', type: 'seblock', label: 'SE Block', params: { reduction: 8 } },
+  { id: 'c', type: 'flatten', label: 'Flatten', params: {} },
+  { id: 'd', type: 'dense', label: 'Dense', params: { units: 10 } },
+]
+const seSteps = simulateShapes(seModel as any, datasetMeta('cifar10'))
+assert(seSteps[1].outShape === seSteps[1].inShape, 'SE leaves the shape untouched')
+refuses(() => generatePythonCode(seModel as any, 'cifar10'), 'SE Block')
+refuses(() => generateKerasCode(seModel as any, 'cifar10'), 'SE Block')
+const withoutSe = estimateParams([seModel[0], seModel[2], seModel[3]] as any, 'cifar10')
+const withSe = estimateParams(seModel as any, 'cifar10')
+assert(withoutSe !== null && withSe !== null && withSe > withoutSe, `estimateParams counts the SE gate (${withoutSe} → ${withSe})`)
+// Same conv stack, two different heads: GAP must estimate far fewer parameters
+// than Flatten. This is the whole reason the block exists on 64×64 photos.
+const sameStackFlatten: any[] = [...gapModel.slice(0, 4), { id: 'e2', type: 'flatten', label: 'Flatten', params: {} }, gapModel[5], gapModel[6]]
+const flattenParams = estimateParams(sameStackFlatten as any, 'cifar10')!
+const gapParams = estimateParams(gapModel as any, 'cifar10')!
+assert(gapParams < flattenParams, `GAP head (${gapParams}) must be smaller than a Flatten head (${flattenParams})`)
+assert(flattenParams / gapParams > 5, `GAP should cut this model by several times over (${flattenParams} → ${gapParams})`)
 
 const starterOut = generatePythonCode(starter as any) // smoke: default arg works
 assert(starterOut.includes('num_classes'), 'default dataset arg works')

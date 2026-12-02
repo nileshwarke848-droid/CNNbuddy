@@ -52,6 +52,20 @@ export function simulateShapes(layers: LayerNode[], meta: DatasetMeta): ShapeSte
       rec.inShape = `${spatial}×${spatial}×${channels}`
       rec.outShape = `${ns}×${ns}×${channels}`
       spatial = ns
+    } else if (layer.type === 'gap') {
+      if (flat !== null) {
+        // Nothing left to pool once the grid became a list — display-only here.
+        rec.inShape = String(flat)
+        rec.outShape = String(flat)
+      } else {
+        // Global Average Pooling: the grid collapses to 1×1, channels unchanged.
+        rec.inShape = `${spatial}×${spatial}×${channels}`
+        rec.outShape = `1×1×${channels}`
+        spatial = 1
+      }
+    } else if (layer.type === 'seblock') {
+      rec.inShape = flat !== null ? String(flat) : `${spatial}×${spatial}×${channels}`
+      rec.outShape = rec.inShape
     } else if (layer.type === 'resblock') {
       const f = Number(p.filters ?? 32), stride = Number(p.stride ?? 1)
       const ns = Math.floor((spatial - 1) / stride) + 1
