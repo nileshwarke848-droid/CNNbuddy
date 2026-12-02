@@ -29,20 +29,22 @@ If the install fails, read the message — it usually says exactly what's missin
 
 That's it. You built, trained and understood an AI. Everything else in this app is a variation on that loop.
 
+**Numbers instead of pictures?** Upload a `.csv` spreadsheet, pick the column that holds the answer, and choose whether that answer is a **category** (churned: yes/no, which city) or a **number** (days, price). The same Train button then learns from your rows — the Dense/Activation/Dropout blocks on your canvas are used, picture-only blocks are listed as skipped with the reason, and the trained model is saved so you can label a new spreadsheet afterwards.
+
 ## 4. The 20-minute tour (in order)
 
 | Step | Where | What you'll learn |
 |---|---|---|
-| 1 | Maker | What layers (the building blocks) are: Conv2D [a magnifying glass that finds edges/textures], Dense [the final decision maker], MaxPool [shrinks the image, keeps the important bits] |
+| 1 | Maker | What layers (the building blocks) are: Conv2D [a magnifying glass that finds edges/textures], Dense [the final decision maker], MaxPool [shrinks the image, keeps the important bits], Global Avg Pool [squeezes each feature map to one number so photo models stay small], SE Block [scores each feature map and turns it up or down] |
 | 2 | Train panel | Training (the practice phase), epochs [one full pass through the pictures], batch size [how many pictures it looks at before updating itself], learning rate [how big a correction it makes each time — tiny = safe, big = chaos] |
 | 3 | Canvas | After training, your layers show the *actual* filters the CNN learned, drawn as thumbnails |
 | 4 | Guide | Plain-word explanations of every layer and setting (read at your own pace — it's a small encyclopedia, not a textbook) |
 | 5 | Grad-CAM | "Which pixels convinced it?" — a heatmap of what the CNN looked at when deciding |
-| 6 | Use my model | Put the trained model to work on **your own** pictures: a folder or ZIP in, a spreadsheet out |
+| 6 | Use my model | Put the trained model to work on **your own** files: a folder or ZIP of pictures in, a spreadsheet out — or a CSV of new rows in, your rows back with the answer column filled in |
 | 7 | Game Lab | Watch a CNN learn to play a tiny arcade game by itself (reinforcement learning [learning by trial, reward and punishment — no examples given]) |
 | 8 | Export | Turn your canvas into real Python code you can run anywhere |
 
-### Using your model on your own pictures (the part people actually want)
+### Using your model on your own files (the part people actually want)
 
 Training on MNIST proves the idea; your own files are the point. Open **🔎 Use my model**:
 
@@ -53,6 +55,17 @@ Training on MNIST proves the idea; your own files are the point. Open **🔎 Use
 5. **Take the results** — download the CSV spreadsheet (opens in Excel, LibreOffice or Google Sheets), and optionally **copy** the pictures into one folder per label. Copying never moves, renames or deletes your originals.
 
 Two honest notes: confidence is the model's opinion, not a guarantee — always look at the review pile; and it classifies *whole pictures*, so it cannot read text inside an image (no OCR) or count objects in one. Limits are 5,000 pictures and 1 GB per job, and CNNbuddy keeps the last 5 jobs.
+
+### Labelling a new spreadsheet
+
+Trained on a CSV? The same screen takes the other half of the job:
+
+1. **Pick the spreadsheet model** — the dropdown lists the CSV models you trained on this PC, with what each one learned to predict and how it scored.
+2. **Add a CSV of new rows** — labels are not needed. Columns are matched **by name**, so the file may be in a different order and may carry extra columns; if a column the model learned from is missing, the run stops and names it.
+3. **Run** — you get your own rows back with the answer filled in. A category answer comes with a confidence, a second guess and a `check by hand?` flag; a number answer comes with a flag when the row falls outside the range the model trained on.
+4. **Download** — a new CSV file (your original is never modified). Limits: 50,000 rows and 64 MB per run.
+
+Honest notes: if your new file happens to contain the real answers, CNNbuddy tells you how often it agreed — a rough check, not a score to trust blindly. A pattern in your data is **not** proof of a cause, and spreadsheet models cannot be exported as code yet.
 
 ## 5. Words you'll meet (cheat sheet)
 
@@ -95,7 +108,7 @@ A simple way to choose:
 - **Older/lower-memory computer:** start with a small quantized local model or a hosted model; do not download a model until you check its size and provider privacy/cost.
 - **More memory and a capable GPU:** larger local models may fit and respond faster. Exact fit depends on model size, quantization, context length, operating system, and free memory; CNNbuddy does not automatically benchmark or guarantee fit.
 - **Classification / “which option should I choose?” tasks:** a small decision-tree or other focused model can be cheaper and easier to explain than a chat LLM. CNNbuddy does not yet provide a no-code decision-model builder or a model router that automatically chooses between AI systems.
-- **Learning how an AI learns:** CNNbuddy can train bounded small image models. General table, text, audio, local-LLM management, and training a language model from scratch are planned—not current capabilities. Existing-model use is different from training from scratch.
+- **Learning how an AI learns:** CNNbuddy can train bounded small image models and small spreadsheet models (predicting a category or a number from CSV columns). Text and audio model building, local-LLM management, a decision router, and training a language model from scratch are planned—not current capabilities. Existing-model use is different from training from scratch.
 
 Use only data you are allowed to share. The knowledge-pack switch is optional, and My Agent's current document matching is basic word matching, not a guarantee of correct answers.
 

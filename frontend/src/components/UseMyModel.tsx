@@ -393,7 +393,7 @@ export default function UseMyModel({ layers, settings, backendOnline, onNotify }
                         <option key={model.name} value={model.name}>
                           {model.name} — {model.task === 'number'
                             ? `estimates ${model.label || 'a number'}`
-                            : `${(model.labels || []).length} answers for ${model.label || 'the last column'}`}
+                            : `${(model.labels || []).length} answers for ${model.label || 'the answer column'}`}
                           {model.rows?.train ? ` (${model.rows.train} rows trained)` : ''}
                         </option>
                       ))}

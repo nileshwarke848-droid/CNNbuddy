@@ -128,7 +128,7 @@ def list_csv() -> List[dict]:
             with open(path, newline="", encoding="utf-8", errors="ignore") as f:
                 rows = sum(1 for _ in f) - 1
             out.append({"id": f"csv:{name}", "name": name, "kind": "csv",
-                        "desc": f"Your CSV — {max(rows,0)} rows (label = last column)"})
+                        "desc": f"Your CSV — {max(rows,0)} rows (you pick the answer column in the Train panel)"})
     return out
 
 

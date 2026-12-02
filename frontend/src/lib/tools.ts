@@ -169,7 +169,7 @@ export const TOOLS: Tool[] = [
   { id: 'ds_fashion', label: 'Fashion-MNIST', icon: '👕', cat: 'data', color: C.data, kind: 'action', action: 'guide', desc: 'Clothes instead of digits — same shape as MNIST' },
   { id: 'ds_cifar', label: 'CIFAR-10 Photos', icon: '📷', cat: 'data', color: C.data, kind: 'action', action: 'guide', desc: '60k color photos — the real test' },
   { id: 'ds_custom', label: 'Your Images (ZIP/folder)', icon: '📁', cat: 'data', color: C.data, kind: 'action', action: 'guide', desc: 'One subfolder per class — upload in the Dataset panel' },
-  { id: 'ds_csv', label: 'Your CSV', icon: '📊', cat: 'data', color: C.data, kind: 'action', action: 'guide', desc: 'Label in the last column — MLP mode, automatic' },
+  { id: 'ds_csv', label: 'Your CSV', icon: '📊', cat: 'data', color: C.data, kind: 'action', action: 'guide', desc: 'Pick the answer column, and whether it is a category or a number — your canvas blocks are used' },
   { id: 'ds_combiner', label: 'Pre-made Models', icon: '🧬', cat: 'data', color: C.data, kind: 'action', action: 'combiner', desc: 'Start from a pre-made architecture in the Combiner' },
 
   /* ── Export & deploy (advisory actions) ───────────────────── */

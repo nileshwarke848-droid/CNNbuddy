@@ -11,9 +11,11 @@ Plain words: the Python side that does the math. If the frontend is the **face**
 | `app/model.py` | The model factory: turns layer settings into actual neural-network blocks (Conv2D etc.). |
 | `app/shapes.py` | The shape simulator in Python (a sibling of the TypeScript one) — predicts `28×28×32`-style shapes, validates layer order before training. |
 | `app/paths.py` | Chooses where shared read-only files and writable user data live. Source installs keep their existing folders; the standalone Windows app writes projects, datasets, and weights under the Windows user profile so updates do not overwrite them. |
-| `app/datasets.py` | Dataset loaders: MNIST/Fashion/CIFAR ✓, your image folders/ZIPs ✓, your CSVs ✓, augmentation, train/val split. |
+| `app/datasets.py` | Dataset loaders: MNIST/Fashion/CIFAR ✓, your image folders/ZIPs ✓ (JPG/PNG/BMP/WEBP/TIFF/GIF, plus HEIC via the optional `pillow-heif`), your CSVs ✓ (spec-driven row reader), augmentation, train/val split. |
+| `app/tables.py` | **Spreadsheet models, PyTorch-free**: reads a CSV, decides category vs number, turns word columns into flags and scales numbers (all learned from the training rows only), saves/loads the recipe next to the weights, checks a new file against it, and writes labelled results row-by-row. |
+| `app/image_formats.py` | Which picture extensions are accepted, the HEIC plugin check, and the plain-English refusal for anything else. |
 | `app/gradcam.py` | Grad-CAM: computes which pixels drove the decision, returns an overlay image. |
-| `app/predict.py` | **Use my model** (batch prediction): stages the user's own pictures in a job folder, runs the trained canvas model over them, writes a CSV spreadsheet (best guess, confidence, next two guesses, needs-review flag), and can copy — never move — the pictures into one folder per label. The PyTorch part is imported lazily, so the limits, CSV, ZIP-safety and sorting logic are unit-tested without the AI engine. |
+| `app/predict.py` | **Use my model** (batch prediction): stages the user's own pictures *or* a CSV in a job folder, runs the trained model over them, writes a results spreadsheet, and can copy — never move — pictures into one folder per label. Spreadsheet runs rebuild the trained network from its saved recipe and stream the labelled rows out. The PyTorch part is imported lazily, so the limits, CSV, ZIP-safety and sorting logic are unit-tested without the AI engine. |
 | `app/weights.py` | Saves/loads `.pt` weight files; resume-training support. |
 | `app/export.py` | Server-side export helpers (backend reference exporter). |
 | `app/content.py` | The Guide + FAQ + About text the backend serves. Edit **together** with `frontend/src/lib/content.ts`. |
