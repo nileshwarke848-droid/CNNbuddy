@@ -252,6 +252,9 @@ def _train_stream(layers: list, settings: dict):
         # used again on new rows from 🔎 Use my model.
         os.makedirs(os.path.dirname(weights_file), exist_ok=True)
         torch.save(model.state_dict(), weights_file)
+        # Save the exact shape too, so "Use my model" can rebuild this network
+        # later without depending on the canvas still looking the same.
+        table_specs.record_plan(table_name, report)
         payload = {
             "name": table_name,
             "task": table_task,

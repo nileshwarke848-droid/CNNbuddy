@@ -150,8 +150,22 @@ def build_table_model(layers: list, in_features: int, outputs: int, task: str = 
     Returns (model, plan).
     """
     plan = plan_table_model(layers, in_features, outputs, task=task)
+    return table_model_from_plan(plan), plan
+
+
+def table_model_from_plan(plan: dict):
+    """Turn a table-model plan back into real layers.
+
+    Prediction calls this with the plan stored beside the weights, so it rebuilds
+    exactly the network that was trained. It never depends on the canvas still
+    looking the same, and it cannot quietly use a different model than the one
+    that produced the score.
+    """
+    steps = (plan or {}).get("steps") or []
+    if not steps:
+        raise ValueError("That spreadsheet model has no saved shape - train it again to save one.")
     modules = []
-    for step in plan["steps"]:
+    for step in steps:
         op = step.get("op")
         if op == "linear":
             modules.append(nn.Linear(int(step["in"]), int(step["out"])))
@@ -163,14 +177,12 @@ def build_table_model(layers: list, in_features: int, outputs: int, task: str = 
             modules.append(_activation(str(step["kind"])))
         else:
             raise ValueError(f"Unknown table model step '{op}'")
-    if not modules:
-        raise ValueError("The spreadsheet model plan produced no layers.")
     model = nn.Sequential(*modules)
+    expected = int((plan or {}).get("parameters") or 0)
     actual = sum(p.numel() for p in model.parameters())
-    if abs(actual - int(plan["parameters"])) > 8:
-        # The estimate and the real thing must agree, or the pre-flight check lies.
-        raise ValueError(f"Internal mismatch: planned {plan['parameters']:,} parameters but built {actual:,}.")
-    return model, plan
+    if expected and abs(actual - expected) > 8:
+        raise ValueError(f"The saved spreadsheet model does not match its recipe (planned {expected:,} parameters, built {actual:,}) - train it again.")
+    return model
 
 
 def model_summary(model) -> str:

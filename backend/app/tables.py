@@ -768,12 +768,15 @@ def reorder_row(row: Sequence[str], mapping: Sequence[int]) -> List[str]:
     return out
 
 
-def iter_new_rows(path: str, spec: Dict[str, Any]) -> Iterator[Dict[str, Any]]:
+def iter_new_rows(path: str, spec: Dict[str, Any], max_rows: Optional[int] = None) -> Iterator[Dict[str, Any]]:
     """Stream a new spreadsheet, encoded the same way the model was trained.
 
     Yields one dict per row: ``row`` (original cells, in the new file's order),
     ``features``, ``missing``, ``unknown``, ``problems`` (plain-English list).
+    Stops after ``max_rows`` rows (default MAX_PREDICT_ROWS) so a huge file cannot
+    run away — the caller reports what was left out.
     """
+    limit = MAX_PREDICT_ROWS if max_rows is None else max(1, int(max_rows))
     header = read_header(path)
     mapping = map_columns(header, spec)
     label_index_new = next((i for i, name in enumerate(header)
@@ -786,7 +789,7 @@ def iter_new_rows(path: str, spec: Dict[str, Any]) -> Iterator[Dict[str, Any]]:
             raw = handle.readline()
             if not raw:
                 break
-            if seen >= MAX_PREDICT_ROWS:
+            if seen >= limit:
                 break
             text = raw.decode("utf-8", errors="replace").rstrip("\r\n")
             if not text.strip():
@@ -850,51 +853,163 @@ def write_prediction_csv(out_path: str, spec: Dict[str, Any], header: Sequence[s
     return counts
 
 
-def summarise_predictions(spec: Dict[str, Any], results: Sequence[Dict[str, Any]],
-                          threshold: float = 70.0) -> Dict[str, Any]:
-    """Plain-English totals for the results screen."""
-    total = len(results)
-    review = sum(1 for r in results if r.get("needsReview"))
-    blank = sum(1 for r in results if not r.get("predicted"))
+class PredictionCsvWriter:
+    """Write a copy of the user's spreadsheet with CNNbuddy's answers appended.
+
+    Row by row, so a long job can report progress while it writes, and so the
+    whole file never has to sit in memory. The user's original file is only ever
+    read — the answers go to a new file, and a failed run leaves no half-written
+    result behind (the temporary file is removed).
+    """
+
+    def __init__(self, out_path: str, spec: Dict[str, Any], header: Sequence[str]):
+        self.out_path = out_path
+        self.extra = prediction_columns(spec)
+        self.counts = {"rows": 0, "review": 0, "blank": 0}
+        self._tmp = f"{out_path}.tmp"
+        self._closed = False
+        self._handle = open(self._tmp, "w", encoding="utf-8-sig", newline="")
+        self._writer = csv.writer(self._handle)
+        self._writer.writerow([str(h) for h in header] + self.extra)
+
+    def add(self, record: Dict[str, Any]) -> None:
+        if self._closed:
+            raise TableError("That spreadsheet has already been finished — start a new run.")
+        row = [str(c) for c in record.get("row") or []]
+        row += ["" if v is None else str(v) for v in record.get("values") or []]
+        self._writer.writerow(row)
+        self.counts["rows"] += 1
+        if record.get("needsReview"):
+            self.counts["review"] += 1
+        if not (record.get("values") or [""])[0]:
+            self.counts["blank"] += 1
+
+    def close(self) -> Dict[str, int]:
+        if self._closed:
+            return self.counts
+        self._closed = True
+        self._handle.flush()
+        self._handle.close()
+        os.replace(self._tmp, self.out_path)
+        return self.counts
+
+    def abort(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            self._handle.close()
+        finally:
+            if os.path.exists(self._tmp):
+                os.unlink(self._tmp)
+
+    def __enter__(self) -> "PredictionCsvWriter":
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> bool:
+        if exc_type is None:
+            self.close()
+        else:
+            self.abort()
+        return False
+
+
+def write_prediction_csv(out_path: str, spec: Dict[str, Any], header: Sequence[str],
+                         results: Iterable[Dict[str, Any]]) -> Dict[str, int]:
+    """One-shot version of PredictionCsvWriter (used by tests and small runs)."""
+    with PredictionCsvWriter(out_path, spec, header) as writer:
+        for record in results:
+            writer.add(record)
+    return writer.counts
+
+
+# ---------------------------------------------------------------------------
+# Totals for a labelling run — accumulated row by row so nothing has to be held
+# in memory, then turned into the plain-English summary the screen shows.
+# ---------------------------------------------------------------------------
+
+def new_totals() -> Dict[str, Any]:
+    return {
+        "rows": 0, "review": 0, "blank": 0,
+        "perLabel": {}, "confidenceSum": 0.0, "confidenceCount": 0,
+        "agreementCorrect": 0, "agreementRows": 0,
+        "errorSum": 0.0, "errorCount": 0, "outside": 0,
+        "smallest": None, "largest": None,
+    }
+
+
+def add_to_totals(totals: Dict[str, Any], record: Dict[str, Any]) -> None:
+    """Fold one labelled row into the running totals."""
+    totals["rows"] += 1
+    if record.get("needsReview"):
+        totals["review"] += 1
+    predicted = record.get("predicted")
+    if not predicted:
+        totals["blank"] += 1
+        return
+    confidence = record.get("confidence")
+    if confidence is not None:
+        totals["confidenceSum"] += float(confidence)
+        totals["confidenceCount"] += 1
+        totals["perLabel"][predicted] = totals["perLabel"].get(predicted, 0) + 1
+    if record.get("actualLabel"):
+        totals["agreementRows"] += 1
+        if str(record["actualLabel"]) == str(predicted):
+            totals["agreementCorrect"] += 1
+    number = record.get("predictedNumber")
+    if number is not None:
+        value = float(number)
+        totals["smallest"] = value if totals["smallest"] is None else min(totals["smallest"], value)
+        totals["largest"] = value if totals["largest"] is None else max(totals["largest"], value)
+        if record.get("outsideRange"):
+            totals["outside"] += 1
+        actual = to_number(record.get("actualLabel"))
+        if actual is not None:
+            totals["errorSum"] += abs(value - actual)
+            totals["errorCount"] += 1
+
+
+def summarise_table_run(spec: Dict[str, Any], totals: Dict[str, Any], threshold: float = 70.0) -> Dict[str, Any]:
+    """Plain-English totals for the results screen — no invented numbers."""
     summary: Dict[str, Any] = {
         "task": spec.get("task"),
-        "total": total,
-        "predicted": total - blank,
-        "unreadable": blank,
-        "needsReview": review,
+        "total": totals["rows"],
+        "predicted": totals["rows"] - totals["blank"],
+        "unreadable": totals["blank"],
+        "needsReview": totals["review"],
         "thresholdPercent": threshold,
     }
     if spec.get("task") == "number":
-        values = [float(r["predictedNumber"]) for r in results if r.get("predictedNumber") is not None]
-        outside = sum(1 for r in results if r.get("outsideRange"))
         summary.update({
-            "smallest": min(values) if values else None,
-            "largest": max(values) if values else None,
-            "average": round(sum(values) / len(values), 4) if values else None,
-            "outsideTrainingRange": outside,
+            "smallest": totals["smallest"],
+            "largest": totals["largest"],
+            "average": round((totals["smallest"] + totals["largest"]) / 2, 4) if totals["smallest"] is not None else None,
+            "outsideTrainingRange": totals["outside"],
         })
-        actual = [(float(r["predictedNumber"]), to_number(r.get("actualLabel")))
-                  for r in results if r.get("predictedNumber") is not None]
-        pairs = [(p, a) for p, a in actual if a is not None]
-        if pairs:
-            summary["meanAbsoluteError"] = round(sum(abs(p - a) for p, a in pairs) / len(pairs), 4)
-            summary["scoredRows"] = len(pairs)
+        if totals["errorCount"]:
+            summary["meanAbsoluteError"] = round(totals["errorSum"] / totals["errorCount"], 4)
+            summary["scoredRows"] = totals["errorCount"]
     else:
-        counts: Dict[str, int] = {}
-        confidence: List[float] = []
-        correct = scored = 0
-        for item in results:
-            label = item.get("predicted")
-            if label:
-                counts[label] = counts.get(label, 0) + 1
-                confidence.append(float(item.get("confidence") or 0.0))
-            actual = item.get("actualLabel")
-            if actual and label:
-                scored += 1
-                correct += int(actual == label)
-        summary["perLabel"] = [{"label": k, "count": v} for k, v in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))]
-        summary["averageConfidencePercent"] = round(sum(confidence) / len(confidence), 2) if confidence else None
-        if scored:
-            summary["agreementPercent"] = round(100.0 * correct / scored, 2)
-            summary["agreementRows"] = scored
+        summary["perLabel"] = [{"label": k, "count": v}
+                               for k, v in sorted(totals["perLabel"].items(), key=lambda kv: (-kv[1], kv[0]))]
+        summary["averageConfidencePercent"] = (round(totals["confidenceSum"] / totals["confidenceCount"], 2)
+                                               if totals["confidenceCount"] else None)
+        if totals["agreementRows"]:
+            summary["agreementPercent"] = round(100.0 * totals["agreementCorrect"] / totals["agreementRows"], 2)
+            summary["agreementRows"] = totals["agreementRows"]
     return summary
+
+
+def record_plan(name: str, plan: Dict[str, Any]) -> None:
+    """Store the exact shape of the trained model beside the recipe.
+
+    Prediction rebuilds the network from this plan, so it does not depend on the
+    canvas still looking the way it did during training — and it cannot silently
+    use a different model than the one that produced the score.
+    """
+    try:
+        spec = load_spec(name)
+    except TableError:
+        return
+    spec["plan"] = plan
+    save_spec(name, spec)

@@ -371,37 +371,78 @@ def test_write_prediction_csv_keeps_original_columns_and_appends_answers(tmp_pat
     assert os.path.isfile(source)                       # the original is never touched
 
 
-def test_summarise_category_predictions(trained):
-    results = [
-        {"predicted": "no", "confidence": 90.0, "needsReview": False, "actualLabel": "no"},
-        {"predicted": "yes", "confidence": 55.0, "needsReview": True, "actualLabel": "no"},
-        {"predicted": "", "confidence": 0.0, "needsReview": True, "actualLabel": ""},
-    ]
-    summary = tables.summarise_predictions(trained, results, threshold=70.0)
+def test_prediction_writer_appends_answers_and_never_touches_the_original(tmp_path, trained):
+    source = write_csv(tmp_path / "new.csv", "age,city,notes,spend,churned\n",
+                       ["31,Nagpur,fine,120.5,no\n", "45,Pune,broken,10,yes\n"])
+    before = open(source, encoding="utf-8").read()
+    out = str(tmp_path / "out.csv")
+    with tables.PredictionCsvWriter(out, trained, ["age", "city", "notes", "spend", "churned"]) as writer:
+        writer.add({"row": ["31", "Nagpur", "fine", "120.5", "no"],
+                    "values": ["no", "82.5", "yes", "17.5", "no"], "needsReview": False})
+        writer.add({"row": ["45", "Pune", "broken", "10", "yes"],
+                    "values": ["", "", "", "", "yes"], "needsReview": True})
+        counts = writer.counts
+    assert counts == {"rows": 2, "review": 1, "blank": 1}
+    assert open(source, encoding="utf-8").read() == before          # original untouched
+    assert not os.path.exists(out + ".tmp")                         # no leftovers
+    lines = open(out, encoding="utf-8-sig").read().splitlines()
+    assert lines[0].endswith("predicted_churned,confidence_percent,second_guess,second_percent,needs_review")
+    assert len(lines) == 3
+
+
+def test_prediction_writer_abort_leaves_no_file_behind(tmp_path, trained):
+    out = str(tmp_path / "out.csv")
+    writer = tables.PredictionCsvWriter(out, trained, ["age", "city", "notes", "spend", "churned"])
+    writer.add({"row": ["1", "2", "3", "4", "5"], "values": ["no", "1", "", "", "no"]})
+    writer.abort()
+    assert not os.path.exists(out)
+    assert not os.path.exists(out + ".tmp")
+
+
+def test_totals_fold_rows_and_summarise_a_category_run(trained):
+    totals = tables.new_totals()
+    tables.add_to_totals(totals, {"predicted": "no", "confidence": 90.0, "needsReview": False, "actualLabel": "no"})
+    tables.add_to_totals(totals, {"predicted": "yes", "confidence": 55.0, "needsReview": True, "actualLabel": "no"})
+    tables.add_to_totals(totals, {"predicted": "", "confidence": None, "needsReview": True, "actualLabel": ""})
+    summary = tables.summarise_table_run(trained, totals, threshold=70.0)
     assert summary["task"] == "category"
     assert summary["total"] == 3 and summary["predicted"] == 2 and summary["unreadable"] == 1
     assert summary["needsReview"] == 2
     assert summary["averageConfidencePercent"] == 72.5
     assert summary["perLabel"] == [{"label": "no", "count": 1}, {"label": "yes", "count": 1}]
     assert summary["agreementPercent"] == 50.0 and summary["agreementRows"] == 2
+    assert "meanAbsoluteError" not in summary
 
 
-def test_summarise_number_predictions(tmp_path):
+def test_totals_summarise_a_number_run(tmp_path):
     spec = tables.build_spec(write_csv(tmp_path / "prices.csv", "rooms,area,price\n",
                                        [f"{i},{40 + i * 7},{1000 + i * 137.5}\n" for i in range(30)]))
-    results = [
-        {"predicted": "yes", "predictedNumber": 1200.0, "needsReview": False, "outsideRange": False, "actualLabel": "1137.5"},
-        {"predicted": "yes", "predictedNumber": 5000.0, "needsReview": True, "outsideRange": True, "actualLabel": ""},
-        {"predicted": "", "predictedNumber": None, "needsReview": True, "outsideRange": False, "actualLabel": ""},
-    ]
-    summary = tables.summarise_predictions(spec, results)
+    totals = tables.new_totals()
+    tables.add_to_totals(totals, {"predicted": "yes", "predictedNumber": 1200.0, "needsReview": False,
+                                  "outsideRange": False, "actualLabel": "1137.5"})
+    tables.add_to_totals(totals, {"predicted": "yes", "predictedNumber": 5000.0, "needsReview": True,
+                                  "outsideRange": True, "actualLabel": "not a number"})
+    tables.add_to_totals(totals, {"predicted": "", "predictedNumber": None, "needsReview": True,
+                                  "outsideRange": False, "actualLabel": ""})
+    summary = tables.summarise_table_run(spec, totals)
     assert summary["task"] == "number"
     assert summary["total"] == 3 and summary["predicted"] == 2 and summary["unreadable"] == 1
     assert summary["smallest"] == 1200.0 and summary["largest"] == 5000.0
-    assert summary["average"] == 3100.0
     assert summary["outsideTrainingRange"] == 1
     assert summary["meanAbsoluteError"] == 62.5 and summary["scoredRows"] == 1
-    assert "perLabel" not in summary
+    assert "perLabel" not in summary and "averageConfidencePercent" not in summary
+
+
+def test_record_plan_round_trips_so_prediction_can_rebuild_the_model(sales, table_root):
+    tables.save_spec("sales", tables.build_spec(sales))
+    plan = {"task": "category", "width": 5, "outputs": 2, "fallback": True,
+            "steps": [{"op": "linear", "in": 5, "out": 2}], "parameters": 12,
+            "used": ["x"], "skipped": [], "removedSoftmax": False}
+    tables.record_plan("sales", plan)
+    assert tables.load_spec("sales")["plan"] == plan
+    assert tables.load_spec("sales")["labels"] == ["no", "yes"]     # recipe still intact
+    tables.record_plan("missing-dataset", plan)                     # no crash, no file created
+    assert not os.path.isfile(tables.spec_path("missing-dataset"))
 
 
 def test_label_target_and_decode_round_trip(trained):
@@ -410,3 +451,10 @@ def test_label_target_and_decode_round_trip(trained):
     assert tables.label_target("maybe", trained) is None
     assert tables.decode_label(0, trained) == "no"
     assert tables.decode_label(99, trained) == ""
+
+
+def test_iter_new_rows_honours_an_explicit_row_cap(tmp_path, trained):
+    path = write_csv(tmp_path / "cap.csv", SALES_HEADER, SALES_ROWS)
+    assert len(list(tables.iter_new_rows(path, trained, max_rows=2))) == 2
+    assert len(list(tables.iter_new_rows(path, trained, max_rows=0))) == 1   # clamped up, never unbounded
+    assert len(list(tables.iter_new_rows(path, trained))) == 10              # default cap leaves a small file alone

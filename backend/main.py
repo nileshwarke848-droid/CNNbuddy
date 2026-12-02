@@ -17,7 +17,7 @@ from pydantic import BaseModel
 from app.train import train_stream, _TRAIN_LOCK
 from app.weights import inspect_model, MODEL_PATH
 from app.gradcam import gradcam
-from app.predict import STORE as PREDICT_STORE, MAX_PREVIEW_ROWS as PREDICT_PREVIEW_ROWS, MAX_UPLOAD_BYTES as PREDICT_MAX_UPLOAD_BYTES, MAX_IMAGES_PER_JOB as MAX_IMAGES_PER_PREDICT_JOB, MAX_STORED_JOBS as MAX_STORED_PREDICT_JOBS, build_csv as build_prediction_csv, predict_stream
+from app.predict import STORE as PREDICT_STORE, MAX_PREVIEW_ROWS as PREDICT_PREVIEW_ROWS, MAX_UPLOAD_BYTES as PREDICT_MAX_UPLOAD_BYTES, MAX_IMAGES_PER_JOB as MAX_IMAGES_PER_PREDICT_JOB, MAX_STORED_JOBS as MAX_STORED_PREDICT_JOBS, MAX_TABLE_ROWS_PER_JOB as MAX_TABLE_ROWS_PER_PREDICT_JOB, MAX_TABLE_BYTES as MAX_TABLE_BYTES_PER_PREDICT_JOB, build_csv as build_prediction_csv, predict_stream, predict_table_stream
 from app.datasets import dataset_health, list_custom, list_csv, safe_slug, safe_join, normalize_custom_root, scan_user_folder, CUSTOM_ROOT, CSV_ROOT, IMG_EXTS
 from app.export import export_pytorch_code, export_keras_code, export_onnx_model, KerasUnsupportedError
 from app.content import GUIDE, FAQ, ABOUT
@@ -68,6 +68,8 @@ async def cap_local_upload_requests(request: Request, call_next):
             return JSONResponse({"detail": "Local project backup requests are limited to 3 MB."}, status_code=413)
         if request.url.path.startswith("/api/predict/jobs") and size > PREDICT_MAX_UPLOAD_BYTES + 1024 * 1024:
             return JSONResponse({"detail": "A batch prediction job is limited to 1 GB of pictures. Split the folder into smaller jobs."}, status_code=413)
+        if request.url.path.startswith("/api/predict/tables") and size > MAX_TABLE_BYTES_PER_PREDICT_JOB + 1024 * 1024:
+            return JSONResponse({"detail": "A spreadsheet is limited to 64 MB. Save only the columns you need and try again."}, status_code=413)
     response = await call_next(request)
     if request.url.path.startswith(("/api/lan-groups/", "/api/lan-files/")):
         response.headers["Cache-Control"] = "no-store, private"
@@ -772,7 +774,9 @@ def predict_jobs_list(request: Request):
         "maxImagesPerJob": MAX_IMAGES_PER_PREDICT_JOB,
         "maxUploadBytes": PREDICT_MAX_UPLOAD_BYTES,
         "maxStoredJobs": MAX_STORED_PREDICT_JOBS,
-    }}
+        "maxTableRowsPerJob": MAX_TABLE_ROWS_PER_PREDICT_JOB,
+        "maxTableBytes": MAX_TABLE_BYTES_PER_PREDICT_JOB,
+    }, "tables": table_specs.list_tables()}
 
 
 @app.post("/api/predict/jobs")
@@ -788,6 +792,25 @@ async def predict_jobs_create(request: Request, files: List[UploadFile] = File(.
             raise ValueError("No usable pictures found. Add JPG, PNG, BMP or WEBP files — or a ZIP of them.")
         return {"job": job}
     except ValueError as exc:
+        if job is not None:
+            try:
+                PREDICT_STORE.delete_job(job["id"])
+            except ValueError:
+                pass
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/predict/tables")
+async def predict_table_create(request: Request, file: UploadFile = File(...),
+                               tableModel: str = Form(...), name: str = Form("")):
+    """Stage a spreadsheet to be labelled by a model the user trained on this PC."""
+    _require_local_browser(request)
+    job = None
+    try:
+        job = PREDICT_STORE.create_job(name or (file.filename or ""), kind="table")
+        job = PREDICT_STORE.add_table_upload(job["id"], file.filename or "", file.file, tableModel)
+        return {"job": job}
+    except (ValueError, table_specs.TableError) as exc:
         if job is not None:
             try:
                 PREDICT_STORE.delete_job(job["id"])
@@ -815,10 +838,13 @@ def predict_job_detail(job_id: str, request: Request):
 @app.post("/api/predict/jobs/{job_id}/run")
 def predict_job_run(job_id: str, req: PredictRunRequest, request: Request):
     _require_local_browser(request)
-    return StreamingResponse(
-        predict_stream(PREDICT_STORE, job_id, req.layers, req.settings),
-        media_type="application/x-ndjson",
-    )
+    try:
+        kind = PREDICT_STORE.get_meta(job_id).get("kind", "images")
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    stream = (predict_table_stream(PREDICT_STORE, job_id, req.settings) if kind == "table"
+              else predict_stream(PREDICT_STORE, job_id, req.layers, req.settings))
+    return StreamingResponse(stream, media_type="application/x-ndjson")
 
 
 @app.get("/api/predict/jobs/{job_id}/results.csv")
@@ -826,6 +852,13 @@ def predict_job_csv(job_id: str, request: Request):
     _require_local_browser(request)
     try:
         meta = PREDICT_STORE.get_meta(job_id)
+        if meta.get("kind") == "table":
+            # The user's own columns plus CNNbuddy's answers, written during the run.
+            path = os.path.join(PREDICT_STORE.job_dir(job_id), "results.csv")
+            if not os.path.isfile(path):
+                raise ValueError("This spreadsheet run has no results yet. Run it first.")
+            return FileResponse(path, media_type="text/csv",
+                                headers={"Content-Disposition": f'attachment; filename="cnnbuddy-labelled-{meta["id"]}.csv"'})
         text = build_prediction_csv(PREDICT_STORE.load_rows(job_id), meta.get("thresholdPercent", 70))
     except ValueError as exc:
         raise HTTPException(404, str(exc)) from exc

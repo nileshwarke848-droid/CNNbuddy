@@ -293,3 +293,163 @@ def test_results_are_json_round_trippable(tmp_path):
     rows = _rows()
     store.save_results(job_id, rows, 70, "mnist")
     assert json.loads(json.dumps(store.load_rows(job_id))) == rows
+
+
+# ---------------------------------------------------------------------------
+# Spreadsheet (table) jobs — same job store, different payload. Still no torch.
+# ---------------------------------------------------------------------------
+
+from app import tables as table_specs   # noqa: E402  (grouped with the table tests)
+
+TABLE_HEADER = "age,city,spend,churned\n"
+TABLE_ROWS = [
+    "31,Nagpur,120.5,no\n",
+    "45,Pune,10,yes\n",
+    "22,Nagpur,300.25,no\n",
+    "67,Mumbai,55.0,yes\n",
+    "34,Pune,999.99,no\n",
+    "19,Mumbai,2,yes\n",
+    "50,Nagpur,480,no\n",
+    "28,Pune,75.5,no\n",
+    "41,Mumbai,150,yes\n",
+    "36,Nagpur,20.75,no\n",
+]
+
+
+@pytest.fixture
+def trained_table(tmp_path, monkeypatch):
+    """A spreadsheet model recipe saved the way training saves it."""
+    root = tmp_path / "tables"
+    root.mkdir()
+    monkeypatch.setattr(table_specs, "TABLE_ROOT", str(root))
+    source = tmp_path / "train.csv"
+    source.write_text(TABLE_HEADER + "".join(TABLE_ROWS), encoding="utf-8")
+    spec = table_specs.build_spec(str(source))
+    table_specs.save_spec("churn", spec)
+    return spec
+
+
+def new_csv_bytes(rows=TABLE_ROWS, header=TABLE_HEADER):
+    return io.BytesIO((header + "".join(rows)).encode("utf-8"))
+
+
+def test_table_job_is_created_without_a_picture_folder(tmp_path):
+    store = PredictJobStore(root=str(tmp_path / "jobs"))
+    job = store.create_job("March rows", kind="table")
+    assert job["kind"] == "table"
+    assert job["name"] == "March rows"
+    assert job["rows"] == 0 and job["images"] == 0
+    assert not os.path.isdir(store.images_dir(job["id"]))
+    assert os.path.isfile(store.table_input_path(job["id"])) is False
+    # unknown kinds fall back to pictures rather than guessing
+    assert store.create_job("", kind="weird")["kind"] == "images"
+
+
+def test_add_table_upload_stores_the_file_and_checks_it_against_the_model(tmp_path, trained_table):
+    store = PredictJobStore(root=str(tmp_path / "jobs"))
+    job = store.create_job(kind="table")
+    meta = store.add_table_upload(job["id"], "march.csv", new_csv_bytes(), "churn")
+    assert meta["tableModel"] == "churn"
+    assert meta["rows"] == 10
+    assert meta["task"] == "category"
+    assert meta["label"] == "churned"
+    assert meta["labels"] == ["no", "yes"]
+    assert meta["header"] == ["age", "city", "spend", "churned"]
+    assert meta["featureCount"] > 0
+    assert os.path.isfile(store.table_input_path(job["id"]))
+    assert store.list_jobs()[0]["kind"] == "table"
+
+
+def test_add_table_upload_accepts_reordered_and_extra_columns(tmp_path, trained_table):
+    store = PredictJobStore(root=str(tmp_path / "jobs"))
+    job = store.create_job(kind="table")
+    meta = store.add_table_upload(job["id"], "new.csv", new_csv_bytes(
+        rows=["Pune,31,10,no,x\n", "Nagpur,45,20,yes,y\n"],
+        header="city,age,spend,churned,invoice\n"), "churn")
+    assert meta["rows"] == 2
+    assert meta["extraColumns"] == ["invoice"]
+
+
+def test_add_table_upload_refuses_a_missing_needed_column(tmp_path, trained_table):
+    store = PredictJobStore(root=str(tmp_path / "jobs"))
+    job = store.create_job(kind="table")
+    with pytest.raises(ValueError, match="missing column"):
+        store.add_table_upload(job["id"], "bad.csv", new_csv_bytes(header="age,churned\n", rows=["31,no\n"]), "churn")
+    # the half-written file is cleaned up, and the job stays usable
+    assert not os.path.isfile(store.table_input_path(job["id"]))
+    assert store.get_meta(job["id"])["rows"] == 0
+
+
+def test_add_table_upload_refuses_the_wrong_file_or_model(tmp_path, trained_table):
+    store = PredictJobStore(root=str(tmp_path / "jobs"))
+    job = store.create_job(kind="table")
+    with pytest.raises(ValueError, match="needs a .csv file"):
+        store.add_table_upload(job["id"], "photo.png", io.BytesIO(b"x"), "churn")
+    with pytest.raises(ValueError, match="No table model recipe"):
+        store.add_table_upload(job["id"], "rows.csv", new_csv_bytes(), "never-trained")
+    with pytest.raises(ValueError, match="empty"):
+        store.add_table_upload(job["id"], "rows.csv", io.BytesIO(b""), "churn")
+
+
+def test_add_table_upload_enforces_the_size_cap(tmp_path, trained_table, monkeypatch):
+    monkeypatch.setattr(predict, "MAX_TABLE_BYTES", 64)
+    store = PredictJobStore(root=str(tmp_path / "jobs"))
+    job = store.create_job(kind="table")
+    with pytest.raises(ValueError, match=r"limited to \d+ MB"):
+        store.add_table_upload(job["id"], "rows.csv", new_csv_bytes(), "churn")
+    assert not os.path.isfile(store.table_input_path(job["id"]))
+
+
+def test_add_table_upload_caps_the_row_count_and_says_so(tmp_path, trained_table, monkeypatch):
+    monkeypatch.setattr(predict, "MAX_TABLE_ROWS_PER_JOB", 4)
+    store = PredictJobStore(root=str(tmp_path / "jobs"))
+    job = store.create_job(kind="table")
+    meta = store.add_table_upload(job["id"], "rows.csv", new_csv_bytes(), "churn")
+    assert meta["rows"] == 4
+    assert meta["truncatedRows"] == 6
+
+
+def test_picture_job_refuses_a_spreadsheet_upload(tmp_path, trained_table):
+    store = PredictJobStore(root=str(tmp_path / "jobs"))
+    pictures = store.create_job(kind="images")
+    with pytest.raises(ValueError, match="holds pictures"):
+        store.add_table_upload(pictures["id"], "rows.csv", new_csv_bytes(), "churn")
+
+
+def test_save_table_results_records_summary_and_preview(tmp_path, trained_table):
+    store = PredictJobStore(root=str(tmp_path / "jobs"))
+    job = store.create_job(kind="table")
+    store.add_table_upload(job["id"], "rows.csv", new_csv_bytes(), "churn")
+    preview = [{"rowNumber": 1, "row": ["31", "Nagpur", "120.5", "no"],
+                "values": ["no", "88.0", "yes", "12.0", "no"], "predicted": "no",
+                "confidence": 88.0, "needsReview": False}]
+    summary = {"task": "category", "total": 1, "predicted": 1, "unreadable": 0,
+               "needsReview": 0, "thresholdPercent": 70.0,
+               "perLabel": [{"label": "no", "count": 1}], "averageConfidencePercent": 88.0}
+    meta = store.save_table_results(job["id"], summary, preview, 70, {"rows": 1, "review": 0, "blank": 0})
+    assert meta["status"] == "done"
+    assert meta["summary"]["predicted"] == 1
+    assert meta["resultCounts"] == {"rows": 1, "review": 0, "blank": 0}
+    assert store.load_rows(job["id"]) == preview
+    assert store.list_jobs()[0]["hasResults"] is False      # no results.csv written by this call
+    assert store.list_jobs()[0]["hasSorted"] is False
+
+
+def test_sorting_is_refused_for_a_spreadsheet_run(tmp_path, trained_table):
+    store = PredictJobStore(root=str(tmp_path / "jobs"))
+    job = store.create_job(kind="table")
+    store.add_table_upload(job["id"], "rows.csv", new_csv_bytes(), "churn")
+    store.save_table_results(job["id"], {"total": 1}, [{"rowNumber": 1, "row": [], "values": ["no"]}], 70,
+                             {"rows": 1, "review": 0, "blank": 0})
+    with pytest.raises(ValueError, match="Sorting into folders is for pictures"):
+        store.sort_results(job["id"])
+
+
+def test_delete_removes_a_spreadsheet_run(tmp_path, trained_table):
+    store = PredictJobStore(root=str(tmp_path / "jobs"))
+    job = store.create_job(kind="table")
+    store.add_table_upload(job["id"], "rows.csv", new_csv_bytes(), "churn")
+    assert os.path.isfile(store.table_input_path(job["id"]))
+    store.delete_job(job["id"])
+    assert store.list_jobs() == []
+    assert not os.path.isdir(os.path.join(store.root, job["id"]))

@@ -26,6 +26,7 @@ import uuid
 import zipfile
 from typing import Any, Iterable, Iterator
 
+from . import tables as table_specs
 from .paths import data_path
 
 PREDICT_ROOT = data_path("predict")
@@ -36,6 +37,9 @@ MAX_UPLOAD_BYTES = 1024 * 1024 * 1024      # 1 GiB of pictures per job
 MAX_IMAGE_BYTES = 25 * 1024 * 1024         # 25 MiB per single picture
 MAX_SORTED_BYTES = 2 * 1024 * 1024 * 1024  # copying must not silently fill the disk
 MAX_STORED_JOBS = 5
+MAX_TABLE_ROWS_PER_JOB = 50_000        # rows labelled in one spreadsheet job
+MAX_TABLE_BYTES = table_specs.MAX_FILE_BYTES
+MAX_TABLE_BATCH = 256
 MAX_PREVIEW_ROWS = 40
 REVIEW_FOLDER = "_needs review"
 
@@ -278,14 +282,20 @@ class PredictJobStore:
     def images_dir(self, job_id: str) -> str:
         return os.path.join(self.job_dir(job_id), "images")
 
-    def create_job(self, name: str = "") -> dict[str, Any]:
+    def create_job(self, name: str = "", kind: str = "images") -> dict[str, Any]:
+        """Start a job. kind="images" holds pictures, kind="table" holds one CSV."""
+        kind = "table" if str(kind).lower() == "table" else "images"
         self._prune_old_jobs()
         job_id = uuid.uuid4().hex[:12]
         folder = os.path.join(self.root, job_id)
-        os.makedirs(os.path.join(folder, "images"), exist_ok=True)
+        if kind == "images":
+            os.makedirs(os.path.join(folder, "images"), exist_ok=True)
+        else:
+            os.makedirs(folder, exist_ok=True)
         meta = {
             "id": job_id,
-            "name": str(name or "").strip()[:80] or "Untitled batch",
+            "kind": kind,
+            "name": str(name or "").strip()[:80] or ("Untitled spreadsheet run" if kind == "table" else "Untitled batch"),
             "created": time.time(),
             "status": "staged",
             "images": 0,
@@ -299,8 +309,17 @@ class PredictJobStore:
             "finished": None,
             "error": "",
         }
+        if kind == "table":
+            meta.update({
+                "tableModel": "", "task": "", "label": "", "labels": [],
+                "featureCount": 0, "rows": 0, "truncatedRows": 0, "skippedWidth": 0,
+                "extraColumns": [], "header": [], "resultCounts": None,
+            })
         self._write_meta(job_id, meta)
         return meta
+
+    def table_input_path(self, job_id: str) -> str:
+        return os.path.join(self.job_dir(job_id), "input.csv")
 
     def _meta_path(self, job_id: str) -> str:
         return os.path.join(self.job_dir(job_id), "meta.json")
@@ -339,6 +358,7 @@ class PredictJobStore:
                 continue
             meta["hasResults"] = os.path.isfile(os.path.join(self.job_dir(entry), "results.csv"))
             meta["hasSorted"] = os.path.isdir(os.path.join(self.job_dir(entry), "sorted"))
+            meta.setdefault("kind", "images")
             jobs.append(meta)
         jobs.sort(key=lambda item: float(item.get("created", 0)), reverse=True)
         return jobs
@@ -414,6 +434,80 @@ class PredictJobStore:
         self._write_meta(job_id, meta)
         return meta
 
+    def add_table_upload(self, job_id: str, filename: str, stream, table_model: str = "") -> dict[str, Any]:
+        """Store one spreadsheet in a table job and check it against the trained model.
+
+        Refuses loudly when a column the model learned from is missing: guessing
+        from a shifted column would produce confident nonsense.
+        """
+        meta = self.get_meta(job_id)
+        if meta.get("kind") != "table":
+            raise ValueError("That job holds pictures. Start a new spreadsheet job for a CSV file.")
+        name = os.path.basename(str(filename or "").replace("\\", "/")).strip()
+        if not name.lower().endswith(".csv"):
+            raise ValueError("A spreadsheet run needs a .csv file. In Excel: File, Save As, CSV UTF-8.")
+        try:
+            spec = table_specs.load_spec(table_model)
+        except table_specs.TableError as exc:
+            raise ValueError(str(exc)) from exc
+        path = self.table_input_path(job_id)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        total = 0
+        with open(path, "wb") as out:
+            while True:
+                chunk = stream.read(256 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MAX_TABLE_BYTES:
+                    out.close()
+                    os.unlink(path)
+                    raise ValueError(f"A spreadsheet is limited to {MAX_TABLE_BYTES // (1024 * 1024)} MB.")
+                out.write(chunk)
+        if total == 0:
+            os.unlink(path)
+            raise ValueError("That spreadsheet is empty.")
+        try:
+            header = table_specs.read_header(path)
+            report = table_specs.check_new_file(path, spec)
+        except table_specs.TableError as exc:
+            os.unlink(path)
+            raise ValueError(str(exc)) from exc
+        if not report["ok"]:
+            os.unlink(path)
+            raise ValueError(report.get("problem") or "That spreadsheet does not match the model you trained.")
+        rows = min(int(report["rows"]), MAX_TABLE_ROWS_PER_JOB)
+        meta.update({
+            "tableModel": str(table_model),
+            "task": spec.get("task"),
+            "label": (spec.get("labelColumn") or {}).get("name"),
+            "labels": spec.get("labels") or [],
+            "featureCount": spec.get("featureCount"),
+            "rows": rows,
+            "truncatedRows": int(report.get("truncatedRows") or 0) + max(0, int(report["rows"]) - rows),
+            "skippedWidth": int(report.get("skippedWidth") or 0),
+            "extraColumns": report.get("extraColumns") or [],
+            "header": header,
+            "bytes": total,
+            "status": "staged",
+            "summary": None,
+            "finished": None,
+            "resultCounts": None,
+            "error": "",
+        })
+        self._write_meta(job_id, meta)
+        return meta
+
+    def save_table_results(self, job_id: str, summary: dict[str, Any], preview: list[dict[str, Any]],
+                           threshold_percent: float, counts: dict[str, int]) -> dict[str, Any]:
+        """results.csv is already written row by row; this keeps the summary and preview."""
+        threshold = clamp_threshold(threshold_percent)
+        with open(os.path.join(self.job_dir(job_id), "results.json"), "w", encoding="utf-8") as stream:
+            json.dump({"thresholdPercent": threshold, "rows": preview, "counts": counts, "summary": summary},
+                      stream, ensure_ascii=False)
+        return self.update_meta(job_id, status="done", summary=summary, thresholdPercent=threshold,
+                                finished=time.time(), resultCounts=counts, error="")
+
     def refresh_counts(self, job_id: str) -> dict[str, Any]:
         images, over_limit = collect_images(self.images_dir(job_id))
         meta = self.get_meta(job_id)
@@ -447,6 +541,8 @@ class PredictJobStore:
     def sort_results(self, job_id: str, threshold_percent: float | None = None) -> dict[str, Any]:
         rows = self.load_rows(job_id)
         meta = self.get_meta(job_id)
+        if meta.get("kind") == "table":
+            raise ValueError("Sorting into folders is for pictures. A spreadsheet run writes its answers into a new CSV you can download — your original file is never changed.")
         threshold = clamp_threshold(meta.get("thresholdPercent", 70.0) if threshold_percent is None else threshold_percent)
         result = copy_into_folders(rows, self.images_dir(job_id), os.path.join(self.job_dir(job_id), "sorted"), threshold)
         self.update_meta(job_id, thresholdPercent=threshold, sorted=result)
@@ -613,5 +709,187 @@ def predict_stream(store: PredictJobStore, job_id: str, layers: list, settings: 
         except ValueError:
             pass
         yield line({"type": "error", "message": f"Batch prediction stopped: {exc}"})
+    finally:
+        _TRAIN_LOCK.release()
+
+
+def predict_table_stream(store: PredictJobStore, job_id: str, settings: dict) -> Iterator[str]:
+    """Label the rows of a spreadsheet with a model the user trained on this PC.
+
+    Streams the same ndjson events as the picture run (log / progress / done /
+    error) so one screen can show both. The answers are written into a NEW csv
+    beside the job; the file the user uploaded is only ever read.
+    """
+    def line(payload: dict[str, Any]) -> str:
+        return json.dumps(payload, ensure_ascii=False) + "\n"
+
+    try:
+        meta = store.get_meta(job_id)
+    except ValueError as exc:
+        yield line({"type": "error", "message": str(exc)})
+        return
+    if meta.get("kind") != "table":
+        yield line({"type": "error", "message": "That job holds pictures, not a spreadsheet."})
+        return
+    if meta.get("status") == "running":
+        yield line({"type": "error", "message": "This job is already running."})
+        return
+    model_name = str(meta.get("tableModel") or "")
+    if not model_name:
+        yield line({"type": "error", "message": "Choose the spreadsheet model you trained first."})
+        return
+    input_path = store.table_input_path(job_id)
+    if not os.path.isfile(input_path):
+        yield line({"type": "error", "message": "This job has no spreadsheet in it yet. Add the CSV you want labelled."})
+        return
+
+    from .train import _TRAIN_LOCK
+    if not _TRAIN_LOCK.acquire(blocking=False):
+        yield line({"type": "error", "message": "Training is running on this PC. Wait for it to finish — two runs at once would fight over your CPU and the saved models."})
+        return
+
+    store.update_meta(job_id, status="running", error="")
+    writer = None
+    try:
+        import torch
+        from .model import table_model_from_plan
+
+        try:
+            spec = table_specs.load_spec(model_name)
+        except table_specs.TableError as exc:
+            raise ValueError(str(exc)) from exc
+        plan = spec.get("plan")
+        if not plan:
+            raise ValueError("That spreadsheet model was trained before CNNbuddy saved its shape. Train it once more and this run will work.")
+        weights_file = table_specs.weights_path(model_name)
+        if not os.path.isfile(weights_file):
+            raise ValueError(f"There are no saved weights for '{model_name}' — train it first.")
+        model = table_model_from_plan(plan)
+        try:
+            state = torch.load(weights_file, map_location="cpu", weights_only=True)
+            model.load_state_dict(state, strict=True)
+        except Exception as exc:
+            raise ValueError(f"The saved weights no longer match that model ({exc}). Train it again.") from exc
+        model.eval()
+
+        try:
+            threads = min(max(int(settings.get("cpuThreads", 2) or 2), 1), 4)
+        except (TypeError, ValueError):
+            threads = 2
+        try:
+            batch_size = min(max(int(settings.get("batchSize", 64) or 64), 1), MAX_TABLE_BATCH)
+        except (TypeError, ValueError):
+            batch_size = 64
+        threshold = clamp_threshold(settings.get("thresholdPercent", 70.0))
+        torch.set_num_threads(threads)
+
+        regression = spec.get("task") == "number"
+        label_name = str((spec.get("labelColumn") or {}).get("name") or "answer")
+        header = table_specs.read_header(input_path)
+        total_rows = int(meta.get("rows") or 0)
+        label_stats = spec.get("labelStats") or {}
+        low, high = label_stats.get("min"), label_stats.get("max")
+        labels = spec.get("labels") or []
+
+        yield line({"type": "log", "message": f"Spreadsheet model '{model_name}': {spec.get('featureCount')} input number(s) per row, "
+                                              f"{'estimating the number in ' + label_name if regression else str(len(labels)) + ' possible answers for ' + label_name}."})
+        yield line({"type": "log", "message": f"Labelling up to {total_rows:,} row(s) in batches of {batch_size} on {threads} CPU thread(s). Nothing leaves this computer."})
+        for note in (spec.get("notes") or [])[:6]:
+            yield line({"type": "log", "message": f"  • {note}"})
+        if meta.get("extraColumns"):
+            yield line({"type": "log", "message": "Extra column(s) in this file are carried through untouched: " + ", ".join(meta["extraColumns"][:8])})
+        if meta.get("skippedWidth"):
+            yield line({"type": "log", "message": f"{meta['skippedWidth']} row(s) will be skipped because they do not match the header's column count."})
+
+        started = time.time()
+        totals = table_specs.new_totals()
+        preview: list[dict[str, Any]] = []
+        results_path = os.path.join(store.job_dir(job_id), "results.csv")
+        writer = table_specs.PredictionCsvWriter(results_path, spec, header)
+        done = 0
+
+        def process(items: list[dict[str, Any]]) -> dict[str, Any]:
+            """One batch: run the model, write the answers, fold them into the totals."""
+            nonlocal done
+            tensor = torch.tensor([item["features"] for item in items], dtype=torch.float32)
+            with torch.no_grad():
+                output = model(tensor)
+            numbers: list[float] = []
+            ranked: list[tuple[list[int], list[float]]] = []
+            if regression:
+                numbers = [table_specs.unscale_number(float(v), spec) for v in output.view(-1).tolist()]
+            else:
+                probs = torch.softmax(output, dim=1)
+                top = torch.topk(probs, min(3, probs.shape[1]), dim=1)
+                for index in range(probs.shape[0]):
+                    ranked.append(([int(i) for i in top.indices[index].tolist()],
+                                   [float(c) * 100.0 for c in top.probs[index].tolist()]))
+            for position, item in enumerate(items):
+                problems = list(item.get("problems") or [])
+                if regression:
+                    value = numbers[position]
+                    outside = bool((low is not None and value < float(low)) or (high is not None and value > float(high)))
+                    needs_review = bool(problems) or outside
+                    record = {
+                        "rowNumber": item["rowNumber"], "row": item["row"],
+                        "values": [round(value, 4), "yes" if outside else "no", "yes" if needs_review else "no"],
+                        "predicted": "yes", "predictedNumber": round(value, 4), "confidence": None,
+                        "second": "", "needsReview": needs_review, "outsideRange": outside,
+                        "actualLabel": item.get("actualLabel") or "", "problems": problems,
+                    }
+                else:
+                    indexes, confidences = ranked[position]
+                    best = table_specs.decode_label(indexes[0], spec)
+                    confidence = confidences[0]
+                    second = table_specs.decode_label(indexes[1], spec) if len(indexes) > 1 else ""
+                    second_conf = confidences[1] if len(confidences) > 1 else 0.0
+                    needs_review = bool(problems) or confidence < threshold
+                    record = {
+                        "rowNumber": item["rowNumber"], "row": item["row"],
+                        "values": [best, f"{confidence:.1f}", second, f"{second_conf:.1f}", "yes" if needs_review else "no"],
+                        "predicted": best, "predictedNumber": None, "confidence": round(confidence, 2),
+                        "second": second, "needsReview": needs_review,
+                        "actualLabel": item.get("actualLabel") or "", "problems": problems,
+                    }
+                writer.add(record)
+                table_specs.add_to_totals(totals, record)
+                if len(preview) < MAX_PREVIEW_ROWS:
+                    preview.append(record)
+                done += 1
+            return {"type": "progress", "done": done, "total": total_rows or done,
+                    "current": str(items[-1]["rowNumber"]), "seconds": round(time.time() - started, 1)}
+
+        pending: list[dict[str, Any]] = []
+        for item in table_specs.iter_new_rows(input_path, spec, MAX_TABLE_ROWS_PER_JOB):
+            pending.append(item)
+            if len(pending) >= batch_size:
+                yield line(process(pending))
+                pending = []
+        if pending:
+            yield line(process(pending))
+        if done == 0:
+            raise ValueError("No rows in that spreadsheet could be read. Every row must fit on one line and match the header's column count.")
+
+        counts = writer.close()
+        writer = None
+        summary = table_specs.summarise_table_run(spec, totals, threshold)
+        updated = store.save_table_results(job_id, summary, preview, threshold, counts)
+        note = ("Answers were added to a copy of your spreadsheet — the file you uploaded was not changed. "
+                "This is the model's opinion from the rows it was trained on: it finds patterns in those rows, not causes.")
+        if regression:
+            note += " Judge the average error against the spread of your own answers before trusting it."
+        else:
+            note += " Confidence is not accuracy — check the rows flagged for review."
+        yield line({"type": "done", "jobId": job_id, "summary": updated.get("summary"),
+                    "preview": preview, "counts": counts, "seconds": round(time.time() - started, 1),
+                    "csvUrl": f"/api/predict/jobs/{job_id}/results.csv", "note": note})
+    except Exception as exc:  # keep the local app alive; the job is marked failed
+        if writer is not None:
+            writer.abort()
+        try:
+            store.update_meta(job_id, status="failed", error=str(exc)[:300])
+        except ValueError:
+            pass
+        yield line({"type": "error", "message": f"Spreadsheet labelling stopped: {exc}"})
     finally:
         _TRAIN_LOCK.release()
