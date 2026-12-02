@@ -114,7 +114,7 @@ A teaching tool is worth sharing freely; people pay when software does a job the
 
 ### What people would pay for next, in order of who has a budget
 
-1. **Real table/spreadsheet models** — predict a category or a number from CSV columns. Businesses have spreadsheets, not photo folders. (Today a CSV is only read as picture pixels.)
+1. **Real table/spreadsheet models** — predict a category or a number from CSV columns. Businesses have spreadsheets, not photo folders. (A CSV can already be trained today, but it is a dead end: the canvas is ignored, a fixed small network is used instead, the trained weights are **not saved**, and 🔎 Use my model refuses CSV datasets — so an accuracy number is all you keep. Finishing that path is a repair, not new invention. Text columns are also dropped today: every feature column must already be a number.)
 2. **A one-page report** — accuracy, what it confused with what, and examples it got wrong, printable. People pay for artifacts they can hand to a boss, client, or examiner.
 3. **Saved recipes / repeat runs** — the same model and settings on a new folder every week. Repeat use justifies charging more than once.
 4. **Text sorting** — label support messages, reviews, or tickets by topic.
