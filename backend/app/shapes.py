@@ -95,7 +95,9 @@ def final_linear_size(layers, in_channels=1, input_size=28):
 
 # Single source of truth for built-in datasets — shared/dataset_meta.json,
 # consumed by the frontend too (frontend/src/lib/simulate.ts). Do not edit here.
-_META_PATH = os.path.join(os.path.dirname(__file__), "..", "..", "shared", "dataset_meta.json")
+from .paths import shared_path
+
+_META_PATH = shared_path("dataset_meta.json")
 with open(_META_PATH, encoding="utf-8") as _f:
     DATASET_META = {k: {**v, "shape": tuple(v["shape"])} for k, v in json.load(_f).items()}
 

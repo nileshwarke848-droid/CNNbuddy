@@ -10,6 +10,7 @@ Plain words: the Python side that does the math. If the frontend is the **face**
 | `app/train.py` | The training gym. Builds a PyTorch model from your canvas layers, runs the loop, streams progress lines back, saves weights. One-at-a-time lock included. |
 | `app/model.py` | The model factory: turns layer settings into actual neural-network blocks (Conv2D etc.). |
 | `app/shapes.py` | The shape simulator in Python (a sibling of the TypeScript one) — predicts `28×28×32`-style shapes, validates layer order before training. |
+| `app/paths.py` | Chooses where shared read-only files and writable user data live. Source installs keep their existing folders; the standalone Windows app writes projects, datasets, and weights under the Windows user profile so updates do not overwrite them. |
 | `app/datasets.py` | Dataset loaders: MNIST/Fashion/CIFAR ✓, your image folders/ZIPs ✓, your CSVs ✓, augmentation, train/val split. |
 | `app/gradcam.py` | Grad-CAM: computes which pixels drove the decision, returns an overlay image. |
 | `app/weights.py` | Saves/loads `.pt` weight files; resume-training support. |

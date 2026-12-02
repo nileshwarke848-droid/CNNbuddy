@@ -2,7 +2,7 @@
   "name": "cnnbuddy-desktop",
   "version": "1.8.1",
   "private": true,
-  "description": "CNNbuddy desktop window \u2014 an Electron shell for the app that install.bat sets up locally.",
+  "description": "Standalone CNNbuddy desktop app with its local CPU AI engine.",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
@@ -15,9 +15,15 @@
   "build": {
     "appId": "com.cnnbuddy.app",
     "productName": "CNNbuddy",
+    "artifactName": "CNNbuddy-Setup-${version}.${ext}",
     "files": [
       "main.js",
       "package.json"
+    ],
+    "extraResources": [
+      { "from": "runtime/backend", "to": "runtime/backend" },
+      { "from": "runtime/shared", "to": "shared" },
+      { "from": "runtime/assets", "to": "assets" }
     ],
     "directories": {
       "output": "dist"

@@ -13,7 +13,9 @@ import torch
 from .env import CatchEnv, SIZE
 from .agent import Agent
 
-SAVE_DIR = os.path.join(os.path.dirname(__file__), "..", "..", "data", "rl")
+from ..paths import data_path
+
+SAVE_DIR = data_path("rl")
 LATEST = os.path.join(SAVE_DIR, "catch_latest.pt")
 BEST = os.path.join(SAVE_DIR, "catch_best.pt")
 

@@ -48,8 +48,10 @@ MAX_LAYERS = 30
 MASTER_PORT = 29500
 SESSION_TTL_SECONDS = 20 * 60
 MAX_LOG_LINES = 200
-DATA_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "data", "lan_training"))
-_BACKEND_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+from .paths import DATA_DIR as APP_DATA_DIR, data_path
+
+DATA_DIR = data_path("lan_training")
+_BACKEND_DIR = APP_DATA_DIR if getattr(sys, "frozen", False) else os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 _ACTIVATIONS = {"relu", "leaky_relu", "elu", "selu", "gelu", "silu", "swish", "mish", "sigmoid", "tanh", "softmax", "hardtanh", "prelu"}
 _ALLOWED_LAYER_PARAMS = {
     "conv2d": {"filters", "kernel", "stride", "padding", "groups"},
@@ -644,9 +646,17 @@ class LanTrainingManager:
                 json.dump(config, file)
                 file.flush(); os.fsync(file.fileno())
             os.chmod(config_path, 0o600)
+            worker_command = (
+                [sys.executable, "--lan-worker", config_path]
+                if getattr(sys, "frozen", False)
+                else [sys.executable, "-m", "app.lan_train_worker", config_path]
+            )
+            worker_env = os.environ.copy()
+            worker_env["CNNBUDDY_DATA_DIR"] = APP_DATA_DIR
             process = subprocess.Popen(
-                [sys.executable, "-m", "app.lan_train_worker", config_path],
-                cwd=_BACKEND_DIR, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                worker_command,
+                cwd=_BACKEND_DIR, env=worker_env,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 text=True, bufsize=1,
             )
             target["process"] = process

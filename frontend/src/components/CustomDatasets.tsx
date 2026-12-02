@@ -23,6 +23,7 @@ export default function CustomDatasets({ datasets, selected, onSelect, onUploade
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [localConsent, setLocalConsent] = useState(false)
 
   const post = async (url: string, form: FormData) => {
     const res = await fetch(url, { method: 'POST', body: form })
@@ -33,6 +34,7 @@ export default function CustomDatasets({ datasets, selected, onSelect, onUploade
 
   const doUpload = async (kind: 'zip' | 'folder' | 'csv', fileList: FileList | null) => {
     setError('')
+    if (!localConsent) { setError('Please confirm that you own or have permission to use these files and authorize importing them to this PC.'); return }
     if (!fileList || fileList.length === 0) return
     if (kind !== 'folder' && fileList.length > 1) { setError('Pick one file for this option.'); return }
     let dsName = name.trim()
@@ -57,6 +59,7 @@ export default function CustomDatasets({ datasets, selected, onSelect, onUploade
     try {
       const data = await post(url, form)
       setName('')
+      setLocalConsent(false)
       onUploaded(data.id)
     } catch (e: any) {
       setError(e?.message || 'Upload failed')
@@ -88,6 +91,10 @@ export default function CustomDatasets({ datasets, selected, onSelect, onUploade
         value={name}
         onChange={(e) => setName(e.target.value)}
       />
+      <label className="tp-toggle" style={{ display: 'block', margin: '10px 0' }}>
+        <input type="checkbox" checked={localConsent} onChange={(e) => setLocalConsent(e.target.checked)} />
+        I have permission to use these files and authorize CNNbuddy to import a local copy for training on this PC.
+      </label>
       <div className="ds-uploads">
         <label className="ds-btn">
           📦 Images ZIP
@@ -105,7 +112,7 @@ export default function CustomDatasets({ datasets, selected, onSelect, onUploade
                  onChange={(e) => doUpload('csv', e.target.files)} />
         </label>
       </div>
-      <p className="ds-hint">Images: one subfolder per class (cats/, dogs/…). CSV: header row, label in the last column.</p>
+      <p className="ds-hint">Images: one subfolder per class (cats/, dogs/…). ZIP or folder imports are limited to 512 MB per dataset. CSV: header row, label in the last column. Files are imported locally, not sent to a cloud service.</p>
       {busy && <p className="ds-hint">⏳ Uploading…</p>}
       {error && <p className="ds-error">{error}</p>}
 

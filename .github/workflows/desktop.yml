@@ -1,10 +1,14 @@
-name: Desktop (Windows installer)
-# Builds the NSIS installer. Unsigned by default — to sign, add CSC_LINK and
-# CSC_KEY_PASSWORD as repo secrets (see README → Desktop installer).
+name: Standalone Windows app
+# Builds the full app installer: desktop window, Python engine, CPU PyTorch, and web UI.
+# The installer is large by design because users do not need Python or Node installed.
+# Unsigned by default; add CSC_LINK and CSC_KEY_PASSWORD secrets to sign it for Windows.
 on:
   workflow_dispatch:
   push:
     tags: ['v*']
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -12,15 +16,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: 20, cache: npm, cache-dependency-path: desktop/package-lock.json }
-      - run: npm ci --no-audit --no-fund
-        working-directory: desktop
-      - run: npm run dist
-        working-directory: desktop
+        with: { node-version: 20 }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Build self-contained Windows installer
+        run: .\scripts\build-standalone-windows.ps1
         env:
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
       - uses: actions/upload-artifact@v4
         with:
-          name: CNNbuddy-Windows-Setup
-          path: desktop/dist/*.exe
+          name: CNNbuddy-Standalone-Windows-Setup
+          path: desktop/dist/CNNbuddy-Setup*.exe
+          if-no-files-found: error
+      - name: Publish the installer on a version tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $assets = @('desktop/dist/CNNbuddy-Setup.exe') + (Get-ChildItem desktop/dist -Filter 'CNNbuddy-Setup-*.exe' | ForEach-Object { $_.FullName })
+          $ghArgs = @('release', 'create', $env:GITHUB_REF_NAME) + $assets + @('--generate-notes')
+          gh @ghArgs
+          if ($LASTEXITCODE -ne 0) { throw 'Could not publish the GitHub release.' }

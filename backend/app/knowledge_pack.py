@@ -19,7 +19,9 @@ from typing import Any
 
 from pypdf import PdfReader
 
-DATA_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "knowledge_pack.json")
+from .paths import data_path
+
+DATA_PATH = data_path("knowledge_pack.json")
 MAX_DOCUMENTS = 20
 MAX_FILE_BYTES = 8 * 1024 * 1024
 MAX_DOCUMENT_CHARS = 500_000

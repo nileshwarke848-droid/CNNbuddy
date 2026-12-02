@@ -31,6 +31,7 @@ export interface TrainSettings {
   augment?: boolean   // flip/rotate/jitter on the training split (custom image datasets)
   resume?: boolean    // continue from the saved model.pt instead of starting fresh
   lrSchedule?: 'none' | 'cosine' | 'step'
+  cpuThreads?: number
 }
 
 export interface TrainPoint {
@@ -143,19 +144,9 @@ export function uid() {
   return Math.random().toString(36).slice(2, 9)
 }
 
+// New projects deliberately start with no prebuilt network. Users choose each block.
 export function defaultModel(): LayerNode[] {
-  return [
-    { id: uid(), type: 'conv2d', label: 'Conv2D', params: { filters: 32, kernel: 3, stride: 1, padding: 1 } },
-    { id: uid(), type: 'activation', label: 'ReLU', params: { kind: 'relu' } },
-    { id: uid(), type: 'maxpool', label: 'MaxPool', params: { size: 2, stride: 2 } },
-    { id: uid(), type: 'conv2d', label: 'Conv2D', params: { filters: 64, kernel: 3, stride: 1, padding: 1 } },
-    { id: uid(), type: 'activation', label: 'ReLU', params: { kind: 'relu' } },
-    { id: uid(), type: 'maxpool', label: 'MaxPool', params: { size: 2, stride: 2 } },
-    { id: uid(), type: 'flatten', label: 'Flatten', params: {} },
-    { id: uid(), type: 'dense', label: 'Dense', params: { units: 128 } },
-    { id: uid(), type: 'dropout', label: 'Dropout', params: { rate: 0.3 } },
-    { id: uid(), type: 'dense', label: 'Dense', params: { units: 10 } }
-  ]
+  return []
 }
 
 /* Offline quick-export support. The backend exporters are the authority; these

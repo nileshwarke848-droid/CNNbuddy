@@ -3,6 +3,7 @@ import io
 import json
 import os
 import shutil
+import sys
 import tempfile
 import zipfile
 from urllib.parse import urlparse
@@ -21,13 +22,16 @@ from app.export import export_pytorch_code, export_keras_code, export_onnx_model
 from app.content import GUIDE, FAQ, ABOUT
 from app.shapes import simulate_shapes, dataset_meta
 from app.model import build_model
+from app.model_limits import estimate_model_parameters
 from app.rl.runner import RUNNER, LATEST as RL_LATEST
 from app.rl.desktop_bridge import probe as desktop_probe
 from app.lan_groups import MAX_REQUEST_BYTES, STORE as LAN_GROUPS, is_local_browser_request
+from app.lan_files import FILE_STORE as LAN_FILES, MAX_FILE_BYTES as LAN_GROUP_MAX_FILE_BYTES
 from app.knowledge_pack import MAX_FILE_BYTES, STORE as KNOWLEDGE_PACK
 from app.lan_training import TRAINING as LAN_TRAINING
 from app.lan_model import MAX_BUNDLE_BYTES, inspect_bundle, install_bundle, parse_current_layers
 from app.local_vault import LocalVault, VaultError
+from app.paths import data_path
 
 app = FastAPI(title="CNNbuddy Backend", version="1.8.1")
 LOCAL_VAULT = LocalVault()
@@ -50,6 +54,8 @@ async def cap_local_upload_requests(request: Request, call_next):
             return JSONResponse({"detail": "That request had an invalid size."}, status_code=400)
         if request.url.path.startswith("/api/lan-groups/") and size > MAX_REQUEST_BYTES:
             return JSONResponse({"detail": "That group sync is too large."}, status_code=413)
+        if request.url.path.startswith("/api/lan-files/") and size > LAN_GROUP_MAX_FILE_BYTES + 1024 * 1024:
+            return JSONResponse({"detail": "Group files are limited to 128 MB per file."}, status_code=413)
         if request.url.path == "/api/agent/knowledge/upload" and size > MAX_FILE_BYTES + 64 * 1024:
             return JSONResponse({"detail": "That upload is too large. Each file must be 8 MB or smaller."}, status_code=413)
         if request.url.path == "/api/models/import-lan" and size > MAX_BUNDLE_BYTES + 1024 * 1024:
@@ -58,7 +64,10 @@ async def cap_local_upload_requests(request: Request, call_next):
             return JSONResponse({"detail": "That training request is larger than expected."}, status_code=413)
         if request.url.path.startswith("/api/local-vault/") and size > 3 * 1024 * 1024:
             return JSONResponse({"detail": "Local project backup requests are limited to 3 MB."}, status_code=413)
-    return await call_next(request)
+    response = await call_next(request)
+    if request.url.path.startswith(("/api/lan-groups/", "/api/lan-files/")):
+        response.headers["Cache-Control"] = "no-store, private"
+    return response
 
 
 class TrainRequest(BaseModel):
@@ -104,6 +113,20 @@ class LanRemoveMemberRequest(BaseModel):
 
 class LanExchangeRequest(BaseModel):
     envelope: Dict[str, Any]
+
+
+class LanFileSyncRequest(BaseModel):
+    peerUrl: str
+
+
+class LanRetentionRequest(BaseModel):
+    seconds: int
+
+
+class LanAutoSyncRequest(BaseModel):
+    enabled: bool
+    peerUrls: List[str] | None = None
+    intervalSeconds: int = 300
 
 
 class LanTrainingCreateRequest(BaseModel):
@@ -152,11 +175,13 @@ def _require_lan_groups(request: Optional[Request] = None, local_ui: bool = Fals
 def start_lan_discovery():
     if os.environ.get("CNNBUDDY_LAN_GROUPS") == "1":
         LAN_GROUPS.start_discovery()
+        LAN_GROUPS.start_retention_worker(interval_seconds=10.0)
 
 
 @app.on_event("shutdown")
 def stop_lan_discovery():
     LAN_GROUPS.stop_discovery()
+    LAN_GROUPS.stop_retention_worker()
     LAN_TRAINING.shutdown()
     LOCAL_VAULT.shutdown()
 
@@ -265,6 +290,10 @@ async def upload_images(files: List[UploadFile] = File(...), paths: str = Form("
             rel_paths = []
         staging = tempfile.mkdtemp(prefix=f".upload_{slug}_", dir=CUSTOM_ROOT)
         saved = 0
+        total_bytes = 0
+        max_bytes = 512 * 1024 * 1024
+        if len(files) > 100_000:
+            raise HTTPException(413, "A folder import is limited to 100,000 files.")
         for i, f in enumerate(files):
             rel = rel_paths[i] if i < len(rel_paths) else f.filename
             if not (rel or "").lower().endswith(IMG_EXTS):
@@ -275,7 +304,14 @@ async def upload_images(files: List[UploadFile] = File(...), paths: str = Form("
                 continue
             os.makedirs(os.path.dirname(target), exist_ok=True)
             with open(target, "wb") as out:
-                shutil.copyfileobj(f.file, out)
+                while True:
+                    chunk = f.file.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    total_bytes += len(chunk)
+                    if total_bytes > max_bytes:
+                        raise HTTPException(413, "Folder import is larger than 512 MB — please choose a smaller dataset.")
+                    out.write(chunk)
             saved += 1
         normalize_custom_root(staging)
         if saved == 0:
@@ -382,7 +418,11 @@ def check_model(req: CheckRequest):
         return {"ok": False, "error": "CSV training ignores the canvas and builds a built-in MLP — there is no canvas model to check."}
     try:
         import torch
+        if not any(layer.get("type") not in {"start", "end", "note"} for layer in req.layers):
+            return {"ok": False, "error": "Add at least one trainable block to the empty canvas before checking the model."}
         meta = dataset_meta(req.dataset)
+        estimate_model_parameters(req.layers, num_classes=meta["num_classes"],
+                                  in_channels=meta["in_channels"], input_size=meta["input_size"])
         model = build_model(req.layers, num_classes=meta["num_classes"],
                             in_channels=meta["in_channels"], input_size=meta["input_size"])
         model.eval()
@@ -661,7 +701,7 @@ def agent_chat(req: AgentChatRequest):
 @app.get("/api/presets/results")
 def preset_results():
     """Real benchmark output of scripts/benchmark_presets.py, if it has been run."""
-    path = os.path.join(os.path.dirname(__file__), "data", "preset_results.json")
+    path = data_path("preset_results.json")
     if not os.path.isfile(path):
         return {"results": [], "note": "No benchmark run yet — python scripts/benchmark_presets.py"}
     try:
@@ -792,6 +832,24 @@ def lan_group_remove_member(group_id: str, req: LanRemoveMemberRequest, request:
         raise HTTPException(400, str(exc)) from exc
 
 
+@app.post("/api/lan-groups/{group_id}/auto-sync")
+def lan_group_auto_sync(group_id: str, req: LanAutoSyncRequest, request: Request):
+    _require_lan_groups(request, local_ui=True)
+    try:
+        return LAN_GROUPS.configure_auto_sync(group_id, req.enabled, req.peerUrls or [], req.intervalSeconds)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/lan-groups/{group_id}/retention")
+def lan_group_retention(group_id: str, req: LanRetentionRequest, request: Request):
+    _require_lan_groups(request, local_ui=True)
+    try:
+        return LAN_GROUPS.set_retention(group_id, req.seconds)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 @app.get("/api/lan-groups/{group_id}/messages")
 def lan_group_messages(group_id: str, request: Request):
     _require_lan_groups(request, local_ui=True)
@@ -807,6 +865,64 @@ def lan_group_post(group_id: str, req: LanMessageRequest, request: Request):
     try:
         message = LAN_GROUPS.post_message(group_id, req.text)
         return {"message": message}
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.get("/api/lan-files/{group_id}")
+def lan_group_files_list(group_id: str, request: Request):
+    _require_lan_groups(request, local_ui=True)
+    try:
+        return {"files": LAN_FILES.list_files(LAN_GROUPS, group_id)}
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@app.post("/api/lan-files/{group_id}")
+def lan_group_file_upload(group_id: str, request: Request, file: UploadFile = File(...)):
+    _require_lan_groups(request, local_ui=True)
+    try:
+        return {"file": LAN_FILES.share_file(LAN_GROUPS, group_id, file.filename or "shared-file", file.file)}
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.get("/api/lan-files/{group_id}/{file_id}")
+def lan_group_file_download(group_id: str, file_id: str, request: Request):
+    _require_lan_groups(request, local_ui=True)
+    try:
+        encoded_name, size = LAN_FILES.download_headers(LAN_GROUPS, group_id, file_id)
+        return StreamingResponse(
+            LAN_FILES.iter_file(LAN_GROUPS, group_id, file_id),
+            media_type="application/octet-stream",
+            headers={"Content-Disposition": f"attachment; filename*=UTF-8''{encoded_name}",
+                     "Content-Length": str(size)},
+        )
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@app.post("/api/lan-groups/{group_id}/files/sync")
+def lan_group_files_sync(group_id: str, req: LanFileSyncRequest, request: Request):
+    _require_lan_groups(request, local_ui=True)
+    try:
+        return LAN_FILES.sync_with_peer(LAN_GROUPS, group_id, req.peerUrl)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/lan-groups/{group_id}/files/exchange")
+def lan_group_files_exchange(
+    group_id: str,
+    req: LanExchangeRequest,
+    request: Request,
+    auth_time: str = Header(default="", alias="X-CNNbuddy-Time"),
+    auth_nonce: str = Header(default="", alias="X-CNNbuddy-Nonce"),
+):
+    _require_lan_groups()
+    try:
+        source = request.client.host if request.client else "unknown"
+        return LAN_FILES.receive_exchange(LAN_GROUPS, group_id, req.envelope, auth_time, auth_nonce, source)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
 
@@ -1011,7 +1127,11 @@ model.summary()
 # this one process on :8000 — no second server, no proxy, no CORS involved.
 # In dev mode (vite on :5173) the dist folder may not exist or be stale — the
 # vite dev server proxies /api here instead, so nothing conflicts.
-_DIST = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "frontend", "dist"))
+_DIST = (
+    os.path.join(sys._MEIPASS, "frontend", "dist")
+    if getattr(sys, "frozen", False)
+    else os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "frontend", "dist"))
+)
 if os.path.isdir(_DIST):
     from fastapi.staticfiles import StaticFiles
     from fastapi.responses import Response as _Response
@@ -1027,5 +1147,13 @@ if os.path.isdir(_DIST):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) >= 3 and sys.argv[1] == "--lan-worker":
+        from app.lan_train_worker import run as run_lan_worker
+        with open(sys.argv[2], encoding="utf-8") as worker_file:
+            worker_config = json.load(worker_file)
+        raise SystemExit(run_lan_worker(worker_config))
+
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    host = os.environ.get("CNNBUDDY_HOST", "0.0.0.0")
+    port = int(os.environ.get("CNNbuddy_PORT", "8000"))
+    uvicorn.run(app, host=host, port=port)

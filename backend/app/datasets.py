@@ -7,12 +7,15 @@ import re
 import shutil
 from typing import List, Tuple
 
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, Dataset
 import torch
 from torchvision import datasets, transforms
 
-CUSTOM_ROOT = os.path.join(os.path.dirname(__file__), "..", "data", "custom")
-CSV_ROOT = os.path.join(os.path.dirname(__file__), "..", "data", "csv")
+from .paths import DATA_DIR, data_path
+
+CUSTOM_ROOT = data_path("custom")
+CSV_ROOT = data_path("csv")
+BUILTIN_ROOT = DATA_DIR if os.environ.get("CNNBUDDY_DATA_DIR") else "./data"
 IMG_EXTS = (".jpg", ".jpeg", ".png", ".bmp", ".webp")
 # Data loading happens on the main process by default (safe on Windows + frozen apps).
 # Opt in to background workers on Linux/macOS: CNNbuddy_NUM_WORKERS=2 ./start.sh
@@ -21,6 +24,30 @@ _PIN = torch.cuda.is_available()
 
 def _loader_kwargs():
     return {"num_workers": _NUM_WORKERS, "pin_memory": _PIN}
+
+
+class _CsvRowsDataset(Dataset):
+    """Read and normalize individual CSV rows only when a DataLoader requests a batch."""
+    def __init__(self, path, offsets, labels, means, stds):
+        self.path, self.offsets, self.labels = path, offsets, labels
+        self.means, self.stds = means, stds
+        self._handle = None
+
+    def __len__(self):
+        return len(self.offsets)
+
+    def __getitem__(self, index):
+        if self._handle is None or self._handle.closed:
+            self._handle = open(self.path, "rb")
+        self._handle.seek(self.offsets[index])
+        row = next(csv.reader([self._handle.readline().decode("utf-8", errors="ignore")]))
+        values = [(float(value) - self.means[i]) / self.stds[i] for i, value in enumerate(row[:-1])]
+        return torch.tensor(values, dtype=torch.float32), torch.tensor(self.labels[index], dtype=torch.long)
+
+    def __del__(self):
+        handle = getattr(self, "_handle", None)
+        if handle is not None and not handle.closed:
+            handle.close()
 
 
 def get_builtin(name: str, batch_size: int = 32, download: bool = True):
@@ -32,8 +59,8 @@ def get_builtin(name: str, batch_size: int = 32, download: bool = True):
             transforms.Normalize((0.1307,), (0.3081,)) if name == "mnist" else transforms.Normalize((0.2860,), (0.3530,)),
         ])
         cls = datasets.MNIST if name == "mnist" else datasets.FashionMNIST
-        train = cls(root="./data", train=True, download=download, transform=tf)
-        test = cls(root="./data", train=False, download=download, transform=tf)
+        train = cls(root=BUILTIN_ROOT, train=True, download=download, transform=tf)
+        test = cls(root=BUILTIN_ROOT, train=False, download=download, transform=tf)
         return (DataLoader(train, batch_size=batch_size, shuffle=True, **_loader_kwargs()),
                 DataLoader(test, batch_size=batch_size, **_loader_kwargs()),
                 10, 1, 28)
@@ -42,8 +69,8 @@ def get_builtin(name: str, batch_size: int = 32, download: bool = True):
             transforms.ToTensor(),
             transforms.Normalize((0.4914, 0.4822, 0.4465), (0.2023, 0.1994, 0.2010)),
         ])
-        train = datasets.CIFAR10(root="./data", train=True, download=download, transform=tf)
-        test = datasets.CIFAR10(root="./data", train=False, download=download, transform=tf)
+        train = datasets.CIFAR10(root=BUILTIN_ROOT, train=True, download=download, transform=tf)
+        test = datasets.CIFAR10(root=BUILTIN_ROOT, train=False, download=download, transform=tf)
         return (DataLoader(train, batch_size=batch_size, shuffle=True, **_loader_kwargs()),
                 DataLoader(test, batch_size=batch_size, **_loader_kwargs()),
                 10, 3, 32)
@@ -141,62 +168,68 @@ def get_custom(name: str, batch_size: int = 32, augment: bool = False):
 
 
 def get_csv(name: str, batch_size: int = 64):
-    """Return a torch TensorDataset for a CSV (label = last column, header row required)."""
+    """Create lazy CSV datasets: only offsets/labels are indexed; features load per batch."""
     path = os.path.join(CSV_ROOT, f"{name}.csv")
     if not os.path.isfile(path):
         raise ValueError(f"CSV dataset '{name}' not found.")
-    with open(path, newline="", encoding="utf-8", errors="ignore") as f:
-        rows = list(csv.reader(f))
-    if len(rows) < 3:
-        raise ValueError("CSV needs a header row and at least 2 data rows.")
-    header, data = rows[0], rows[1:]
-    n_cols = len(header)
-    if n_cols < 2:
-        raise ValueError("CSV needs at least one feature column and a label column.")
+    with open(path, "rb") as f:
+        header_line = f.readline().decode("utf-8", errors="ignore")
+        header = next(csv.reader([header_line]), [])
+        n_cols = len(header)
+        if n_cols < 2:
+            raise ValueError("CSV needs a header row, at least one feature column, and a label column.")
+        offsets, labels, label_map = [], [], {}
+        while True:
+            offset = f.tell()
+            raw = f.readline()
+            if not raw:
+                break
+            try:
+                row = next(csv.reader([raw.decode("utf-8", errors="ignore")]))
+                if len(row) != n_cols:
+                    continue
+                [float(value) for value in row[:-1]]
+            except (ValueError, csv.Error, StopIteration):
+                continue
+            label = row[-1].strip()
+            if label not in label_map:
+                label_map[label] = len(label_map)
+            offsets.append(offset)
+            labels.append(label_map[label])
 
-    xs, ys = [], []
-    label_map = {}
-    for r in data:
-        if len(r) != n_cols:
-            continue
-        try:
-            feats = [float(v) for v in r[:-1]]
-        except ValueError:
-            continue  # skip non-numeric feature rows
-        label_raw = r[-1].strip()
-        if label_raw not in label_map:
-            label_map[label_raw] = len(label_map)
-        xs.append(feats)
-        ys.append(label_map[label_raw])
-
-    if len(xs) < 2:
-        raise ValueError("CSV has no usable numeric rows.")
+    if len(offsets) < 2:
+        raise ValueError("CSV has no usable numeric rows (each row must fit on one line).");
     if len(label_map) < 2:
         raise ValueError("CSV label column has fewer than 2 classes.")
 
-    idx = list(range(len(xs)))
-    random.Random(42).shuffle(idx)
-    n_test = max(1, int(0.2 * len(idx)))
-    test_idx, train_idx = idx[:n_test], idx[n_test:]
+    indices = list(range(len(offsets)))
+    random.Random(42).shuffle(indices)
+    n_test = max(1, int(0.2 * len(indices)))
+    test_idx, train_idx = indices[:n_test], indices[n_test:]
 
-    # Standardize with TRAIN statistics only (no leakage from the test split)
+    # Two passes over training rows for stable normalization; never use test rows.
     n_feat = n_cols - 1
-    feat_mean = [sum(xs[i][j] for i in train_idx) / len(train_idx) for j in range(n_feat)]
-    feat_std = []
-    for j in range(n_feat):
-        var = sum((xs[i][j] - feat_mean[j]) ** 2 for i in train_idx) / len(train_idx)
-        feat_std.append(var ** 0.5 or 1.0)
-    xs = [[(v - feat_mean[j]) / feat_std[j] for j, v in enumerate(row)] for row in xs]
+    sums = [0.0] * n_feat
+    with open(path, "rb") as f:
+        for index in train_idx:
+            f.seek(offsets[index])
+            row = next(csv.reader([f.readline().decode("utf-8", errors="ignore")]))
+            for j, value in enumerate(row[:-1]):
+                sums[j] += float(value)
+    feat_mean = [value / len(train_idx) for value in sums]
+    variances = [0.0] * n_feat
+    with open(path, "rb") as f:
+        for index in train_idx:
+            f.seek(offsets[index])
+            row = next(csv.reader([f.readline().decode("utf-8", errors="ignore")]))
+            for j, value in enumerate(row[:-1]):
+                variances[j] += (float(value) - feat_mean[j]) ** 2
+    feat_std = [(variance / len(train_idx)) ** 0.5 or 1.0 for variance in variances]
 
-    train_idx, test_idx = set(train_idx), set(test_idx)
-
-    X = torch.tensor(xs, dtype=torch.float32)
-    Y = torch.tensor(ys, dtype=torch.long)
-    from torch.utils.data import TensorDataset
-    train_set = TensorDataset(X[list(train_idx)], Y[list(train_idx)])
-    test_set = TensorDataset(X[list(test_idx)], Y[list(test_idx)])
-    return (DataLoader(train_set, batch_size=batch_size, shuffle=True),
-            DataLoader(test_set, batch_size=batch_size),
+    train_set = _CsvRowsDataset(path, [offsets[i] for i in train_idx], [labels[i] for i in train_idx], feat_mean, feat_std)
+    test_set = _CsvRowsDataset(path, [offsets[i] for i in test_idx], [labels[i] for i in test_idx], feat_mean, feat_std)
+    return (DataLoader(train_set, batch_size=batch_size, shuffle=True, **_loader_kwargs()),
+            DataLoader(test_set, batch_size=batch_size, **_loader_kwargs()),
             len(label_map), n_cols - 1, n_cols - 1)
 
 

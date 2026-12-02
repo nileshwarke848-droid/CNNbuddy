@@ -17,7 +17,9 @@ from .model import build_model
 from .shapes import dataset_meta
 from .datasets import scan_user_folder, _custom_dir, CUSTOM_ROOT
 
-MODEL_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "model.pt")
+from .paths import data_path
+
+MODEL_PATH = data_path("model.pt")
 
 CIFAR10 = ["airplane", "automobile", "bird", "cat", "deer", "dog", "frog", "horse", "ship", "truck"]
 FASHION = ["T-shirt/top", "Trouser", "Pullover", "Dress", "Coat", "Sandal", "Shirt", "Sneaker", "Bag", "Ankle boot"]
