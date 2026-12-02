@@ -11,19 +11,23 @@
 
 5. **[MANUAL_TEST_CHECKLIST.md](./MANUAL_TEST_CHECKLIST.md)** — the one list of things a sandbox cannot prove (no PyTorch, no Pillow, no browser, no second computer), in the order that finds problems fastest. Nothing is asked mid-build; this is the whole ask at the end.
 
+**What is left to build:**
+
+6. **[ROADMAP_2_AUDIT.md](./ROADMAP_2_AUDIT.md)** — the CNNbuddy 2.0 roadmap checked item by item against the code: what is already built, what simply has not been written yet, and what should **not** be built (with the reason and the file that proves it). Read this before planning any new feature.
+
 **How it works underneath:**
 
-6. **[ARCHITECTURE.md](./ARCHITECTURE.md)** — the map: what the frontend (the page), backend (the kitchen), and the files on disk do.
-7. **[GROUPS_AT_SCALE.md](./GROUPS_AT_SCALE.md)** — the honest math and machinery for groups as large as a billion (spoiler: possible only as broadcast-style groups; here's the proof and the design).
-8. **[P2P_GOSSIP_MESSAGES.md](./P2P_GOSSIP_MESSAGES.md)** — the "every stable computer around you, messages load when you come online" design — Secure Scuttlebutt-class architecture, with the two walls (NAT, moderation) stated plainly.
-9. **[LAN_GROUP_SECURITY.md](./LAN_GROUP_SECURITY.md)** — local message encryption, temporary retention, resumable files, and the requirements/limits for direct HTTPS peer sync.
+7. **[ARCHITECTURE.md](./ARCHITECTURE.md)** — the map: what the frontend (the page), backend (the kitchen), and the files on disk do.
+8. **[GROUPS_AT_SCALE.md](./GROUPS_AT_SCALE.md)** — the honest math and machinery for groups as large as a billion (spoiler: possible only as broadcast-style groups; here's the proof and the design).
+9. **[P2P_GOSSIP_MESSAGES.md](./P2P_GOSSIP_MESSAGES.md)** — the "every stable computer around you, messages load when you come online" design — Secure Scuttlebutt-class architecture, with the two walls (NAT, moderation) stated plainly.
+10. **[LAN_GROUP_SECURITY.md](./LAN_GROUP_SECURITY.md)** — local message encryption, temporary retention, resumable files, and the requirements/limits for direct HTTPS peer sync.
 
 **Inside the code:**
 
-10. **[../backend/README.md](../backend/README.md)** — the Python side vs. what lives where, file by file.
-11. **[../frontend/README.md](../frontend/README.md)** — the React side file by file.
-12. **[../desktop/README.md](../desktop/README.md)** — the standalone Windows installer build and the older developer launcher.
-13. **[../website/README.md](../website/README.md)** — deploy the public site on Vercel and submit it for Google indexing.
-14. **[../CONTRIBUTING.md](../CONTRIBUTING.md)** — how to work on this repo (tests, checks, branches, honesty rule).
+11. **[../backend/README.md](../backend/README.md)** — the Python side vs. what lives where, file by file.
+12. **[../frontend/README.md](../frontend/README.md)** — the React side file by file.
+13. **[../desktop/README.md](../desktop/README.md)** — the standalone Windows installer build and the older developer launcher.
+14. **[../website/README.md](../website/README.md)** — deploy the public site on Vercel and submit it for Google indexing.
+15. **[../CONTRIBUTING.md](../CONTRIBUTING.md)** — how to work on this repo (tests, checks, branches, honesty rule).
 
 Everything in this repo is free (MIT license) and runs offline on your machine.

@@ -4,7 +4,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-> **New here? Reading order:** [docs/START_HERE.md](docs/START_HERE.md) (zero-to-first-CNN, no coding words) → [docs/WHAT_IT_CAN_DO.md](docs/WHAT_IT_CAN_DO.md) (everything it does) → [docs/WHATS_MISSING.md](docs/WHATS_MISSING.md) (the honest gaps) → [docs/MANUAL_TEST_CHECKLIST.md](docs/MANUAL_TEST_CHECKLIST.md) (what a sandbox cannot prove, and how to check it on a real machine) → [docs/PRODUCT_VISION.md](docs/PRODUCT_VISION.md) (the proposed next direction). Full index: [docs/README.md](docs/README.md).
+> **New here? Reading order:** [docs/START_HERE.md](docs/START_HERE.md) (zero-to-first-CNN, no coding words) → [docs/WHAT_IT_CAN_DO.md](docs/WHAT_IT_CAN_DO.md) (everything it does) → [docs/WHATS_MISSING.md](docs/WHATS_MISSING.md) (the honest gaps) → [docs/MANUAL_TEST_CHECKLIST.md](docs/MANUAL_TEST_CHECKLIST.md) (what a sandbox cannot prove, and how to check it on a real machine) → [docs/PRODUCT_VISION.md](docs/PRODUCT_VISION.md) (the proposed next direction) → [docs/ROADMAP_2_AUDIT.md](docs/ROADMAP_2_AUDIT.md) (the CNNbuddy 2.0 wishlist checked against the code: what is built, what is not written yet, and what should not be built). Full index: [docs/README.md](docs/README.md).
 
 ## Install it (2 commands)
 
@@ -147,7 +147,7 @@ npm run dev                     # OR: dev mode with hot reload on :5173 (proxies
 - [ ] Phase 2 next: encrypted-at-rest storage for local messages and My Agent knowledge-pack text, group model/training sharing; native desktop packaging (Tauri) if Electron's weight becomes a problem; verified desktop-game bridge
 - [ ] Phase 3: More layers, templates, model hub
 
-See [PLAN.md](./PLAN.md) for the full plan.
+There is no separate `PLAN.md` — the plan lives in three places: [docs/PRODUCT_VISION.md](docs/PRODUCT_VISION.md) (what to build next and why anyone would pay for it, with the agreed stage table — stage 2c, the printable one-page report and spreadsheet code export, is next), [docs/ROADMAP_2_AUDIT.md](docs/ROADMAP_2_AUDIT.md) (the CNNbuddy 2.0 wishlist checked item by item against this code), and [docs/WHATS_MISSING.md](docs/WHATS_MISSING.md) (what has never been claimed).
 
 ## License
 MIT

@@ -104,7 +104,7 @@ Stages are ordered to reduce risk. They are goals, not promises or fixed dates. 
 - Only then investigate internet-wide contributions. Use tasks that tolerate computers joining and leaving, and design explicit consent, identity, security, and review before accepting data or model results.
 - Treat 10,000-member capacity or frontier-model competition as research goals that need evidence—not product promises.
 
-## Why someone would pay (added 2026-12-02)
+## Why someone would pay (added 2026-11-30)
 
 A teaching tool is worth sharing freely; people pay when software does a job they would otherwise pay a person or a cloud service for. The gap CNNbuddy had was that it could **train** a model but not **use** one: the journey ended at "you trained it… now what?", and export produced Python code a beginner cannot run.
 
@@ -116,7 +116,7 @@ A teaching tool is worth sharing freely; people pay when software does a job the
 
 ### What people would pay for next, in order of who has a budget
 
-1. ~~**Real table/spreadsheet models**~~ — **built** (2026-12-02, in code; still needs a real PyTorch run on the owner's machine). Predicts a category *or* a number from CSV columns, uses the canvas, saves the weights with their exact recipe, and labels a new spreadsheet through 🔎 Use my model. What is still open on this line: code export for spreadsheet models, `.xlsx` input, and the printable one-page report below.
+1. ~~**Real table/spreadsheet models**~~ — **built** (2026-11-30, in code; still needs a real PyTorch run on the owner's machine). Predicts a category *or* a number from CSV columns, uses the canvas, saves the weights with their exact recipe, and labels a new spreadsheet through 🔎 Use my model. What is still open on this line: code export for spreadsheet models, `.xlsx` input, and the printable one-page report below.
 2. **A one-page report** — accuracy, what it confused with what, and examples it got wrong, printable. People pay for artifacts they can hand to a boss, client, or examiner.
 3. **Saved recipes / repeat runs** — the same model and settings on a new folder every week. Repeat use justifies charging more than once.
 4. **Text sorting** — label support messages, reviews, or tickets by topic.
@@ -141,7 +141,7 @@ A teaching tool is worth sharing freely; people pay when software does a job the
 - **School/site licence ($99–499/year):** often the easiest real money in this space.
 - **Setup/support:** fixed-price onboarding or hourly.
 
-### Delivery order agreed on 2026-12-02
+### Delivery order agreed on 2026-11-30
 
 | Stage | Work | Who |
 |---|---|---|
@@ -150,6 +150,7 @@ A teaching tool is worth sharing freely; people pay when software does a job the
 | 2a | Real table models from CSV (categories and numbers), saved weights, spreadsheet labelling in 🔎 Use my model | **Done in code; still needs a real PyTorch run** |
 | 2b | Global Average Pooling + SE channel attention, TIFF/GIF/HEIC picture input | **Done in code; still needs a real PyTorch run** |
 | 2c | One-page printable report, spreadsheet code export | Next |
+| 2.0 | The CNNbuddy 2.0 roadmap (smart block library, canvas, inspector, assistant, validation, comparison) — audited item by item in [ROADMAP_2_AUDIT.md](./ROADMAP_2_AUDIT.md) | Audited; ordered list of work at the end of that page |
 | 3 | Licence keys, pricing page, signing certificate, automatic updates | Owner + agent |
 | 4 | Text sorting, classroom packs | Later |
 
