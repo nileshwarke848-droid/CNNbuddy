@@ -22,7 +22,7 @@ If the install fails, read the message — it usually says exactly what's missin
 ## 3. Your first model (5 minutes)
 
 1. Open the app. You land on the **CNN Maker** — the canvas (the big empty board in the middle where your network lives).
-2. The starter network is already a working CNN. You can train it right now without changing anything.
+2. The starter network is already a working CNN. You can train it right now without changing anything. The toolbox on the left is grouped by **colour**: each colour is a family of blocks that does one job (🔍 looking at the picture, ⚡ gating numbers, 📐 changing shape, 🎯 attention, 🧹 steadying training, 🎲 holding back, 🧠 deciding). A block keeps its colour on the canvas, so you can read a network at a glance.
 3. Choose a dataset (the pictures the CNN learns from): **MNIST** (70,000 tiny photos of handwritten digits 0–9) or **Fashion-MNIST** (the same, but clothes). One click.
 4. Press **▶ Train Model**. You'll see two live lines: **loss** (how wrong the guesses are — should go DOWN) and **accuracy** (how often it guesses right — should go UP).
 5. When it finishes, you get a plain-English verdict: is it *learning* or *memorizing*?
@@ -35,7 +35,7 @@ That's it. You built, trained and understood an AI. Everything else in this app 
 
 | Step | Where | What you'll learn |
 |---|---|---|
-| 1 | Maker | What layers (the building blocks) are: Conv2D [a magnifying glass that finds edges/textures], Dense [the final decision maker], MaxPool [shrinks the image, keeps the important bits], Global Avg Pool [squeezes each feature map to one number so photo models stay small], SE Block [scores each feature map and turns it up or down] |
+| 1 | Maker | What blocks (the building blocks) are, and how they are grouped: the toolbox is cut by **colour-coded family**, the way Scratch cuts its blocks — 🔍 Looking (finds patterns), ⚡ Gates (squash a number), 📐 Shape & size (shrink, grow, rearrange), 🎯 Attention (where to look), 🧹 Steady training, 🎲 Hold-back, 🧠 Deciding, 🟢 Canvas notes. Each block keeps its family colour on the canvas too. Start with Conv2D [a magnifying glass that finds edges/textures], MaxPool [shrinks the image, keeps the important bits], Global Avg Pool [squeezes each feature map to one number so photo models stay small] and Dense [the final decision maker] |
 | 2 | Train panel | Training (the practice phase), epochs [one full pass through the pictures], batch size [how many pictures it looks at before updating itself], learning rate [how big a correction it makes each time — tiny = safe, big = chaos] |
 | 3 | Canvas | After training, your layers show the *actual* filters the CNN learned, drawn as thumbnails |
 | 4 | Guide | Plain-word explanations of every layer and setting (read at your own pace — it's a small encyclopedia, not a textbook) |

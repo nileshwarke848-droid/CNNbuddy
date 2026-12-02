@@ -36,7 +36,7 @@ from app.lan_model import MAX_BUNDLE_BYTES, inspect_bundle, install_bundle, pars
 from app.local_vault import LocalVault, VaultError
 from app.paths import data_path
 
-app = FastAPI(title="CNNbuddy Backend", version="1.8.1")
+app = FastAPI(title="CNNbuddy Backend", version="1.9.0")
 LOCAL_VAULT = LocalVault()
 
 app.add_middleware(

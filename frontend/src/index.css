@@ -1324,3 +1324,88 @@ ul.table-columns li.tcol-skipped strong { color: #8F887C; text-decoration: line-
 .predict-notice.error { border-color: #e4b7b0; background: #fff1ed; color: #9b3429; }
 
 @media (max-width: 900px) { .predict-columns { grid-template-columns: 1fr; } }
+
+/* ── Scratch-style family drawers ─────────────────────────────────────────
+   One colour per family, shown on the drawer header, its blurb, the tool
+   chips inside it, and (through LAYER_META) the block on the canvas.      */
+.tool-rail-head .tool-legend {
+  margin: 8px 0 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--ink-3);
+}
+.tool-cat {
+  border-left: 3px solid var(--cat-color, transparent);
+  padding-left: 6px;
+  border-radius: 4px;
+}
+.tool-cat-head .tool-cat-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--cat-color, var(--ink-3));
+  flex: 0 0 auto;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .12);
+}
+.tool-cat-head:hover .tool-cat-label { color: var(--ink-1); }
+.tool-cat-blurb {
+  margin: 0 0 7px;
+  padding: 0 2px;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--ink-3);
+}
+.tool-cat .tool-btn:hover { border-color: var(--cat-color, #DECBB4); }
+.tool-cat .tool-btn.tool-soon:hover { border-color: #DECBB4; }
+
+/* which family the selected block belongs to — same colour as its drawer */
+.prop-family {
+  display: inline-block;
+  margin: 0 0 8px;
+  padding: 2px 9px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: .03em;
+  cursor: help;
+}
+
+/* ── the Guide's family legend and colour-coded block cards ─────────────── */
+.family-legend {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 8px;
+  margin: 0 0 18px;
+}
+.family-chip {
+  display: grid;
+  grid-template-columns: 12px auto;
+  grid-template-rows: auto auto;
+  column-gap: 8px;
+  align-items: center;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-left-width: 4px;
+  border-radius: 10px;
+  background: var(--card);
+}
+.family-swatch { width: 12px; height: 12px; border-radius: 4px; grid-row: 1; }
+.family-label { font-size: 12px; font-weight: 700; color: var(--ink-1); grid-row: 1; }
+.family-blurb {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--ink-3);
+}
+.layer-card-family { border-left: 4px solid var(--line); }
+.layer-family {
+  display: block;
+  margin-top: 2px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}

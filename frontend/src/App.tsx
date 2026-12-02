@@ -358,6 +358,18 @@ export default function App() {
       case 'resblock': return [`${p.filters} filters`, `stride ${p.stride ?? 1}`, 'skip +']
       case 'gap': return ['global average', '→ 1×1']
       case 'seblock': return [`÷${p.reduction ?? 8}`, 'channel gate']
+      case 'spatialattention': return [`${p.kernel ?? 7}×${p.kernel ?? 7} mask`, 'where to look']
+      case 'bottleneck': return [`${p.filters ?? 16} → ${Number(p.filters ?? 16) * 4}`, `stride ${p.stride ?? 1}`, 'skip +']
+      case 'invertedresidual': return [`${p.filters ?? 32} out`, `×${p.expand ?? 4} wide`, `stride ${p.stride ?? 1}`]
+      case 'pad': return [`+${p.size ?? 1} border`, String(p.kind ?? 'zero') === 'reflect' ? 'mirrored' : 'zeros']
+      case 'upsample': return [`×${p.scale ?? 2}`, String(p.mode ?? 'bilinear')]
+      case 'convtranspose': return [`${p.filters ?? 32} filters`, `${p.kernel ?? 4}×${p.kernel ?? 4}`, `grow ×${p.stride ?? 2}`]
+      case 'pixelshuffle': return [`×${p.scale ?? 2} bigger`, 'channels → pixels']
+      case 'globalmaxpool': return ['strongest value', '→ 1×1']
+      case 'adaptivepool': return [`→ ${p.size ?? 4}×${p.size ?? 4}`, String(p.kind ?? 'avg') === 'max' ? 'strongest' : 'average']
+      case 'groupnorm': return [`${p.groups ?? 4} groups`]
+      case 'alphadropout': return [`drop ${p.rate ?? 0.2}`, 'pairs with SELU']
+      case 'gaussnoise': return [`fuzz ${p.std ?? 0.05}`, 'training only']
       case 'conv2d': return [`${p.filters} filters`, `${p.kernel}×${p.kernel}`, `stride ${p.stride}`, `pad ${p.padding}`, ...(Number(p.groups ?? 1) > 1 ? [`groups ${p.groups}`] : [])]
       case 'activation': return [String(p.kind).replace('_', ' ').toUpperCase()]
       case 'maxpool': return [`${p.size}×${p.size}`, `stride ${p.stride}`]
@@ -379,7 +391,11 @@ export default function App() {
     if (flat === -1) return new Set<string>()
     const bad = new Set<string>()
     for (const l of layers.slice(flat + 1)) {
-      if (['conv2d', 'maxpool', 'avgpool', 'resblock', 'dropout2d', 'gap', 'seblock'].includes(l.type)) bad.add(l.id)
+      // Blocks that need a grid of pixels — below a Flatten there is none left.
+      const needsAGrid = ['conv2d', 'maxpool', 'avgpool', 'resblock', 'dropout2d', 'gap', 'seblock',
+        'globalmaxpool', 'pad', 'upsample', 'convtranspose', 'pixelshuffle', 'adaptivepool',
+        'bottleneck', 'invertedresidual', 'spatialattention']
+      if (needsAGrid.includes(l.type)) bad.add(l.id)
     }
     return bad
   }, [layers])

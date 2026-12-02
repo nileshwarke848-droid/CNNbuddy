@@ -60,6 +60,12 @@ _ALLOWED_LAYER_PARAMS = {
     "batchnorm": set(), "dropout": {"rate"}, "dropout2d": {"rate"},
     "flatten": set(), "dense": {"units"}, "resblock": {"filters", "stride"},
     "gap": set(), "seblock": {"reduction"},
+    "globalmaxpool": set(), "pad": {"size", "kind"}, "upsample": {"scale", "mode"},
+    "convtranspose": {"filters", "kernel", "stride", "padding"}, "pixelshuffle": {"scale"},
+    "adaptivepool": {"size", "kind"}, "groupnorm": {"groups"},
+    "alphadropout": {"rate"}, "gaussnoise": {"std"},
+    "bottleneck": {"filters", "stride"}, "invertedresidual": {"filters", "stride", "expand"},
+    "spatialattention": {"kernel"},
 }
 
 
@@ -153,6 +159,110 @@ def _clean_layer_list(layers: Any, dataset: str) -> tuple[list[dict[str, Any]], 
             # One number per feature map: the Dense after it reads `channels`.
             flat = channels
             spatial = 1
+        elif kind == "globalmaxpool":
+            if flat is not None:
+                raise ValueError("Global max pooling cannot come after Flatten or Dense.")
+            flat = channels
+            spatial = 1
+        elif kind == "pad":
+            if flat is not None:
+                raise ValueError("Padding cannot come after Flatten or Dense.")
+            size = int(params.get("size", 1))
+            mode = str(params.get("kind", "zero")).casefold()
+            if not 1 <= size <= 8 or mode not in {"zero", "reflect"}:
+                raise ValueError("Padding must be 1-8 pixels per side and either zero or reflect.")
+            spatial += 2 * size
+            p = {"size": size, "kind": mode}
+        elif kind == "upsample":
+            if flat is not None:
+                raise ValueError("Resize cannot come after Flatten or Dense.")
+            scale = float(params.get("scale", 2))
+            mode = str(params.get("mode", "nearest")).casefold()
+            if not 0.5 <= scale <= 4 or mode not in {"nearest", "bilinear"}:
+                raise ValueError("Resize must scale by 0.5-4 and be nearest or bilinear.")
+            spatial = int(spatial * scale + 1e-9)
+            if spatial > 512:
+                raise ValueError("That resize makes the picture too large for shared training.")
+            p = {"scale": scale, "mode": mode}
+        elif kind == "convtranspose":
+            if flat is not None:
+                raise ValueError("Upsample Conv cannot come after Flatten or Dense.")
+            filters = int(params.get("filters", 32)); kernel = int(params.get("kernel", 3))
+            stride = int(params.get("stride", 2)); padding = int(params.get("padding", 1))
+            if not 1 <= filters <= 128 or not 1 <= kernel <= 7 or not 1 <= stride <= 4 or not 0 <= padding <= 3:
+                raise ValueError("An Upsample Conv setting is outside safe limits for shared training.")
+            estimated += filters * channels * kernel * kernel + filters
+            spatial = (spatial - 1) * stride - 2 * padding + kernel
+            if spatial < 1 or spatial > 512:
+                raise ValueError("That Upsample Conv produces an unusable picture size.")
+            channels = filters
+            p = {"filters": filters, "kernel": kernel, "stride": stride, "padding": padding}
+        elif kind == "pixelshuffle":
+            if flat is not None:
+                raise ValueError("Pixel Shuffle cannot come after Flatten or Dense.")
+            scale = int(params.get("scale", 2))
+            if not 2 <= scale <= 4 or channels % (scale * scale):
+                raise ValueError("Pixel Shuffle needs a scale of 2-4 and a channel count divisible by scale squared.")
+            channels //= scale * scale
+            spatial *= scale
+            p = {"scale": scale}
+        elif kind == "adaptivepool":
+            if flat is not None:
+                raise ValueError("Pool-to-size cannot come after Flatten or Dense.")
+            size = int(params.get("size", 4))
+            mode = str(params.get("kind", "avg")).casefold()
+            if not 1 <= size <= 16 or mode not in {"avg", "max"}:
+                raise ValueError("Pool-to-size must be 1-16 and average or max.")
+            spatial = size
+            p = {"size": size, "kind": mode}
+        elif kind == "groupnorm":
+            groups = int(params.get("groups", 4))
+            if flat is None:
+                if groups < 1 or groups > channels or channels % groups:
+                    raise ValueError("GroupNorm needs a group count that divides the channels exactly.")
+                estimated += channels * 2
+            p = {"groups": groups}
+        elif kind == "alphadropout":
+            rate = float(params.get("rate", 0.2))
+            if not 0 <= rate <= 0.8:
+                raise ValueError("Alpha Dropout must be between 0 and 0.8 for shared training.")
+            p = {"rate": rate}
+        elif kind == "gaussnoise":
+            std = float(params.get("std", 0.05))
+            if not 0 <= std <= 1:
+                raise ValueError("Noise strength must be between 0 and 1 for shared training.")
+            p = {"std": std}
+        elif kind == "bottleneck":
+            if flat is not None:
+                raise ValueError("A bottleneck block cannot come after Flatten or Dense.")
+            filters = int(params.get("filters", 32)); stride = int(params.get("stride", 1))
+            if not 1 <= filters <= 64 or not 1 <= stride <= 2:
+                raise ValueError("A bottleneck block takes 1-64 filters and a stride of 1 or 2 in shared training.")
+            out = filters * 4
+            estimated += channels * filters + filters * filters * 9 + filters * out + 4 * out
+            if stride != 1 or channels != out:
+                estimated += channels * out
+            channels = out; spatial = (spatial - 1) // stride + 1
+            p = {"filters": filters, "stride": stride}
+        elif kind == "invertedresidual":
+            if flat is not None:
+                raise ValueError("An inverted residual block cannot come after Flatten or Dense.")
+            filters = int(params.get("filters", 32)); stride = int(params.get("stride", 1))
+            expand = int(params.get("expand", 4))
+            if not 1 <= filters <= 128 or not 1 <= stride <= 2 or not 1 <= expand <= 6:
+                raise ValueError("An inverted residual block takes 1-128 filters, a stride of 1 or 2, and an expand of 1-6.")
+            hidden = channels * expand
+            estimated += channels * hidden + hidden * 9 + hidden * filters + 2 * (2 * hidden + filters)
+            channels = filters; spatial = (spatial - 1) // stride + 1
+            p = {"filters": filters, "stride": stride, "expand": expand}
+        elif kind == "spatialattention":
+            if flat is not None:
+                raise ValueError("Spatial attention cannot come after Flatten or Dense.")
+            kernel = int(params.get("kernel", 7))
+            if not 1 <= kernel <= 9 or kernel % 2 == 0:
+                raise ValueError("Spatial attention takes an odd kernel size from 1 to 9.")
+            estimated += 2 * kernel * kernel + 1
+            p = {"kernel": kernel}
         elif kind == "seblock":
             if flat is not None:
                 raise ValueError("An SE block cannot come after Flatten or Dense.")

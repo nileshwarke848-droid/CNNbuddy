@@ -19,6 +19,92 @@ def estimate_model_parameters(layers: list, num_classes: int = 10, in_channels: 
         elif t == "gap":
             if flat is not None: raise ValueError("Global Average Pooling can't come after Flatten.")
             spatial = 1
+        elif t == "globalmaxpool":
+            if flat is not None: raise ValueError("Global Max Pooling can't come after Flatten.")
+            spatial = 1
+        elif t == "pad":
+            if flat is not None: raise ValueError("Padding can't come after Flatten — there are no pixels left to pad.")
+            size = int(p.get("size", 1)); kind = str(p.get("kind", "zero")).lower()
+            if not 1 <= size <= 32: raise ValueError("Padding is limited to 1–32 pixels per side.")
+            if kind not in ("zero", "reflect"): raise ValueError("Padding can be 'zero' (black edge) or 'reflect' (mirrored edge).")
+            spatial += 2 * size
+        elif t == "upsample":
+            if flat is not None: raise ValueError("Resize can't come after Flatten — there are no pixels left to resize.")
+            scale = float(p.get("scale", 2)); mode = str(p.get("mode", "nearest")).lower()
+            if not 0.25 <= scale <= 8: raise ValueError("Resize scale must be between 0.25 and 8.")
+            if mode not in ("nearest", "bilinear"): raise ValueError("Resize can be 'nearest' (copy the pixel) or 'bilinear' (blend neighbours).")
+            spatial = int(spatial * scale + 1e-9)
+            if spatial > 4096: raise ValueError("That resize makes the picture too large to train here — use a smaller scale.")
+        elif t == "convtranspose":
+            if flat is not None: raise ValueError("Upsample Conv can't come after Flatten.")
+            out = int(p.get("filters", 32)); kernel = int(p.get("kernel", 3))
+            stride = int(p.get("stride", 2)); pad = int(p.get("padding", 1))
+            if not 1 <= out <= 512 or not 1 <= kernel <= 11 or not 1 <= stride <= 8 or not 0 <= pad <= 10:
+                raise ValueError("Upsample Conv settings exceed safe limits; use 1–512 filters, kernels up to 11, strides up to 8.")
+            total += out * channels * kernel * kernel + out
+            channels = out
+            spatial = (spatial - 1) * stride - 2 * pad + kernel
+            if spatial < 1:
+                raise ValueError("That Upsample Conv shrinks the picture to nothing instead of growing it. "
+                                 "Use a smaller stride, more padding, or a Resize block instead.")
+        elif t == "pixelshuffle":
+            if flat is not None: raise ValueError("Pixel Shuffle can't come after Flatten.")
+            r = int(p.get("scale", 2))
+            if not 2 <= r <= 8: raise ValueError("Pixel Shuffle scale must be between 2 and 8.")
+            if channels % (r * r):
+                raise ValueError(f"Pixel Shuffle with scale {r} needs the channel count ({channels}) divisible by {r * r}. "
+                                 "Put a Conv2D with the right number of filters before it, or use Resize instead.")
+            channels //= r * r
+            spatial *= r
+        elif t == "adaptivepool":
+            if flat is not None: raise ValueError("Pool-to-size can't come after Flatten.")
+            size = int(p.get("size", 4)); kind = str(p.get("kind", "avg")).lower()
+            if not 1 <= size <= 256: raise ValueError("Pool-to-size must be between 1 and 256.")
+            if kind not in ("avg", "max"): raise ValueError("Pool-to-size can average or take the strongest value.")
+            spatial = size
+        elif t == "groupnorm":
+            groups = int(p.get("groups", 4))
+            if flat is not None:
+                total += 2 * flat          # becomes LayerNorm over the list
+            else:
+                if groups < 1 or groups > channels:
+                    raise ValueError(f"GroupNorm needs between 1 and {channels} groups for this many channels.")
+                if channels % groups:
+                    raise ValueError(f"GroupNorm needs the channel count ({channels}) divisible by groups ({groups}). "
+                                     f"Pick a divisor of {channels}, or use BatchNorm.")
+                total += 2 * channels
+        elif t == "alphadropout":
+            rate = float(p.get("rate", 0.2))
+            if not 0 <= rate <= 0.8: raise ValueError("Alpha Dropout must be between 0 and 0.8.")
+        elif t == "gaussnoise":
+            std = float(p.get("std", 0.05))
+            if not 0 <= std <= 1: raise ValueError("Noise strength must be between 0 and 1.")
+        elif t == "bottleneck":
+            if flat is not None: raise ValueError("A Bottleneck block can't come after Flatten.")
+            f = int(p.get("filters", 32)); stride = int(p.get("stride", 1))
+            if not 1 <= f <= 256 or not 1 <= stride <= 2:
+                raise ValueError("Bottleneck blocks take 1–256 filters and a stride of 1 or 2.")
+            out = f * 4
+            total += channels * f + 2 * f          # 1×1 squeeze + its norm
+            total += f * f * 9 + 2 * f             # 3×3 work + its norm
+            total += f * out + 2 * out             # 1×1 expand + its norm
+            if stride != 1 or channels != out: total += channels * out + 2 * out   # skip path
+            channels = out; spatial = (spatial - 1) // stride + 1
+        elif t == "invertedresidual":
+            if flat is not None: raise ValueError("An Inverted Residual block can't come after Flatten.")
+            f = int(p.get("filters", 32)); stride = int(p.get("stride", 1)); expand = int(p.get("expand", 4))
+            if not 1 <= f <= 512 or not 1 <= stride <= 2 or not 1 <= expand <= 8:
+                raise ValueError("Inverted Residual blocks take 1–512 filters, a stride of 1 or 2, and an expand factor of 1–8.")
+            hidden = channels * expand
+            total += channels * hidden + 2 * hidden     # 1×1 widen + norm
+            total += hidden * 9 + 2 * hidden            # depthwise 3×3 + norm
+            total += hidden * f + 2 * f                 # 1×1 project + norm
+            channels = f; spatial = (spatial - 1) // stride + 1
+        elif t == "spatialattention":
+            if flat is not None: raise ValueError("Spatial Attention can't come after Flatten — it needs a grid of pixels to point at.")
+            k = int(p.get("kernel", 7))
+            if not 1 <= k <= 15 or k % 2 == 0: raise ValueError("Spatial Attention takes an odd kernel size from 1 to 15 (7 is the usual choice).")
+            total += 2 * k * k + 1
         elif t == "seblock":
             if flat is not None: raise ValueError("Squeeze-and-Excitation can't come after Flatten.")
             reduction = int(p.get("reduction", 8))
@@ -68,7 +154,13 @@ def estimate_model_parameters(layers: list, num_classes: int = 10, in_channels: 
 # layers, which keeps the two from drifting apart.
 # ---------------------------------------------------------------------------
 
-PICTURE_ONLY_LAYERS = ("conv2d", "maxpool", "avgpool", "resblock", "dropout2d", "gap", "seblock")
+PICTURE_ONLY_LAYERS = (
+    "conv2d", "maxpool", "avgpool", "resblock", "dropout2d", "gap", "seblock",
+    "globalmaxpool", "pad", "upsample", "convtranspose", "pixelshuffle",
+    "adaptivepool", "bottleneck", "invertedresidual", "spatialattention",
+)
+# Blocks that are new for pictures but perfectly sensible on a flat row of numbers.
+TABLE_FRIENDLY_LAYERS = ("groupnorm", "alphadropout", "gaussnoise")
 _SQUASHING_ACTIVATIONS = ("softmax", "sigmoid", "tanh", "hardtanh")
 _KNOWN_ACTIVATIONS = ("relu", "leaky_relu", "elu", "selu", "gelu", "silu", "swish", "mish",
                       "sigmoid", "tanh", "softmax", "hardtanh", "prelu")
@@ -103,7 +195,7 @@ def count_table_parameters(steps: list) -> int:
         op = step.get("op")
         if op == "linear":
             total += int(step["in"]) * int(step["out"]) + int(step["out"])
-        elif op == "batchnorm":
+        elif op in ("batchnorm", "layernorm"):
             total += 2 * int(step["width"])
         elif op == "activation" and step.get("kind") == "prelu":
             total += 1
@@ -169,6 +261,32 @@ def plan_table_model(layers: list, in_features: int, outputs: int, task: str = "
                 continue
             steps.append({"op": "batchnorm", "width": width, "label": "BatchNorm"})
             used.append("BatchNorm")
+            continue
+        if t == "groupnorm":
+            # A row has no channels to group, so the honest equivalent is LayerNorm.
+            if width < 2:
+                skipped.append(f"{label} — needs at least 2 numbers flowing through it")
+                continue
+            steps.append({"op": "layernorm", "width": width, "label": "LayerNorm"})
+            used.append("LayerNorm (your GroupNorm block, applied to the whole row)")
+            continue
+        if t == "alphadropout":
+            try:
+                rate = float(p.get("rate", 0.2))
+            except (TypeError, ValueError):
+                rate = 0.2
+            rate = min(max(rate, 0.0), 0.9)
+            steps.append({"op": "alphadropout", "rate": rate, "label": f"Alpha Dropout {rate:g}"})
+            used.append(f"Alpha Dropout {rate:g}")
+            continue
+        if t == "gaussnoise":
+            try:
+                std = float(p.get("std", 0.05))
+            except (TypeError, ValueError):
+                std = 0.05
+            std = min(max(std, 0.0), 1.0)
+            steps.append({"op": "noise", "std": std, "label": f"Noise {std:g}"})
+            used.append(f"Noise {std:g} (training only)")
             continue
         if t == "activation":
             kind = str(p.get("kind", "relu")).lower()

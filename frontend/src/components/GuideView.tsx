@@ -1,6 +1,8 @@
 import { GuideData, FALLBACK_ABOUT } from '../lib/content'
 
 export default function GuideView({ guide, about }: { guide: GuideData; about: typeof FALLBACK_ABOUT }) {
+  // An older backend may serve a guide with no family legend yet; render anyway.
+  const families = guide.families ?? []
   return (
     <div className="view-inner">
       <div className="view-hero">
@@ -21,16 +23,36 @@ export default function GuideView({ guide, about }: { guide: GuideData; about: t
         ))}
       </div>
 
-      <h2 className="view-h2">2 · What each layer does (in one sentence)</h2>
-      <div className="layer-grid">
-        {guide.layers.map((l) => (
-          <div key={l.name} className="layer-card">
-            <div className="layer-icon">{l.icon}</div>
-            <div className="layer-name">{l.name}</div>
-            <p className="layer-plain">{l.plain}</p>
-            <p className="layer-tip"><strong>Tip:</strong> {l.tip}</p>
+      <h2 className="view-h2">2 · The blocks, grouped by what they do</h2>
+      <p className="view-lede">
+        The toolbox is cut the way Scratch cuts its blocks: one colour per family, and the family is the <em>job</em> the
+        block does — not the paper it came from. The same colour follows a block into the toolbox drawer, onto the canvas
+        and into the settings panel, so you can read a network by its colours.
+      </p>
+      <div className="family-legend">
+        {families.map((f) => (
+          <div key={f.id} className="family-chip" style={{ borderColor: f.color }} title={f.blurb}>
+            <span className="family-swatch" style={{ background: f.color }} aria-hidden="true" />
+            <span className="family-label">{f.icon} {f.label}</span>
+            <span className="family-blurb">{f.blurb}</span>
           </div>
         ))}
+      </div>
+      <div className="layer-grid">
+        {guide.layers.map((l) => {
+          const fam = families.find((f) => f.id === l.family)
+          return (
+            <div key={l.name} className="layer-card layer-card-family" style={{ borderLeftColor: fam?.color }}>
+              <div className="layer-icon">{l.icon}</div>
+              <div className="layer-name">
+                {l.name}
+                {fam && <span className="layer-family" style={{ color: fam.color }}>{fam.icon} {fam.label}</span>}
+              </div>
+              <p className="layer-plain">{l.plain}</p>
+              <p className="layer-tip"><strong>Tip:</strong> {l.tip}</p>
+            </div>
+          )
+        })}
       </div>
 
       {guide.predict && guide.predict.length > 0 && (

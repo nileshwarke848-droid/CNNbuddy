@@ -66,6 +66,81 @@ export function simulateShapes(layers: LayerNode[], meta: DatasetMeta): ShapeSte
     } else if (layer.type === 'seblock') {
       rec.inShape = flat !== null ? String(flat) : `${spatial}×${spatial}×${channels}`
       rec.outShape = rec.inShape
+    } else if (layer.type === 'globalmaxpool') {
+      if (flat !== null) {
+        rec.inShape = String(flat); rec.outShape = String(flat)
+      } else {
+        rec.inShape = `${spatial}×${spatial}×${channels}`
+        rec.outShape = `1×1×${channels}`
+        spatial = 1
+      }
+    } else if (layer.type === 'pad') {
+      const size = Number(p.size ?? 1)
+      if (flat !== null) {
+        rec.inShape = String(flat); rec.outShape = String(flat)
+      } else {
+        const ns = spatial + 2 * size
+        rec.inShape = `${spatial}×${spatial}×${channels}`
+        rec.outShape = `${ns}×${ns}×${channels}`
+        spatial = ns
+      }
+    } else if (layer.type === 'upsample') {
+      const scale = Number(p.scale ?? 2)
+      if (flat !== null) {
+        rec.inShape = String(flat); rec.outShape = String(flat)
+      } else {
+        const ns = Math.floor(spatial * scale + 1e-9)
+        rec.inShape = `${spatial}×${spatial}×${channels}`
+        rec.outShape = `${ns}×${ns}×${channels}`
+        spatial = ns
+      }
+    } else if (layer.type === 'convtranspose') {
+      const f = Number(p.filters ?? 32), k = Number(p.kernel ?? 3)
+      const st = Number(p.stride ?? 2), pad = Number(p.padding ?? 1)
+      const ns = Math.max(1, (spatial - 1) * st - 2 * pad + k)
+      rec.inShape = `${spatial}×${spatial}×${channels}`
+      rec.outShape = `${ns}×${ns}×${f}`
+      spatial = ns; channels = f
+    } else if (layer.type === 'pixelshuffle') {
+      const r = Number(p.scale ?? 2)
+      rec.inShape = `${spatial}×${spatial}×${channels}`
+      if (channels % (r * r) === 0) {
+        rec.outShape = `${spatial * r}×${spatial * r}×${channels / (r * r)}`
+        channels = channels / (r * r); spatial = spatial * r
+      } else {
+        rec.outShape = 'needs a divisible channel count'
+      }
+    } else if (layer.type === 'adaptivepool') {
+      const size = Number(p.size ?? 4)
+      if (flat !== null) {
+        rec.inShape = String(flat); rec.outShape = String(flat)
+      } else {
+        rec.inShape = `${spatial}×${spatial}×${channels}`
+        rec.outShape = `${size}×${size}×${channels}`
+        spatial = size
+      }
+    } else if (layer.type === 'groupnorm') {
+      rec.inShape = flat !== null ? String(flat) : `${spatial}×${spatial}×${channels}`
+      rec.outShape = rec.inShape
+    } else if (layer.type === 'alphadropout' || layer.type === 'gaussnoise') {
+      rec.inShape = flat !== null ? String(flat) : `${spatial}×${spatial}×${channels}`
+      rec.outShape = rec.inShape
+    } else if (layer.type === 'bottleneck') {
+      const f = Number(p.filters ?? 32), st = Number(p.stride ?? 1)
+      const ns = Math.floor((spatial - 1) / st) + 1
+      rec.inShape = `${spatial}×${spatial}×${channels}`
+      rec.outShape = `${ns}×${ns}×${f * 4}`
+      spatial = ns; channels = f * 4
+    } else if (layer.type === 'invertedresidual') {
+      const f = Number(p.filters ?? 32), st = Number(p.stride ?? 1)
+      const ns = Math.floor((spatial - 1) / st) + 1
+      rec.inShape = `${spatial}×${spatial}×${channels}`
+      rec.outShape = `${ns}×${ns}×${f}`
+      spatial = ns; channels = f
+    } else if (layer.type === 'spatialattention') {
+      // below a Flatten there is no grid left to mask, so report the list
+      rec.inShape = flat !== null ? String(flat) : `${spatial}×${spatial}×${channels}`
+      rec.outShape = rec.inShape
     } else if (layer.type === 'resblock') {
       const f = Number(p.filters ?? 32), stride = Number(p.stride ?? 1)
       const ns = Math.floor((spatial - 1) / stride) + 1

@@ -122,6 +122,114 @@ SEBLOCK_DEF = '''class SEBlock(nn.Module):
 '''
 
 
+BOTTLENECK_DEF = '''class Bottleneck(nn.Module):
+    # ResNet bottleneck: 1x1 squeeze, 3x3 work, 1x1 expand, plus a skip connection.
+    expansion = 4
+
+    def __init__(self, cin, filters, stride=1):
+        super().__init__()
+        mid = int(filters)
+        out = mid * self.expansion
+        self.conv1 = nn.Conv2d(cin, mid, 1, bias=False)
+        self.bn1 = nn.BatchNorm2d(mid)
+        self.conv2 = nn.Conv2d(mid, mid, 3, stride=stride, padding=1, bias=False)
+        self.bn2 = nn.BatchNorm2d(mid)
+        self.conv3 = nn.Conv2d(mid, out, 1, bias=False)
+        self.bn3 = nn.BatchNorm2d(out)
+        self.relu = nn.ReLU()
+        self.downsample = None
+        if stride != 1 or cin != out:
+            self.downsample = nn.Sequential(
+                nn.Conv2d(cin, out, 1, stride=stride, bias=False),
+                nn.BatchNorm2d(out),
+            )
+
+    def forward(self, x):
+        identity = self.downsample(x) if self.downsample is not None else x
+        out = self.relu(self.bn1(self.conv1(x)))
+        out = self.relu(self.bn2(self.conv2(out)))
+        out = self.bn3(self.conv3(out))
+        return self.relu(out + identity)
+
+'''
+
+INVERTED_RESIDUAL_DEF = '''class InvertedResidual(nn.Module):
+    # MobileNetV2 block: widen 1x1, depthwise 3x3, project 1x1 back down.
+    def __init__(self, cin, filters, stride=1, expand=4):
+        super().__init__()
+        hidden = max(1, int(cin) * max(1, int(expand)))
+        self.use_skip = (int(stride) == 1 and int(cin) == int(filters))
+        self.conv1 = nn.Conv2d(cin, hidden, 1, bias=False)
+        self.bn1 = nn.BatchNorm2d(hidden)
+        self.conv2 = nn.Conv2d(hidden, hidden, 3, stride=stride, padding=1, groups=hidden, bias=False)
+        self.bn2 = nn.BatchNorm2d(hidden)
+        self.conv3 = nn.Conv2d(hidden, int(filters), 1, bias=False)
+        self.bn3 = nn.BatchNorm2d(int(filters))
+        self.relu = nn.ReLU6()
+
+    def forward(self, x):
+        out = self.relu(self.bn1(self.conv1(x)))
+        out = self.relu(self.bn2(self.conv2(out)))
+        out = self.bn3(self.conv3(out))
+        return out + x if self.use_skip else out
+
+'''
+
+SPATIAL_ATTENTION_DEF = '''class SpatialAttention(nn.Module):
+    # Where to look: average and max across channels, score every pixel 0..1, multiply.
+    def __init__(self, kernel=7):
+        super().__init__()
+        k = int(kernel)
+        if k % 2 == 0:
+            k += 1
+        self.conv = nn.Conv2d(2, 1, k, padding=k // 2)
+        self.sigmoid = nn.Sigmoid()
+
+    def forward(self, x):
+        mean = x.mean(dim=1, keepdim=True)
+        top = x.amax(dim=1, keepdim=True)
+        return x * self.sigmoid(self.conv(torch.cat([mean, top], dim=1)))
+
+'''
+
+GAUSS_NOISE_DEF = '''class GaussianNoise(nn.Module):
+    # Training-only jitter; does nothing at inference (model.eval()).
+    def __init__(self, std=0.05):
+        super().__init__()
+        self.std = float(std)
+
+    def forward(self, x):
+        if not self.training or self.std == 0.0:
+            return x
+        return x + torch.randn_like(x) * self.std
+
+'''
+
+
+# Blocks that need a grid of pixels, so nothing may sit below a Flatten.
+_NEEDS_A_GRID = (
+    "conv2d", "maxpool", "avgpool", "resblock", "dropout2d", "gap", "seblock",
+    "globalmaxpool", "pad", "upsample", "convtranspose", "pixelshuffle",
+    "adaptivepool", "bottleneck", "invertedresidual", "spatialattention",
+)
+# Blocks whose exported code needs a class of their own (they branch inside).
+# Third field: the honest sentence used when Keras has to refuse the block.
+_NEEDS_A_CLASS = {
+    "resblock": (RESBLOCK_DEF, "Residual Blocks",
+                 "A Residual Block adds its input back to its output (a skip connection)"),
+    "seblock": (SEBLOCK_DEF, "the SE Block",
+                "The SE Block averages each feature map, scores it, then multiplies the map by that score"),
+    "bottleneck": (BOTTLENECK_DEF, "Bottleneck blocks",
+                   "A Bottleneck squeezes, looks, expands, then adds its input back to its output"),
+    "invertedresidual": (INVERTED_RESIDUAL_DEF, "Inverted Residual blocks",
+                         "An Inverted Residual widens, looks at each channel on its own, then adds its input back"),
+    "spatialattention": (SPATIAL_ATTENTION_DEF, "Spatial Attention",
+                         "Spatial Attention computes a 0-1 mask from the picture and multiplies it back in"),
+    "gaussnoise": (GAUSS_NOISE_DEF, "the Noise block",
+                   "The Noise block adds training-only jitter"),
+}
+
+
 def _sim(layers, in_channels, input_size):
     spatial = input_size
     channels = in_channels
@@ -148,6 +256,56 @@ def _sim(layers, in_channels, input_size):
             steps.append(("gap", dict(p), channels, channels, 1))
             spatial = 1
             flat = channels
+        elif t == "globalmaxpool":
+            steps.append(("globalmaxpool", dict(p), channels, channels, 1))
+            spatial = 1
+            flat = channels
+        elif t == "pad":
+            size = int(p.get("size", 1))
+            steps.append(("pad", dict(p), channels, channels, spatial + 2 * size))
+            spatial += 2 * size
+        elif t == "upsample":
+            scale = float(p.get("scale", 2))
+            ns = int(spatial * scale + 1e-9)
+            steps.append(("upsample", dict(p), channels, channels, ns))
+            spatial = ns
+        elif t == "convtranspose":
+            f = int(p.get("filters", 32)); k = int(p.get("kernel", 3))
+            stride = int(p.get("stride", 2)); pad = int(p.get("padding", 1))
+            ns = max(1, (spatial - 1) * stride - 2 * pad + k)
+            steps.append(("convtranspose", dict(p), channels, f, ns))
+            spatial = ns; channels = f
+        elif t == "pixelshuffle":
+            r = int(p.get("scale", 2))
+            if channels % (r * r) == 0:
+                steps.append(("pixelshuffle", dict(p), channels, channels // (r * r), spatial * r))
+                channels //= r * r; spatial *= r
+            else:
+                steps.append(("pixelshuffle", dict(p), channels, channels, spatial))
+        elif t == "adaptivepool":
+            size = int(p.get("size", 4))
+            steps.append(("adaptivepool", dict(p), channels, channels, size))
+            spatial = size
+        elif t == "groupnorm":
+            if flat is not None:
+                steps.append(("groupnorm", dict(p), flat, flat, None))
+            else:
+                steps.append(("groupnorm", dict(p), channels, channels, spatial))
+        elif t in ("alphadropout", "gaussnoise"):
+            steps.append((t, dict(p), flat if flat is not None else channels,
+                          flat if flat is not None else channels, None if flat is not None else spatial))
+        elif t == "bottleneck":
+            f = int(p.get("filters", 32)); stride = int(p.get("stride", 1))
+            ns = (spatial - 1) // stride + 1
+            steps.append(("bottleneck", dict(p), channels, f * 4, ns))
+            spatial = ns; channels = f * 4
+        elif t == "invertedresidual":
+            f = int(p.get("filters", 32)); stride = int(p.get("stride", 1))
+            ns = (spatial - 1) // stride + 1
+            steps.append(("invertedresidual", dict(p), channels, f, ns))
+            spatial = ns; channels = f
+        elif t == "spatialattention":
+            steps.append(("spatialattention", dict(p), channels, channels, spatial))
         elif t == "seblock":
             steps.append(("seblock", dict(p), channels, channels, spatial))
         elif t == "resblock":
@@ -193,8 +351,9 @@ def _guard_order(layers):
         if t == "flatten":
             seen_flat = True
             continue
-        if seen_flat and t in ("conv2d", "maxpool", "avgpool", "resblock", "dropout2d", "gap", "seblock"):
-            raise ValueError(f"'{t}' can't come after a Flatten — only Dense/Dropout/BatchNorm below it. Move it above the Flatten.")
+        if seen_flat and t in _NEEDS_A_GRID:
+            raise ValueError(f"'{t}' works on a grid of pixels, and a Flatten already turned that grid into one long list. "
+                             f"Move '{t}' above the Flatten.")
 
 
 def export_pytorch_code(layers, dataset: str = "mnist") -> str:
@@ -205,18 +364,18 @@ def export_pytorch_code(layers, dataset: str = "mnist") -> str:
     num_classes = meta["num_classes"]
     steps, _, _, _ = _sim(layers, in_ch, size)
 
-    uses_resblock = any(k == "resblock" for k, *_ in steps)
-    uses_seblock = any(k == "seblock" for k, *_ in steps)
+    kinds_used = {k for k, *_ in steps}
     lines = [
         "# Generated by CNNbuddy — PyTorch version (run with: python model_pytorch.py)",
         "import torch",
         "import torch.nn as nn",
         "",
     ]
-    if uses_resblock:
-        lines.append(RESBLOCK_DEF)
-    if uses_seblock:
-        lines.append(SEBLOCK_DEF)
+    # A block that branches inside itself needs a small class of its own; emit
+    # only the ones this canvas uses, in a fixed order so the file is stable.
+    for kind in ("resblock", "seblock", "bottleneck", "invertedresidual", "spatialattention", "gaussnoise"):
+        if kind in kinds_used:
+            lines.append(_NEEDS_A_CLASS[kind][0])
     lines += [
         "in_channels = " + str(in_ch),
         "input_size = " + str(size),
@@ -254,6 +413,44 @@ def export_pytorch_code(layers, dataset: str = "mnist") -> str:
             flattened = True
         elif kind == "seblock":
             lines.append(f"    SEBlock({cin}, reduction={int(p.get('reduction', 8))}),  # channel attention gate")
+        elif kind == "spatialattention":
+            lines.append(f"    SpatialAttention(kernel={int(p.get('kernel', 7))}),  # where-to-look gate")
+        elif kind == "bottleneck":
+            lines.append(f"    Bottleneck({cin}, {int(p.get('filters', 32))}, stride={int(p.get('stride', 1))}),  # 1x1 -> 3x3 -> 1x1 + skip")
+        elif kind == "invertedresidual":
+            lines.append(f"    InvertedResidual({cin}, {int(p.get('filters', 32))}, stride={int(p.get('stride', 1))}, expand={int(p.get('expand', 4))}),  # MobileNetV2 block")
+        elif kind == "pad":
+            n = int(p.get("size", 1))
+            lines.append(f"    nn.ReflectionPad2d({n})," if str(p.get("kind", "zero")).lower() == "reflect" else f"    nn.ZeroPad2d({n}),")
+        elif kind == "upsample":
+            scale = float(p.get("scale", 2))
+            mode = str(p.get("mode", "nearest")).lower()
+            if mode == "bilinear":
+                lines.append(f"    nn.Upsample(scale_factor={scale}, mode='bilinear', align_corners=False),")
+            else:
+                lines.append(f"    nn.Upsample(scale_factor={scale}, mode='nearest'),")
+        elif kind == "convtranspose":
+            lines.append(f"    nn.ConvTranspose2d({cin}, {int(p.get('filters', 32))}, {int(p.get('kernel', 3))}, "
+                         f"stride={int(p.get('stride', 2))}, padding={int(p.get('padding', 1))}),  # learned upsampling")
+        elif kind == "pixelshuffle":
+            lines.append(f"    nn.PixelShuffle({int(p.get('scale', 2))}),  # channels become pixels")
+        elif kind == "globalmaxpool":
+            lines.append("    nn.AdaptiveMaxPool2d(1),  # global max pooling: the strongest value per feature map")
+            lines.append("    nn.Flatten(),")
+            flattened = True
+        elif kind == "adaptivepool":
+            size = int(p.get("size", 4))
+            cls = "AdaptiveMaxPool2d" if str(p.get("kind", "avg")).lower() == "max" else "AdaptiveAvgPool2d"
+            lines.append(f"    nn.{cls}({size}),  # pool down to exactly {size}x{size}")
+        elif kind == "groupnorm":
+            if flattened:
+                lines.append("    nn.LayerNorm(%d),  # GroupNorm after a Flatten is LayerNorm over the list" % cin)
+            else:
+                lines.append(f"    nn.GroupNorm({int(p.get('groups', 4))}, {cin}),")
+        elif kind == "alphadropout":
+            lines.append(f"    nn.AlphaDropout({float(p.get('rate', 0.2))}),  # the dropout that pairs with SELU")
+        elif kind == "gaussnoise":
+            lines.append(f"    GaussianNoise({float(p.get('std', 0.05))}),  # training-only jitter; does nothing in eval()")
         elif kind == "resblock":
             f = int(p.get("filters", 32))
             lines.append(f"    ResidualBlock({cin}, {f}, stride={int(p.get('stride', 1))}),  # skip connection")
@@ -300,11 +497,42 @@ def export_keras_code(layers, dataset: str = "mnist") -> str:
             "Residual blocks need skip connections, which Keras Sequential cannot express. "
             "Use Export PyTorch (fully supported), or replace the Residual Block with Conv2D + BatchNorm + ReLU layers."
         )
-    if any(l.get("type") == "seblock" for l in layers):
-        raise KerasUnsupportedError(
-            "The Squeeze-and-Excitation block branches (it averages the maps, scores them, then multiplies), "
-            "which Keras Sequential cannot express. Use Export PyTorch (fully supported), or remove that block."
-        )
+    present = {l.get("type") for l in layers}
+    # These blocks compute something from the data and multiply it back in (or add
+    # a skip), which a Keras Sequential cannot express. Refuse by name, with the
+    # export that does work, rather than emitting a model that behaves differently.
+    for kind in ("seblock", "bottleneck", "invertedresidual", "spatialattention"):
+        if kind in present:
+            raise KerasUnsupportedError(
+                f"{_NEEDS_A_CLASS[kind][2]}, and that branch has nowhere to go in a Keras Sequential — "
+                "it can only stack one layer on top of the next. "
+                "Use Export PyTorch (fully supported), or remove that block."
+            )
+    for l in layers:
+        t = l.get("type")
+        p = l.get("params", {}) or {}
+        if t == "pad" and str(p.get("kind", "zero")).lower() == "reflect":
+            raise KerasUnsupportedError(
+                "Reflect padding has no Keras Sequential equivalent. Use Export PyTorch, or switch that Pad block to 'zero'."
+            )
+        if t == "pixelshuffle":
+            raise KerasUnsupportedError(
+                "Pixel Shuffle rearranges channels into pixels, which Keras Sequential cannot express. "
+                "Use Export PyTorch, or use a Resize block instead."
+            )
+        if t == "adaptivepool":
+            raise KerasUnsupportedError(
+                "Pool-to-size (adaptive pooling) works out its window from the input size, which Keras Sequential cannot do. "
+                "Use Export PyTorch, or an AvgPool/MaxPool with a fixed window."
+            )
+        if t == "convtranspose":
+            k, stride, pad = int(p.get("kernel", 3)), int(p.get("stride", 2)), int(p.get("padding", 1))
+            if pad != 0 and k - 2 * pad != stride:
+                raise KerasUnsupportedError(
+                    f"That Upsample Conv (kernel {k}, stride {stride}, padding {pad}) lands between Keras' 'valid' and 'same' "
+                    "padding, so Keras would produce a different picture size than your canvas. Use Export PyTorch, "
+                    "or set padding to 0 (or kernel = stride + 2 x padding)."
+                )
     meta = dataset_meta(dataset)
     shape = meta["shape"]
     num_classes = meta["num_classes"]
@@ -357,6 +585,28 @@ def export_keras_code(layers, dataset: str = "mnist") -> str:
         elif kind == "gap":
             lines.append("    layers.GlobalAveragePooling2D(),  # each feature map becomes one number; the result is already flat")
             flattened = True
+        elif kind == "globalmaxpool":
+            lines.append("    layers.GlobalMaxPooling2D(),  # the strongest value per feature map; already flat")
+            flattened = True
+        elif kind == "pad":
+            lines.append(f"    layers.ZeroPadding2D({int(p.get('size', 1))}),")
+        elif kind == "upsample":
+            size = _s if _s else 1
+            mode = "bilinear" if str(p.get("mode", "nearest")).lower() == "bilinear" else "nearest"
+            lines.append(f"    layers.Resizing({size}, {size}, interpolation='{mode}'),  # resize to the canvas size")
+        elif kind == "convtranspose":
+            pad = "same" if int(p.get("padding", 1)) else "valid"
+            lines.append(f"    layers.Conv2DTranspose({int(p.get('filters', 32))}, {int(p.get('kernel', 3))}, "
+                         f"strides={int(p.get('stride', 2))}, padding='{pad}'),")
+        elif kind == "groupnorm":
+            if flattened:
+                lines.append("    layers.LayerNormalization(),  # GroupNorm after a Flatten is LayerNorm over the list")
+            else:
+                lines.append(f"    layers.GroupNormalization(groups={int(p.get('groups', 4))}),  # needs Keras 3 / TF 2.16+")
+        elif kind == "alphadropout":
+            lines.append(f"    layers.AlphaDropout({float(p.get('rate', 0.2))}),")
+        elif kind == "gaussnoise":
+            lines.append(f"    layers.GaussianNoise({float(p.get('std', 0.05))}),  # training-only jitter")
         elif kind == "batchnorm":
             lines.append("    layers.BatchNormalization(),")
         elif kind == "dropout":

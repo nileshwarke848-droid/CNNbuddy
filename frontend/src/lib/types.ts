@@ -1,4 +1,5 @@
 import { datasetMeta, simulateShapes } from './simulate'
+import { familyColor } from './families'
 
 export type LayerType =
   | 'conv2d'
@@ -13,6 +14,19 @@ export type LayerType =
   | 'resblock'
   | 'gap'
   | 'seblock'
+  /* the 2026 block batch — all wired end to end (canvas, shapes, training, export) */
+  | 'bottleneck'
+  | 'invertedresidual'
+  | 'spatialattention'
+  | 'pad'
+  | 'upsample'
+  | 'convtranspose'
+  | 'pixelshuffle'
+  | 'globalmaxpool'
+  | 'adaptivepool'
+  | 'groupnorm'
+  | 'alphadropout'
+  | 'gaussnoise'
   | 'start'
   | 'end'
   | 'note'
@@ -61,105 +75,189 @@ export const LAYER_META: Record<
   conv2d: {
     label: 'Conv2D',
     icon: '🔍',
-    color: '#7c3aed',
+    color: familyColor('conv2d'),
     desc: 'Magnifying glass — scans for edges & patterns',
     defaults: { filters: 32, kernel: 3, stride: 1, padding: 1 }
   },
   activation: {
     label: 'Activation',
     icon: '⚡',
-    color: '#f59e0b',
+    color: familyColor('activation'),
     desc: 'Gatekeeper — decides what matters',
     defaults: { kind: 'relu' }
   },
   maxpool: {
     label: 'MaxPool',
     icon: '🔽',
-    color: '#06b6d4',
+    color: familyColor('maxpool'),
     desc: 'Shrinks the image, keeps strongest signals',
     defaults: { size: 2, stride: 2 }
   },
   batchnorm: {
     label: 'BatchNorm',
     icon: '🧹',
-    color: '#10b981',
+    color: familyColor('batchnorm'),
     desc: 'Tidies numbers so training is stable',
     defaults: {}
   },
   dropout: {
     label: 'Dropout',
     icon: '🎲',
-    color: '#ef4444',
+    color: familyColor('dropout'),
     desc: 'Randomly turns off neurons to prevent memorizing',
     defaults: { rate: 0.3 }
   },
   flatten: {
     label: 'Flatten',
     icon: '📏',
-    color: '#6366f1',
+    color: familyColor('flatten'),
     desc: 'Unrolls the image into a single list',
     defaults: {}
   },
   dense: {
     label: 'Dense',
     icon: '🧠',
-    color: '#ec4899',
+    color: familyColor('dense'),
     desc: 'Decision maker — makes the final guess',
     defaults: { units: 128 }
   },
   avgpool: {
     label: 'AvgPool',
     icon: '🕳️',
-    color: '#06b6d4',
+    color: familyColor('avgpool'),
     desc: 'Averages each window — smoother than MaxPool',
     defaults: { size: 2, stride: 2 }
   },
   dropout2d: {
     label: 'Dropout2D',
     icon: '🌫️',
-    color: '#ef4444',
+    color: familyColor('dropout2d'),
     desc: 'Drops whole feature maps — pairs with Conv stacks',
     defaults: { rate: 0.25 }
   },
   resblock: {
     label: 'Residual Block',
     icon: '🧬',
-    color: '#0E8A6D',
+    color: familyColor('resblock'),
     desc: 'Skip connection — learns a correction, not the whole picture',
     defaults: { filters: 32, stride: 1 }
   },
   gap: {
     label: 'Global Avg Pool',
     icon: '🌐',
-    color: '#06b6d4',
+    color: familyColor('gap'),
     desc: 'Squeezes each feature map to one number — the Dense after it needs only `channels` inputs, which keeps photo models under the parameter limit',
     defaults: {}
   },
   seblock: {
     label: 'SE Block',
     icon: '🎚️',
-    color: '#0E8A6D',
+    color: familyColor('seblock'),
     desc: 'Channel attention: a tiny gate scores each feature map 0–1 and turns it up or down. Cheap in parameters, usually worth real accuracy',
     defaults: { reduction: 8 }
+  },
+  bottleneck: {
+    label: 'Bottleneck',
+    icon: '🍾',
+    color: familyColor('bottleneck'),
+    desc: 'ResNet workhorse — squeeze to fewer channels, look 3×3, expand to four times, then add the input back',
+    defaults: { filters: 16, stride: 1 }
+  },
+  invertedresidual: {
+    label: 'Inverted Residual',
+    icon: '🔁',
+    color: familyColor('invertedresidual'),
+    desc: 'MobileNetV2 block — widen, look at each channel on its own, then squeeze back down',
+    defaults: { filters: 32, stride: 1, expand: 4 }
+  },
+  spatialattention: {
+    label: 'Spatial Attention',
+    icon: '🎯',
+    color: familyColor('spatialattention'),
+    desc: 'Where to look — one 0-1 mask per picture, so important places stand out',
+    defaults: { kernel: 7 }
+  },
+  pad: {
+    label: 'Pad',
+    icon: '🖼️',
+    color: familyColor('pad'),
+    desc: 'Adds a border so a Conv can keep the picture the same size',
+    defaults: { size: 1, kind: 'zero' }
+  },
+  upsample: {
+    label: 'Resize',
+    icon: '🔎',
+    color: familyColor('upsample'),
+    desc: 'Makes the picture bigger (or smaller) without learning — nearest copies pixels, bilinear blends them',
+    defaults: { scale: 2, mode: 'bilinear' }
+  },
+  convtranspose: {
+    label: 'Upsample Conv',
+    icon: '🖨️',
+    color: familyColor('convtranspose'),
+    desc: 'Learned growing — each pixel becomes a small patch, so the network decides what the extra detail is',
+    defaults: { filters: 32, kernel: 4, stride: 2, padding: 1 }
+  },
+  pixelshuffle: {
+    label: 'Pixel Shuffle',
+    icon: '🧩',
+    color: familyColor('pixelshuffle'),
+    desc: 'Turns channels into pixels — a bigger picture with no blur, and no extra learning',
+    defaults: { scale: 2 }
+  },
+  globalmaxpool: {
+    label: 'Global Max Pool',
+    icon: '🏆',
+    color: familyColor('globalmaxpool'),
+    desc: 'Keeps the single strongest value from each feature map, then the result is already a list',
+    defaults: {}
+  },
+  adaptivepool: {
+    label: 'Pool to size',
+    icon: '📐',
+    color: familyColor('adaptivepool'),
+    desc: 'Shrinks to exactly the size you ask for, whatever came in',
+    defaults: { size: 4, kind: 'avg' }
+  },
+  groupnorm: {
+    label: 'GroupNorm',
+    icon: '🧮',
+    color: familyColor('groupnorm'),
+    desc: 'Like BatchNorm, but it normalises a few channels at a time — steadier with tiny batches',
+    defaults: { groups: 4 }
+  },
+  alphadropout: {
+    label: 'Alpha Dropout',
+    icon: '🅰️',
+    color: familyColor('alphadropout'),
+    desc: 'Dropout that keeps its average and spread — the pair for a SELU gate',
+    defaults: { rate: 0.2 }
+  },
+  gaussnoise: {
+    label: 'Noise',
+    icon: '🌫️',
+    color: familyColor('gaussnoise'),
+    desc: 'Adds a little random fuzz while training only, so the model stops relying on exact pixels',
+    defaults: { std: 0.05 }
   },
   start: {
     label: 'Start',
     icon: '🟢',
-    color: '#2B2620',
+    color: familyColor('start'),
     desc: 'Entry point of the network',
     defaults: {}
   },
   end: {
     label: 'End',
     icon: '🏁',
-    color: '#2B2620',
+    color: familyColor('end'),
     desc: 'Exit point of the network',
     defaults: {}
   },
   note: {
     label: 'Note',
     icon: '📝',
-    color: '#84690F',
+    color: familyColor('note'),
     desc: 'Canvas annotation — ignored by training',
     defaults: { text: 'Note' }
   }
@@ -187,20 +285,60 @@ const KERAS_ACT: Record<string, string> = {
   hardtanh: 'hard_tanh',
 }
 const flatDim = (sh: string) => sh.split('×').reduce((acc, t) => acc * (Number(t) || 0), 1)
+// Blocks that turn a picture into one long list, so no extra Flatten is needed.
+const ALREADY_FLAT: LayerType[] = ['flatten', 'gap', 'globalmaxpool']
+// Blocks that work on a grid of pixels and leave it as a grid.
+const KEEPS_A_GRID: LayerType[] = [
+  'conv2d', 'maxpool', 'avgpool', 'resblock', 'dropout2d', 'pad', 'upsample', 'convtranspose',
+  'pixelshuffle', 'adaptivepool', 'bottleneck', 'invertedresidual', 'spatialattention', 'seblock',
+]
 const needsFlatten = (ls: LayerNode[], idx: number) => {
   const before = ls.slice(0, idx)
-  if (before.some((x) => x.type === 'flatten' || x.type === 'gap')) return false
-  return idx === 0 || before.some((x) => x.type === 'conv2d' || x.type === 'maxpool' || x.type === 'avgpool')
+  if (before.some((x) => ALREADY_FLAT.includes(x.type))) return false
+  return idx === 0 || before.some((x) => KEEPS_A_GRID.includes(x.type))
 }
 const dimOf = (sh: string) => (sh.includes('×') ? flatDim(sh) : Number(sh))
 const isCsv = (ds: string) => String(ds).toLowerCase().startsWith('csv:')
-const QUICK_EXPORT_UNSUPPORTED = (ls: LayerNode[], dataset = 'mnist') => {
+/* Refusals that apply to BOTH offline generators. */
+const QUICK_EXPORT_SHARED = (ls: LayerNode[], dataset = 'mnist') => {
   if (isCsv(dataset)) return "Code export covers picture models only so far — a spreadsheet model does train from your canvas blocks, but there is no export for it yet. Use an image dataset (mnist / fashion / cifar10 / your own image folder)."
   if (ls.some((l) => l.type === 'resblock')) return "🧬 Residual Blocks need the skip-connection graph — quick export cannot emit them. Start the backend (cd backend && python main.py) and press Export again; it will emit the PyTorch twin with the skip connections intact."
   if (ls.some((l) => l.type === 'seblock')) return "🎚️ The SE Block branches (average the maps, score them, multiply), which quick export cannot emit. Start the backend (cd backend && python main.py) and press Export again; the PyTorch export includes the SEBlock class."
+  // Blocks that need a small class of their own, or that Keras Sequential cannot
+  // express at all. The full backend export handles the PyTorch ones properly.
+  const needsAClass: Array<[LayerType, string, string]> = [
+    ['bottleneck', '🏛️', 'the Bottleneck block'],
+    ['invertedresidual', '🔁', 'the Inverted Residual block'],
+    ['spatialattention', '🎯', 'the Spatial Attention block'],
+    ['gaussnoise', '🌫️', 'the Noise block'],
+  ]
+  for (const [type, icon, name] of needsAClass) {
+    if (ls.some((l) => l.type === type))
+      return `${icon} Quick export cannot emit ${name} — it needs a small class of its own. Start the backend (cd backend && python main.py) and press Export again; the PyTorch export includes it.`
+  }
   const flat = ls.findIndex((l) => l.type === 'flatten')
-  if (flat !== -1 && ls.slice(flat + 1).some((l) => ['conv2d', 'maxpool', 'avgpool', 'resblock', 'dropout2d', 'gap', 'seblock'].includes(l.type)))
-    return "That stack has a Conv/Pool layer after a Flatten — it can't run (the tensor is already 1-D). Move it above the Flatten, then export."
+  if (flat !== -1 && ls.slice(flat + 1).some((l) => KEEPS_A_GRID.includes(l.type) || l.type === 'gap' || l.type === 'globalmaxpool'))
+    return "That stack has a picture block after a Flatten — it can't run (the tensor is already 1-D). Move it above the Flatten, then export."
+  return null
+}
+
+/* PyTorch: everything that does not need a class of its own can be emitted. */
+const QUICK_EXPORT_UNSUPPORTED = (ls: LayerNode[], dataset = 'mnist') => QUICK_EXPORT_SHARED(ls, dataset)
+
+/* Keras Sequential has no way to express four more of them — refuse and say which. */
+const QUICK_EXPORT_UNSUPPORTED_KERAS = (ls: LayerNode[], dataset = 'mnist') => {
+  const shared = QUICK_EXPORT_SHARED(ls, dataset)
+  if (shared) return shared
+  if (ls.some((l) => l.type === 'pad' && String(l.params.kind ?? 'zero').toLowerCase() === 'reflect'))
+    return "🖼️ Reflect padding has no Keras Sequential equivalent, so quick export refuses it. Start the backend and export PyTorch, or switch that Pad block to 'zero'."
+  if (ls.some((l) => l.type === 'pixelshuffle'))
+    return "🧩 Quick export cannot emit Pixel Shuffle for Keras — it rearranges channels into pixels, which a Keras Sequential cannot do. Start the backend and export PyTorch, or use a Resize block instead."
+  if (ls.some((l) => l.type === 'adaptivepool'))
+    return "📐 Quick export cannot emit Pool-to-size for Keras — its window is worked out from the input size. Start the backend and export PyTorch, or use AvgPool/MaxPool with a fixed window."
+  const bad = ls.find((l) => l.type === 'convtranspose' &&
+    Number(l.params.padding ?? 1) !== 0 &&
+    Number(l.params.kernel ?? 3) - 2 * Number(l.params.padding ?? 1) !== Number(l.params.stride ?? 2))
+  if (bad) return `🖨️ That Upsample Conv (kernel ${bad.params.kernel}, stride ${bad.params.stride}, padding ${bad.params.padding}) lands between Keras' 'valid' and 'same' padding, so the Keras file would be a different size from your canvas. Set padding to 0 (or kernel = stride + 2 × padding), or export PyTorch through the backend.`
   return null
 }
 
@@ -241,7 +379,41 @@ export function generatePythonCode(layers: LayerNode[], dataset: string = 'mnist
     }
     else if (l.type === 'dropout') lines.push(`    nn.Dropout(${l.params.rate}),`)
     else if (l.type === 'dropout2d') lines.push(`    nn.Dropout2d(${l.params.rate}),`)
+    else if (l.type === 'alphadropout') lines.push(`    nn.AlphaDropout(${l.params.rate}),`)
     else if (l.type === 'flatten') lines.push('    nn.Flatten(),')
+    else if (l.type === 'globalmaxpool') {
+      lines.push('    nn.AdaptiveMaxPool2d(1),')
+      lines.push('    nn.Flatten(),')
+    }
+    else if (l.type === 'pad') {
+      const n = Number(l.params.size ?? 1)
+      lines.push(String(l.params.kind ?? 'zero').toLowerCase() === 'reflect' ? `    nn.ReflectionPad2d(${n}),` : `    nn.ZeroPad2d(${n}),`)
+    }
+    else if (l.type === 'upsample') {
+      const scale = Number(l.params.scale ?? 2)
+      lines.push(String(l.params.mode ?? 'nearest').toLowerCase() === 'bilinear'
+        ? `    nn.Upsample(scale_factor=${scale}, mode='bilinear', align_corners=False),`
+        : `    nn.Upsample(scale_factor=${scale}, mode='nearest'),`)
+    }
+    else if (l.type === 'convtranspose') {
+      const sh = String(steps[i]?.inShape ?? '')
+      const cin = Number(sh.split('×').pop()) || meta.inChannels
+      lines.push(`    nn.ConvTranspose2d(${cin}, ${l.params.filters}, ${l.params.kernel}, stride=${l.params.stride}, padding=${l.params.padding}),`)
+    }
+    else if (l.type === 'groupnorm') {
+      const sh = String(steps[i]?.inShape ?? '')
+      lines.push(sh.includes('×')
+        ? `    nn.GroupNorm(${Number(l.params.groups ?? 4)}, ${Number(sh.split('×').pop()) || 32}),`
+        : `    nn.LayerNorm(${dimOf(sh)}),  # after a Flatten, GroupNorm is LayerNorm over the list`)
+    }
+    else if (l.type === 'adaptivepool') {
+      const size = Number(l.params.size ?? 4)
+      const cls = String(l.params.kind ?? 'avg').toLowerCase() === 'max' ? 'AdaptiveMaxPool2d' : 'AdaptiveAvgPool2d'
+      lines.push(`    nn.${cls}(${size}),  # pool down to exactly ${size}×${size}`)
+    }
+    else if (l.type === 'pixelshuffle') {
+      lines.push(`    nn.PixelShuffle(${Number(l.params.scale ?? 2)}),  # channels become pixels`)
+    }
     else if (l.type === 'dense') {
       const sh = String(steps[i]?.inShape ?? '')
       if (needsFlatten(layers, i)) lines.push('    nn.Flatten(),')
@@ -269,7 +441,7 @@ export function generateKerasCode(layers: LayerNode[], dataset: string = 'mnist'
   lines.push('from tensorflow import keras')
   lines.push('from tensorflow.keras import layers')
   lines.push('')
-  const unsupported = QUICK_EXPORT_UNSUPPORTED(layers, dataset)
+  const unsupported = QUICK_EXPORT_UNSUPPORTED_KERAS(layers, dataset)
   if (unsupported) throw new Error(unsupported)
   lines.push('model = keras.Sequential([')
   lines.push(`    layers.Input(shape=${JSON.stringify(meta.shape)}),`)
@@ -294,7 +466,25 @@ export function generateKerasCode(layers: LayerNode[], dataset: string = 'mnist'
     else if (l.type === 'batchnorm') lines.push('    layers.BatchNormalization(),')
     else if (l.type === 'dropout') lines.push(`    layers.Dropout(${l.params.rate}),`)
     else if (l.type === 'dropout2d') lines.push(`    layers.SpatialDropout2D(${l.params.rate}),`)
+    else if (l.type === 'alphadropout') lines.push(`    layers.AlphaDropout(${l.params.rate}),`)
     else if (l.type === 'flatten') lines.push('    layers.Flatten(),')
+    else if (l.type === 'globalmaxpool') lines.push('    layers.GlobalMaxPooling2D(),  # already flat')
+    else if (l.type === 'pad') lines.push(`    layers.ZeroPadding2D(${Number(l.params.size ?? 1)}),`)
+    else if (l.type === 'upsample') {
+      const size = Number(String(steps[i]?.outShape ?? '8×8×1').split('×')[0]) || 1
+      const mode = String(l.params.mode ?? 'nearest').toLowerCase() === 'bilinear' ? 'bilinear' : 'nearest'
+      lines.push(`    layers.Resizing(${size}, ${size}, interpolation="${mode}"),  # resized to the canvas size`)
+    }
+    else if (l.type === 'convtranspose') {
+      const pad = Number(l.params.padding ?? 0) ? 'same' : 'valid'
+      lines.push(`    layers.Conv2DTranspose(${l.params.filters}, ${l.params.kernel}, strides=${l.params.stride}, padding="${pad}"),`)
+    }
+    else if (l.type === 'groupnorm') {
+      const sh = String(steps[i]?.inShape ?? '')
+      lines.push(sh.includes('×')
+        ? `    layers.GroupNormalization(groups=${Number(l.params.groups ?? 4)}),  # needs Keras 3 / TF 2.16+`
+        : '    layers.LayerNormalization(),')
+    }
     else if (l.type === 'dense') {
       const sh = String(steps[i]?.inShape ?? '')
       if (needsFlatten(layers, i)) lines.push('    layers.Flatten(),')

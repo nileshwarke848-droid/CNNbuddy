@@ -1,6 +1,6 @@
 // My Models — a localStorage registry of saved CNN architectures.
 // Everything stays on this PC; projects are also exportable as .json.
-import { LayerNode, uid } from './types'
+import { LayerNode, LayerType, uid } from './types'
 import { simulateShapes, datasetMeta } from './simulate'
 
 const REGISTRY_KEY = 'cnnbuddy.registry'
@@ -109,6 +109,28 @@ export function estimateParams(layers: LayerNode[], dataset = 'mnist'): number |
         const reduction = Math.max(2, Number(p.reduction ?? 8))
         const hidden = Math.max(2, Math.floor(channels / reduction))
         total += channels * hidden + hidden + hidden * channels + channels
+      } else if (l.type === 'convtranspose') {
+        const f = Number(p.filters ?? 32), k = Number(p.kernel ?? 3)
+        total += f * channels * k * k + f
+      } else if (l.type === 'groupnorm') {
+        total += (flat ?? channels) * 2
+      } else if (l.type === 'spatialattention') {
+        const k = Number(p.kernel ?? 7)
+        total += 2 * k * k + 1
+      } else if (l.type === 'bottleneck') {
+        const f = Number(p.filters ?? 32), st = Number(p.stride ?? 1)
+        const out = f * 4
+        total += channels * f + 2 * f          // 1×1 squeeze + norm
+        total += f * f * 9 + 2 * f             // 3×3 work + norm
+        total += f * out + 2 * out             // 1×1 expand + norm
+        if (st !== 1 || channels !== out) total += channels * out + 2 * out   // skip path
+      } else if (l.type === 'invertedresidual') {
+        const f = Number(p.filters ?? 32), st = Number(p.stride ?? 1)
+        const hidden = channels * Math.max(1, Number(p.expand ?? 4))
+        total += channels * hidden + 2 * hidden     // 1×1 widen + norm
+        total += hidden * 9 + 2 * hidden            // depthwise 3×3 + norm
+        total += hidden * f + 2 * f                 // 1×1 project + norm
+        void st
       } else if (l.type === 'resblock') {
         const f = Number(p.filters ?? 32)
         total += f * (channels * 9) + f * 2        // conv1 (no bias) + bn1
@@ -145,15 +167,23 @@ export function modelVerdict(layers: LayerNode[]): { ok: boolean; issues: string
 
   if (trainable.length === 0) issues.push('Nothing to train yet — add at least one Conv2D or Dense block.')
   if (trainable.length > 0 && !types.includes('dense')) issues.push('No Dense layer — the model has no classifier head. One will be appended automatically at train time.')
-  if (last && (last.type === 'maxpool' || last.type === 'avgpool')) issues.push('Ends in a pooling layer — features shrink right before the guess. Usually you want Flatten → Dense at the end.')
+  // Blocks that leave a grid behind, so ending on one is usually a mistake.
+  const LEAVES_A_GRID: LayerType[] = ['maxpool', 'avgpool', 'adaptivepool', 'pad', 'upsample', 'pixelshuffle']
+  if (last && LEAVES_A_GRID.includes(last.type)) issues.push('Ends in a shape block — the picture is still a grid right before the guess. Usually you want Global Avg Pool (or Flatten) → Dense at the end.')
   if (types.includes('dense') && types.includes('flatten')) {
     const firstDense = types.findIndex((t) => t === 'dense')
-    if (types.slice(0, firstDense).includes('flatten') === false && !types.slice(0, firstDense).includes('gap') && firstDense > 0 && types.slice(0, firstDense).some((t) => ['conv2d', 'maxpool', 'avgpool', 'batchnorm'].includes(t))) {
+    const before = types.slice(0, firstDense)
+    const alreadyFlat: LayerType[] = ['flatten', 'gap', 'globalmaxpool']
+    const gridBlocks: LayerType[] = ['conv2d', 'maxpool', 'avgpool', 'batchnorm', 'resblock', 'bottleneck',
+      'invertedresidual', 'convtranspose', 'pad', 'upsample', 'adaptivepool', 'spatialattention']
+    if (!before.some((t) => alreadyFlat.includes(t)) && firstDense > 0 && before.some((t) => gridBlocks.includes(t))) {
       issues.push('A Dense layer appears before Flatten — Flatten is auto-inserted at train time, but adding one yourself keeps the shape story clear.')
     }
   }
   if (trainable.length > 30) issues.push(`${trainable.length} layers is deep for CPU — expect slow epochs. Consider a smaller stack.`)
-  const hasConv = types.includes('conv2d')
+  // Anything that learns from a grid of pixels counts as a convolution here.
+  const CONV_LIKE: LayerType[] = ['conv2d', 'resblock', 'bottleneck', 'invertedresidual', 'convtranspose']
+  const hasConv = types.some((t) => CONV_LIKE.includes(t))
   if (!hasConv && trainable.length > 0) issues.push('No convolutions — this is an MLP. That trains fine, and for raw CSVs it is the right choice.')
   return { ok: issues.length === 0, issues }
 }

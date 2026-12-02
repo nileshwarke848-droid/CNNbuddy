@@ -1,6 +1,6 @@
 {
   "name": "cnnbuddy-desktop",
-  "version": "1.8.1",
+  "version": "1.9.0",
   "private": true,
   "description": "Standalone CNNbuddy desktop app with its local CPU AI engine.",
   "main": "main.js",

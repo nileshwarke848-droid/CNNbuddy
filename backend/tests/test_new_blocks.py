@@ -108,8 +108,12 @@ def test_keras_export_supports_global_average_pooling():
 
 
 def test_keras_export_refuses_the_se_block_with_a_way_forward():
-    with pytest.raises(export.KerasUnsupportedError, match="branches"):
+    with pytest.raises(export.KerasUnsupportedError) as info:
         export.export_keras_code([CONV16, SE, GAP, DENSE10], "cifar10")
+    message = str(info.value)
+    assert "SE Block" in message               # names the block, not just "unsupported"
+    assert "Keras Sequential" in message       # says why
+    assert "Export PyTorch" in message         # and what to do instead
 
 
 def test_exporters_refuse_a_new_block_after_flatten():

@@ -130,12 +130,18 @@ def gradcam(layers: list, dataset: str, file_bytes: bytes | None = None) -> dict
         x = (arr - np.array(mean, dtype=np.float32)) / np.array(std, dtype=np.float32)
         x = torch.tensor(x.transpose(2, 0, 1), dtype=torch.float32).unsqueeze(0)
 
+    # The last convolution is what Grad-CAM reads. Two blocks own a small Conv2d
+    # that is a *gate*, not a feature map (Spatial Attention turns 2 maps into one
+    # 0-1 mask), so those are skipped: explaining the mask would explain nothing.
+    from .model import SpatialAttention
+    gate_convs = {id(m.conv) for m in model.modules() if isinstance(m, SpatialAttention)}
     last_conv = None
     for m in model.modules():
-        if isinstance(m, torch.nn.Conv2d):
+        if isinstance(m, torch.nn.Conv2d) and id(m) not in gate_convs:
             last_conv = m
     if last_conv is None:
-        return {"error": "This architecture has no Conv2D/Residual layer — Grad-CAM needs convolutional filters to visualize."}
+        return {"error": "This architecture has no convolution in it — Grad-CAM needs filters that look at a grid of pixels. "
+                         "Conv2D, Residual, Bottleneck, Inverted Residual and Upsample Conv all count; Dense-only models do not."}
 
     store = {}
     h_fwd = last_conv.register_forward_hook(lambda m, i, o: store.__setitem__("act", o))
