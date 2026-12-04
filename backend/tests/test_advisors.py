@@ -149,7 +149,9 @@ def test_citation_check_catches_a_line_past_the_end(panel):
 # ---------------------------------------------------------------------------
 
 def test_measured_numbers_are_sane(panel, measurements):
-    assert measurements.param_cap == 5_000_000
+    assert measurements.param_cap == 10_000_000_000, "the owner set this ceiling on 2026-12-04"
+    assert measurements.cap_in_force == measurements.param_cap
+    assert measurements.ram_bytes is None or measurements.ram_bytes > 0
     assert measurements.max_categories == 40
     assert measurements.tests > 200, "the suite is bigger than this; the counter broke"
     assert measurements.parity_cases > 0
@@ -220,9 +222,12 @@ def test_embedding_arithmetic_is_right(panel, measurements):
     big = by_label["a real English word vocabulary"]
     small = by_label["one vocabulary for all three scripts, character level"]
     assert big["params"] == 40_000 * 64
-    assert big["share_of_cap"] > 50.0, "a word vocabulary should eat most of the cap"
+    assert big["weights"] == "9.8 MB" and big["training"] == "39.1 MB"
     assert small["params"] == 200 * 32
-    assert small["share_of_cap"] < 1.0
+    assert small["weights"] == "25 KB" and small["training"] == "100 KB"
+    # Since the ceiling became 10 billion, size is no longer the argument against a
+    # word vocabulary — the panel must say so rather than keep the old percentage.
+    assert big["share_of_cap"] < 0.1
 
 
 # ---------------------------------------------------------------------------
@@ -286,6 +291,17 @@ def test_render_and_json_both_work_for_every_idea(panel, measurements):
         payload = json.loads(panel.to_json(idea, measurements, decision))
         assert payload["idea"]["id"] == idea.ident
         assert payload["opinions"] and payload["conditions"]
+
+
+def test_the_panel_records_the_argument_the_new_ceiling_retired(panel, measurements):
+    idea = panel.IDEA_BY_ID["text-and-lexicons"]
+    rendered = panel.render(idea, measurements,
+                            panel.decide(idea, panel.with_resolved_citations(panel.convene(idea, measurements))))
+    assert "Retired argument" in rendered
+    assert "10,000,000,000" in rendered
+    assert "memory rule" in rendered
+    seller = next(op for op in panel.convene(idea, measurements) if op.advisor == "seller")
+    assert any("51.2%" in ev.text for ev in seller.evidence), "the old percentage must stay on the record"
 
 
 def test_cli_lists_ideas_and_checks_citations(panel):

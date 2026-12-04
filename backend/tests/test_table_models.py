@@ -6,9 +6,9 @@ plan into real layers, so testing the plan here is testing the model.
 """
 import pytest
 
-from app.model_limits import (DEFAULT_TABLE_HIDDEN, count_table_parameters,
-                              default_table_plan, estimate_table_parameters,
-                              plan_table_model)
+from app.model_limits import (DEFAULT_TABLE_HIDDEN, ENV_MAX_PARAMETERS,
+                              count_table_parameters, default_table_plan,
+                              estimate_table_parameters, plan_table_model)
 
 
 def dense(units, label="Dense"):
@@ -168,10 +168,14 @@ def test_garbage_dense_settings_fall_back_to_the_default_width():
     assert plan["steps"][0]["out"] == 64
 
 
-def test_parameter_limit_is_enforced_with_plain_words():
+def test_parameter_limit_is_enforced_with_plain_words(monkeypatch):
     layers = [dense(2048), dense(2048)]
-    with pytest.raises(ValueError, match="limit 5,000,000"):
+    monkeypatch.setenv(ENV_MAX_PARAMETERS, "1000000")
+    with pytest.raises(ValueError) as info:
         plan_table_model(layers, 512, 2)
+    message = str(info.value)
+    assert "spreadsheet model" in message and "64–256 units" in message
+    assert ENV_MAX_PARAMETERS in message
     assert estimate_table_parameters([dense(32)], 12, 3) == (12 * 32 + 32) + (32 * 3 + 3)
 
 

@@ -1,10 +1,169 @@
-"""Pure-Python guards for rejecting oversized CNN training jobs before allocation."""
+"""Pure-Python guards for rejecting oversized CNN training jobs before allocation.
+
+How big is too big
+------------------
+The ceiling is 10 billion parameters, set by the owner on 2026-12-04. A parameter
+count on its own is a poor proxy for "will this run on your computer", so the
+number is a ceiling and the real rule is memory:
+
+  * every parameter is four bytes (float32),
+  * training with Adam needs four copies of them — the weights, the gradients and
+    two momentum buffers,
+  * so a 10-billion-parameter model is about 40 GB of weights and about 160 GB
+    while training, before a single picture is loaded.
+
+`memory_verdict()` says that in plain English and refuses only when the model
+cannot fit in this machine's memory at all. When memory cannot be read (an
+unusual platform, a restricted container) it fails open: the user gets the
+numbers and decides, because a wrong refusal is worse than an honest warning.
+
+Set `CNNBUDDY_MAX_PARAMETERS` to a smaller number to keep a classroom machine
+safe. It cannot be raised above the ceiling.
+
+Shared (LAN) training keeps its own much lower limit in `lan_training.py`,
+because that runs on other people's computers and not just this one.
+"""
+import os
+import sys
+from typing import Any, Dict, List, Optional, Tuple
+
+MAX_PARAMETERS_CEILING = 10_000_000_000   # the owner's number, 2026-12-04
+BYTES_PER_PARAMETER = 4                   # float32 weights
+TRAINING_MEMORY_FACTOR = 4                # weights + gradients + two Adam moments
+MEMORY_WARN_SHARE = 0.5                   # warn once training needs half the machine
+ENV_MAX_PARAMETERS = "CNNBUDDY_MAX_PARAMETERS"
+
+
+def max_parameters() -> int:
+    """The parameter ceiling in force: 10 billion, or a lower number if opted into."""
+    raw = os.environ.get(ENV_MAX_PARAMETERS)
+    if raw is None or not str(raw).strip():
+        return MAX_PARAMETERS_CEILING
+    try:
+        value = int(str(raw).strip().replace("_", "").replace(",", ""))
+    except ValueError:
+        return MAX_PARAMETERS_CEILING
+    if value < 1:
+        return MAX_PARAMETERS_CEILING
+    return min(value, MAX_PARAMETERS_CEILING)
+
+
+def total_ram_bytes() -> Optional[int]:
+    """Physical memory in bytes, or None when this platform will not say.
+
+    Never raises — an unreadable number must not turn into a false refusal.
+    """
+    try:
+        if sys.platform == "win32":
+            import ctypes
+
+            class _MemoryStatusEx(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", ctypes.c_ulong),
+                    ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+
+            status = _MemoryStatusEx()
+            status.dwLength = ctypes.sizeof(_MemoryStatusEx)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+                return int(status.ullTotalPhys) or None
+            return None
+        pages = os.sysconf("SC_PHYS_PAGES")
+        page_size = os.sysconf("SC_PAGE_SIZE")
+        if pages > 0 and page_size > 0:
+            return int(pages) * int(page_size)
+    except Exception:
+        return None
+    return None
+
+
+def plain_bytes(count: float) -> str:
+    """Bytes as something a person reads: 960 bytes, 15.3 MB, 40 GB."""
+    value = float(count)
+    if abs(value) < 1024:
+        return f"{int(value):,} bytes"
+    for unit in ("KB", "MB", "GB", "TB"):
+        value /= 1024
+        if abs(value) < 1024 or unit == "TB":
+            text = f"{value:,.1f}".rstrip("0").rstrip(".")
+            return f"{text} {unit}"
+    return f"{value:,.1f} TB"
+
+
+def memory_estimate(parameters: int) -> Dict[str, Any]:
+    """What a model of this size costs in memory, before any data is loaded."""
+    parameters = max(0, int(parameters))
+    weights = parameters * BYTES_PER_PARAMETER
+    training = weights * TRAINING_MEMORY_FACTOR
+    ram = total_ram_bytes()
+    return {
+        "parameters": parameters,
+        "weightBytes": weights,
+        "trainingBytes": training,
+        "ramBytes": ram,
+        "weights": plain_bytes(weights),
+        "training": plain_bytes(training),
+        "ram": plain_bytes(ram) if ram else None,
+        "shareOfRam": round(training / ram, 2) if ram else None,
+    }
+
+
+def memory_verdict(parameters: int) -> Tuple[List[str], Optional[str], Dict[str, Any]]:
+    """(warnings, refusal, estimate) for a model of this size, in plain English.
+
+    The refusal is about physics, not policy: it fires only when the weights,
+    gradients and momentum buffers cannot fit in this computer's memory.
+    """
+    estimate = memory_estimate(parameters)
+    weights, training, ram = estimate["weightBytes"], estimate["trainingBytes"], estimate["ramBytes"]
+    per_million = plain_bytes(1_000_000 * BYTES_PER_PARAMETER * TRAINING_MEMORY_FACTOR)
+    if ram is None:
+        return [(
+            f"This model needs about {estimate['weights']} for its weights and roughly "
+            f"{estimate['training']} while training (weights, gradients and two momentum buffers), "
+            "before any pictures are loaded. CNNbuddy could not read this computer's memory, so it "
+            "cannot say whether that fits — if it does not, the run will crawl or the computer may "
+            "freeze."
+        )], None, estimate
+    if training > ram:
+        return [], (
+            f"This model would need about {estimate['training']} of memory while training and this "
+            f"computer has {estimate['ram']}, so it cannot fit — the run would freeze the machine or "
+            f"be killed part-way through. Use fewer or smaller blocks: every 1 million parameters "
+            f"costs about {per_million} while training."
+        ), estimate
+    warnings: List[str] = []
+    if training > ram * MEMORY_WARN_SHARE:
+        warnings.append(
+            f"This model needs about {estimate['training']} of the {estimate['ram']} this computer "
+            "has, so training will be slow and other apps may struggle. Close other programs, or use "
+            "fewer or smaller blocks."
+        )
+    return warnings, None, estimate
+
+
+def _too_big_message(total: int, kind: str = "model") -> str:
+    estimate = memory_estimate(total)
+    return (
+        f"This {kind} would need about {total:,} parameters, above the {max_parameters():,} limit set "
+        f"on this computer — roughly {estimate['weights']} of weights and {estimate['training']} while "
+        f"training. Use fewer or smaller blocks, or set {ENV_MAX_PARAMETERS} higher if this machine "
+        "really has the memory for it."
+    )
 
 
 def estimate_model_parameters(layers: list, num_classes: int = 10, in_channels: int = 1, input_size: int = 28) -> int:
     """Conservative parameter estimate used to reject oversized training jobs before allocation."""
     if len(layers) > 128:
         raise ValueError("A model is limited to 128 blocks to keep it manageable.")
+    limit = max_parameters()
     channels, spatial, flat, total = in_channels, input_size, None, 0
     last_linear = None
     for layer in layers:
@@ -134,14 +293,14 @@ def estimate_model_parameters(layers: list, num_classes: int = 10, in_channels: 
             flat = channels * spatial * spatial
         if spatial < 1:
             raise ValueError("A layer shrinks the feature map below 1×1; remove or resize that layer.")
-        if total > 5_000_000:
-            raise ValueError("This model would exceed the 5-million-parameter training limit. Use fewer/smaller blocks to reduce memory use.")
+        if total > limit:
+            raise ValueError(_too_big_message(total))
     if last_linear is None:
         total += (flat if flat is not None else channels * spatial * spatial) * num_classes + num_classes
     elif last_linear != num_classes:
         total += last_linear * num_classes + num_classes
-    if total > 5_000_000:
-        raise ValueError("This model would exceed the 5-million-parameter training limit. Use fewer/smaller blocks to reduce memory use.")
+    if total > limit:
+        raise ValueError(_too_big_message(total))
     return total
 
 
@@ -319,8 +478,8 @@ def plan_table_model(layers: list, in_features: int, outputs: int, task: str = "
         used.append(head_label)
 
     parameters = count_table_parameters(steps)
-    if parameters > 5_000_000:
-        raise ValueError(f"This spreadsheet model would need {parameters:,} parameters (limit 5,000,000). "
+    if parameters > max_parameters():
+        raise ValueError(f"{_too_big_message(parameters, 'spreadsheet model')} "
                          "Use smaller Dense blocks — a spreadsheet rarely needs more than 64–256 units.")
     return {
         "task": task, "width": in_features, "outputs": outputs, "fallback": False,

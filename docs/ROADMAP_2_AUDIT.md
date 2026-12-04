@@ -162,7 +162,8 @@ would call a defect rather than a missing feature.
 and accumulates a total. Returning a per-block list alongside the total (and
 mirroring it in TypeScript) lets the Inspector say the single most useful sentence
 in the whole app: *"this one block is 82% of your model's parameters."* It also makes
-the 5,000,000-parameter cap explainable instead of mysterious.
+the size limit explainable instead of mysterious (the ceiling changed on
+2026-12-04 — see E4 below).
 
 **C3 — build the "why this shape" line.** The arithmetic already exists in both
 simulators; showing it ("34 × 34 because padding 1 adds 2, then stride 2 halves it")
@@ -201,7 +202,7 @@ sentence from a correct one.
 **Build the offline proposer first — it keeps the goal and drops the risk.** Every
 part is already here: 18 presets verified end to end on MNIST and CIFAR-10
 (20,042–2,360,138 parameters, all under the cap), both shape simulators,
-`modelVerdict`, the parameter cap, and `plan_table_model` for spreadsheets. A
+`modelVerdict`, the size limits, and `plan_table_model` for spreadsheets. A
 rule-based proposer takes "I want to sort 64×64 photos of leaves into 4 kinds" and
 returns two or three candidate architectures built from those presets, each one
 validated through the *same* simulator the canvas uses, each with a plain-English
@@ -221,7 +222,7 @@ rule-based or otherwise, should ever modify the canvas silently.
 | E1 | Detect incompatible connections | ✅ | Both simulators refuse with a reason; `/api/check-model` answers before training |
 | E2 | Explain dimension mismatches | ✅ | e.g. "Grouped/depthwise conv needs input channels (16) divisible by groups (32). Add a Pointwise (1x1) conv first…" |
 | E3 | Identify unused blocks | 🔴 | Meaningless in a chain — see below |
-| E4 | Warn about excessive parameters | 🟡 partly | The 5,000,000 hard cap exists; there is no advisory warning below it |
+| E4 | Warn about excessive parameters | ✅ built 2026-12-04 | The fixed cap became a 10-billion ceiling plus a memory rule that warns and refuses in plain English |
 | E5 | Detect unsupported export targets early | 🟡 | Known at export time only (§A6) |
 | E6 | Suggest corrections without changing the model | ✅ | Refusals suggest fixes and never mutate the user's layers |
 
@@ -230,11 +231,20 @@ so an "unused blocks" check can only ever return *"nothing unused"*. Shipping a
 validator that always says "all good" trains users to ignore validators. It becomes
 a real, valuable check the day the graph engine lands — put it on that branch's list.
 
-**E4 — build the advisory, keep the cap.** Two tiers: the existing hard refusal at
-5M parameters, and a new plain-English nudge well below it ("about 3.1M parameters —
-that will train slowly on a laptop; Global Average Pooling instead of Flatten would
-cut it to ~340k"). Per-block counts from C4 make this sentence specific instead of
-vague, so C4 and E4 are one piece of work.
+**E4 — built on 2026-12-04, in a different shape than this page first proposed.**
+The owner replaced the fixed 5,000,000-parameter cap with a **10-billion ceiling**
+(`CNNBUDDY_MAX_PARAMETERS` can lower it, never raise it) plus a memory rule in
+`backend/app/model_limits.py`: every parameter is four bytes and training with Adam
+needs four copies, so each million parameters costs about 15 MB while training. The
+app now prices a model before building it, warns when training would need more than
+half the machine's memory, and refuses only when it cannot fit at all — with the
+numbers in the sentence. `/api/check-model` returns the same figures and the canvas
+shows them. A fixed number was the wrong instrument: it blocked a 5-million model on
+a workstation and would have allowed a 4-billion model on a laptop. Two honest gaps
+remain, recorded in `WHATS_MISSING.md`: the Windows memory reader has not been run
+on real Windows, and the estimate covers weights, gradients and momentum but not the
+pictures themselves. Per-block counts from C4 are still worth having — they make the
+warning specific ("this one block is 82% of it").
 
 ---
 

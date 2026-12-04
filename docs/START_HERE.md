@@ -72,7 +72,7 @@ Honest notes: if your new file happens to contain the real answers, CNNbuddy tel
 - **Model / network** — the thing you're building. "The brain."
 - **Layer** — one stage of the brain. Steps in, decisions out.
 - **Training** — learning from examples. **Inference** [the act of using the finished model to classify a new picture — no learning happens].
-- **Parameter** — one of the tiny "volume knobs" inside the model. Small CNNs have millions; giant models have billions. This app builds the millions kind.
+- **Parameter** — one of the tiny "volume knobs" inside the model. Small CNNs have millions; giant models have billions. This app builds the millions kind. It will let you aim much higher, but your computer's memory is the real limit — every 1 million parameters needs about 15 MB while it learns, and the app tells you that cost before it starts, warns you if it is too greedy, and stops you only if it cannot possibly fit.
 - **Overfitting** — when the CNN memorizes the practice pictures and fails the surprise exam. The verdict panel detects this; dropout [briefly unplugging random neurons during practice so it can't lean on any single one] fights it.
 - **Export** — translating your canvas into a `.py` file (a Python code file) you can run on any computer.
 - **Backend / frontend** — the backend [the engine room: does the math; the Python part] and the frontend [the face: the buttons and graphs; the web-page part]. Your browser is the frontend's home.

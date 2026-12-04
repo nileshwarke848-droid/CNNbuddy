@@ -96,8 +96,11 @@ export default function TrainingPanel({ layers, settings, onChange, training, on
         body: JSON.stringify({ layers, dataset: settings.dataset }),
       })
       const data = await res.json().catch(() => null)
+      const memory = data?.memory
+      const cost = memory ? ` · about ${memory.weights} of weights, ${memory.training} while training${memory.ram ? ` of the ${memory.ram} this PC has` : ''}` : ''
       if (data?.ok) {
-        onNotify(`✅ Model check passed — ${Number(data.params ?? 0).toLocaleString()} params, output ${(data.outputShape ?? []).join('×')}`)
+        onNotify(`✅ Model check passed — ${Number(data.params ?? 0).toLocaleString()} params, output ${(data.outputShape ?? []).join('×')}${cost}`)
+        for (const warning of (memory?.warnings ?? [])) onNotify(`⚠️ ${warning}`)
       } else {
         onNotify(`Model check failed: ${data?.error ?? `backend error ${res.status}`}`)
       }

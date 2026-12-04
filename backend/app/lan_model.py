@@ -41,7 +41,7 @@ def validate_bundle_metadata(value: Any) -> dict[str, Any]:
         "dataset": value.get("dataset"), "layers": value.get("layers"), **training,
     })
     if config["estimatedParameters"] > MAX_PARAMETERS:
-        raise ValueError("This model exceeds CNNbuddy's five-million-parameter import limit.")
+        raise ValueError("This model is too large to accept from another computer: models shared between computers keep a five-million-parameter limit, even though training on this computer alone allows far more.")
     model_spec = value.get("model_spec")
     if not isinstance(model_spec, dict) or set(model_spec) != {"inputChannels", "inputSize", "numClasses"}:
         raise ValueError("The model bundle's input shape metadata is malformed.")
@@ -84,7 +84,7 @@ def _build_and_validate_state(bundle: dict[str, Any], metadata: dict[str, Any]):
                         in_channels=meta["in_channels"], input_size=meta["input_size"]).cpu()
     actual_params = sum(parameter.numel() for parameter in model.parameters())
     if actual_params > MAX_PARAMETERS:
-        raise ValueError("The built model exceeds CNNbuddy's five-million-parameter import limit.")
+        raise ValueError("The built model is too large to accept from another computer: shared models keep a five-million-parameter limit, even though training on this computer alone allows far more.")
     state = bundle["model_state_dict"]
     if any(not isinstance(key, str) for key in state):
         raise ValueError("The model bundle contains a non-text weight name.")

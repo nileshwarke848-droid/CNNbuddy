@@ -14,7 +14,7 @@ Sanskrit and Spanish today.**
 
 | | |
 |---|---|
-| "Layers used by LLMs" (embedding + sequence blocks) | **Don't add.** The app is not allowed to claim an LLM, and a real word vocabulary eats half the parameter budget before the first layer |
+| "Layers used by LLMs" (embedding + sequence blocks) | **Don't add.** The app is not allowed to claim an LLM; the block is affordable in parameters but not in data, verification or licence |
 | Bundled lexicons for three languages | **Don't add.** Offline promise + MIT licence + size, and Sanskrit needs a morphological analyser, not a word list |
 | Sorting text into topics the user labelled | **Add later, smaller** — this is already stage 4 of the paid path, and it is the honest version of the same idea |
 | Three language bugs found while checking | **Fix now**, whatever else happens |
@@ -24,24 +24,38 @@ Sanskrit and Spanish today.**
 ## Why not "LLM layers"
 
 **1. The app has already ruled out the claim.** The honest list says: *"Not on the
-roadmap, ever: 'an AI of any size'"* (`docs/WHATS_MISSING.md:52`). A model held
-under a 5,000,000-parameter cap (`backend/app/model_limits.py:137`) is not an LLM,
-and nothing in the UI, docs or website may imply otherwise. What could be built is
+roadmap, ever: 'an AI of any size'"* (`docs/WHATS_MISSING.md`). A model this app
+can build is not an LLM, and nothing in the UI, docs or website may imply
+otherwise. What could be built is
 a small text sorter; calling its blocks "LLM layers" would be the first dishonest
 sentence this repo has shipped.
 
-**2. The arithmetic does not fit.** Measured, not estimated:
+**2. The arithmetic argument was retired on 2026-12-04, and the record stays
+here.** This page first objected that a word vocabulary would eat **51.2%** of the
+five-million-parameter cap. The owner then raised the ceiling to **10 billion
+parameters** and replaced the fixed cap with a memory check, so that objection no
+longer applies. Measured on the machine this was written on (3.8 GB of memory):
 
-| Vocabulary | Size | Parameters | Share of the 5M cap |
-|---|---|---|---|
-| A real English word vocabulary | 40,000 × 64 | 2,560,000 | **51.2%** |
-| A small word vocabulary | 10,000 × 64 | 640,000 | 12.8% |
-| One character vocabulary for all three scripts | 200 × 32 | 6,400 | **0.1%** |
-| Devanagari letters and marks only | 120 × 32 | 3,840 | 0.1% |
+| Vocabulary | Size | Parameters | Weights | While training | Fits here? |
+|---|---|---|---|---|---|
+| A real English word vocabulary | 40,000 × 64 | 2,560,000 | 9.8 MB | 39.1 MB | yes |
+| A small word vocabulary | 10,000 × 64 | 640,000 | 2.4 MB | 9.8 MB | yes |
+| One character vocabulary for all three scripts | 200 × 32 | 6,400 | 25 KB | 100 KB | yes |
+| Devanagari letters and marks only | 120 × 32 | 3,840 | 15 KB | 60 KB | yes |
 
-Half the budget spent on a lookup table, trained from scratch on a laptop CPU with
-a few thousand sentences, produces a bad model — and the app would have to say so.
-The character-level row is the only one that fits what CNNbuddy is.
+Size is no longer the reason to say no. What replaces it:
+
+- **Data, not parameters.** An embedding trained from scratch on a few thousand
+  sentences on a CPU learns weak word meanings. A 40,000-word vocabulary needs
+  millions of sentences to be worth its lookup table, and this app ships none and
+  downloads none.
+- **Verification.** Nothing sequence-shaped can be executed in this sandbox (no
+  PyTorch), and the fourteen newest blocks still have not run on a real machine.
+- **Licence and offline.** See reason 3.
+- **Sanskrit morphology.** See reason 3.
+
+The character-level row is still the honest size for what CNNbuddy can teach — not
+because the cap forces it, but because the data does.
 
 **3. Lexicons cannot be bundled honestly.** The app promises to run offline
 (nothing is fetched at run time) and the repo is MIT (`README.md:153`), so anything
@@ -148,8 +162,7 @@ The panel produced 19 conditions; these are the ones that gate the work:
 5. Reuse the spreadsheet planner's caps and refusal sentences; do not invent a
    second set.
 6. Never use LLM, transformer, GPT or "understands language" for this feature.
-7. Publish the vocabulary size and its share of the parameter cap next to the
-   model summary.
+7. Publish the vocabulary size and its memory cost next to the model summary.
 8. No bundled lexicon until its licence is checked and recorded in the repo.
 9. Ship Guide cards and FAQ entries in **both** content files in the same commit.
 10. Keep the stage order: this stays stage 4 unless 2c and 3 are done.
@@ -168,7 +181,7 @@ returns a verdict from a fixed list, and must give reasons.
 line it prints is labelled:
 
 - **measured** — a number it computed from this repository just now (the parameter
-  cap, the category limit, how many files switch on block type, parity cases, test
+  ceiling, the memory rule, the category limit, how many files switch on block type, parity cases, test
   count, whether PyTorch is present, how the tokeniser treats each language, what
   `safe_name` does to each name, the embedding arithmetic);
 - **cited** — a fact with a file and line you can open;

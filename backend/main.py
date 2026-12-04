@@ -24,7 +24,7 @@ from app.export import export_pytorch_code, export_keras_code, export_onnx_model
 from app.content import GUIDE, FAQ, ABOUT
 from app.shapes import simulate_shapes, dataset_meta
 from app.model import build_model, build_table_model
-from app.model_limits import estimate_model_parameters, plan_table_model
+from app.model_limits import estimate_model_parameters, memory_verdict, plan_table_model
 from app import tables as table_specs
 from app.rl.runner import RUNNER, LATEST as RL_LATEST
 from app.rl.desktop_bridge import probe as desktop_probe
@@ -36,7 +36,7 @@ from app.lan_model import MAX_BUNDLE_BYTES, inspect_bundle, install_bundle, pars
 from app.local_vault import LocalVault, VaultError
 from app.paths import data_path
 
-app = FastAPI(title="CNNbuddy Backend", version="1.9.0")
+app = FastAPI(title="CNNbuddy Backend", version="1.10.0")
 LOCAL_VAULT = LocalVault()
 
 app.add_middleware(
@@ -425,6 +425,17 @@ class CheckRequest(BaseModel):
     dataset: str = "mnist"
 
 
+def _memory_payload(size: Dict[str, Any], warnings: List[str]) -> Dict[str, Any]:
+    """What a model of this size costs in memory, in words the canvas can show."""
+    return {
+        "weights": size["weights"],
+        "training": size["training"],
+        "ram": size["ram"],
+        "shareOfRam": size["shareOfRam"],
+        "warnings": list(warnings),
+    }
+
+
 @app.post("/api/check-model")
 def check_model(req: CheckRequest):
     """Pre-flight: build the model and run one dummy forward pass.
@@ -437,8 +448,13 @@ def check_model(req: CheckRequest):
         if not any(layer.get("type") not in {"start", "end", "note"} for layer in req.layers):
             return {"ok": False, "error": "Add at least one trainable block to the empty canvas before checking the model."}
         meta = dataset_meta(req.dataset)
-        estimate_model_parameters(req.layers, num_classes=meta["num_classes"],
-                                  in_channels=meta["in_channels"], input_size=meta["input_size"])
+        estimated = estimate_model_parameters(req.layers, num_classes=meta["num_classes"],
+                                              in_channels=meta["in_channels"], input_size=meta["input_size"])
+        # Refuse before building: a model that cannot fit in memory would hang the
+        # backend while it tried to allocate the weights, not fail politely.
+        _warnings, refusal, pre_size = memory_verdict(estimated)
+        if refusal:
+            return {"ok": False, "error": refusal, "memory": _memory_payload(pre_size, _warnings)}
         model = build_model(req.layers, num_classes=meta["num_classes"],
                             in_channels=meta["in_channels"], input_size=meta["input_size"])
         model.eval()
@@ -446,8 +462,10 @@ def check_model(req: CheckRequest):
         x = torch.zeros(2, meta["in_channels"], size, size)
         with torch.no_grad():
             out = model(x)
-        return {"ok": True, "params": sum(p.numel() for p in model.parameters()),
-                "outputShape": list(out.shape)}
+        params = sum(p.numel() for p in model.parameters())
+        warnings, _refusal, post_size = memory_verdict(params)
+        return {"ok": True, "params": params, "outputShape": list(out.shape),
+                "memory": _memory_payload(post_size, warnings)}
     except Exception as e:
         return {"ok": False, "error": str(e)}
 
@@ -709,6 +727,10 @@ def _check_table_model(req: "CheckRequest", name: str) -> dict:
         plan = plan_table_model(req.layers, features, outputs, task=spec.get("task") or "category")
     except ValueError as exc:
         return {"ok": False, "error": str(exc), "table": _table_plan_payload(spec, plan=None)}
+    warnings, refusal, size = memory_verdict(plan["parameters"])
+    if refusal:
+        return {"ok": False, "error": refusal, "memory": _memory_payload(size, warnings),
+                "table": _table_plan_payload(spec, plan)}
     try:
         import torch
         model, _ = build_table_model(req.layers, features, outputs, task=spec.get("task") or "category")
@@ -716,7 +738,7 @@ def _check_table_model(req: "CheckRequest", name: str) -> dict:
         with torch.no_grad():
             out = model(torch.zeros(2, features))
         return {"ok": True, "params": plan["parameters"], "outputShape": list(out.shape),
-                "table": _table_plan_payload(spec, plan)}
+                "memory": _memory_payload(size, warnings), "table": _table_plan_payload(spec, plan)}
     except Exception as exc:                       # noqa: BLE001 — the error is the answer
         return {"ok": False, "error": str(exc), "table": _table_plan_payload(spec, plan)}
 

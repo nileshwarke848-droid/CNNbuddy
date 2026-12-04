@@ -178,6 +178,9 @@ EMBEDDING_SHAPES: Tuple[Tuple[str, int, int], ...] = (
 @dataclass
 class Measurements:
     param_cap: int
+    cap_in_force: int
+    ram_bytes: Optional[int]
+    ram_words: Optional[str]
     max_categories: int
     soon_tools: int
     sequence_placeholders: List[str]
@@ -195,7 +198,11 @@ class Measurements:
 
 
 def measure() -> Measurements:
-    param_cap = _first_int(r"if total > ([\d_]+):", "backend/app/model_limits.py")
+    from app.model_limits import max_parameters, memory_estimate, plain_bytes, total_ram_bytes
+    param_cap = _first_int(r"^MAX_PARAMETERS_CEILING = ([\d_]+)", "backend/app/model_limits.py")
+    cap_in_force = max_parameters()
+    ram_bytes = total_ram_bytes()
+    ram_words = plain_bytes(ram_bytes) if ram_bytes else None
     max_categories = _first_int(r"^MAX_CATEGORIES = (\d+)", "backend/app/tables.py")
     soon_tools = _count(r"kind: 'soon'", "frontend/src/lib/tools.ts")
     sequence_placeholders = sorted(
@@ -242,9 +249,12 @@ def measure() -> Measurements:
     embeddings = []
     for label, vocab, dims in EMBEDDING_SHAPES:
         params = vocab * dims
+        cost = memory_estimate(params)
         embeddings.append({
             "label": label, "vocab": vocab, "dims": dims, "params": params,
-            "share_of_cap": round(100.0 * params / param_cap, 1),
+            "share_of_cap": round(100.0 * params / cap_in_force, 4),
+            "weights": cost["weights"], "training": cost["training"],
+            "fits_here": None if ram_bytes is None else cost["trainingBytes"] <= ram_bytes,
         })
 
     regex_comparison: Dict[str, Dict[str, int]] = {}
@@ -256,6 +266,9 @@ def measure() -> Measurements:
 
     return Measurements(
         param_cap=param_cap,
+        cap_in_force=cap_in_force,
+        ram_bytes=ram_bytes,
+        ram_words=ram_words,
         max_categories=max_categories,
         soon_tools=soon_tools,
         sequence_placeholders=[s for s in sequence_placeholders if any(k in s for k in ("lstm", "gru", "transformer"))],
@@ -335,7 +348,7 @@ def _text_engineer(m: Measurements) -> Opinion:
             Ev("The smallest honest version needs no new shape concept at all: count characters (or "
                "character n-grams) into a fixed-width vector and feed the existing dense path. That "
                "reuses the spreadsheet planner, its caps and its refusals.",
-               "backend/app/model_limits.py:157", "reasoned", "PICTURE_ONLY_LAYERS"),
+               "backend/app/model_limits.py", "reasoned", "PICTURE_ONLY_LAYERS = ("),
         ],
         conditions=[
             "Character level first; no new shape dimension until the current 14 blocks have had a real PyTorch run.",
@@ -377,33 +390,43 @@ def _text_verifier(m: Measurements) -> Opinion:
 
 
 def _text_seller(m: Measurements) -> Opinion:
-    big = m.embeddings[0]
+    big = dict(m.embeddings[0])
     small = m.embeddings[2]
+    big["share_of_cap_old"] = round(100.0 * big["params"] / 5_000_000, 1)
     return Opinion(
         advisor="seller", role=ADVISOR_BY_ID["seller"].role, verdict="ADD SMALLER",
         headline="“LLM layers” is a claim this app is not allowed to make; a character-level text sorter is.",
         evidence=[
             Ev("The honest list already rules the framing out: “Not on the roadmap, ever: an AI of any "
-               "size”. A model under a 5,000,000-parameter cap is not an LLM and must never be "
-               "described as one, in the UI or the docs.", "docs/WHATS_MISSING.md", "cited", "Not on the roadmap, ever"),
-            Ev(f"Measured: {big['label']} ({big['vocab']:,} words × {big['dims']} dims) is "
-               f"{big['params']:,} parameters — {big['share_of_cap']}% of the {m.param_cap:,} cap before "
-               f"a single layer is added. {small['label']} ({small['vocab']} × {small['dims']}) is "
-               f"{small['params']:,} — {small['share_of_cap']}%.", "backend/app/model_limits.py:137", "measured", "5_000_000"),
+               "size”. A model this app can build is not an LLM and must never be described as one, in "
+               "the UI or the docs.", "docs/WHATS_MISSING.md", "cited", "Not on the roadmap, ever"),
+            Ev(f"Retired argument, recorded so nobody revives it: this panel used to object that a word "
+               f"vocabulary would eat {big['share_of_cap_old']}% of a five-million-parameter cap. On "
+               f"2026-12-04 the owner raised the ceiling to {m.param_cap:,} and replaced the fixed cap "
+               f"with a memory check, so size is no longer the objection — {big['label']} "
+               f"({big['vocab']:,} × {big['dims']}) is {big['params']:,} parameters, {big['weights']} of "
+               f"weights and {big['training']} while training, which "
+               f"{'fits' if big['fits_here'] else 'does not fit'} in the {m.ram_words or 'unreadable'} "
+               f"this computer has.", "backend/app/model_limits.py", "measured", "MAX_PARAMETERS_CEILING"),
+            Ev(f"What replaces it is data, not parameters: an embedding trained from scratch on a few "
+               f"thousand sentences on a CPU learns weak word meanings, and no licence-clean lexicon or "
+               f"pre-trained vector can ship inside an offline MIT app. {small['label']} "
+               f"({small['vocab']} × {small['dims']}, {small['weights']} of weights) is the honest size "
+               f"for what this app can actually teach.", "", "reasoned"),
             Ev("Bundling lexicons collides with two standing promises: the app runs offline (nothing is "
                "downloaded at run time) and the repo is MIT (anything bundled must permit "
                "redistribution). Pre-trained word vectors are hundreds of megabytes, which also breaks "
-               "the “runs on an ordinary laptop” claim.", "README.md", "cited", "MIT"),
+               "the “runs on an ordinary laptop” claim.", "README.md", "cited", "## License"),
             Ev("“Sanskrit, English, Spanish only, for now” is a support commitment, not a data file: each "
                "language adds stopword lists, sample data, Guide text and test fixtures, in two content "
                "files that CI keeps in step.", "backend/app/content.py", "reasoned"),
             Ev("Whatever ships must publish its own limits the way spreadsheet models do — vocabulary "
-               "size, parameter share, and the sentence “a pattern in your data is correlation, not "
+               "size, memory cost, and the sentence “a pattern in your data is correlation, not "
                "cause”.", "docs/WHATS_MISSING.md", "cited", "correlation, not cause"),
         ],
         conditions=[
             "Never use LLM, transformer, GPT or “understands language” in the UI, docs or website for this feature.",
-            "Publish the vocabulary size and the share of the parameter cap next to the model summary.",
+            "Publish the vocabulary size and the memory cost next to the model summary.",
             "No bundled lexicon until its licence is checked and recorded in the repo; a word list is data with an owner.",
             "Say plainly what it cannot do: no translation, no grammar, no meaning.",
         ],
@@ -696,7 +719,8 @@ def render(idea: Idea, m: Measurements, decision: Decision) -> str:
     out.append(f"The idea: {idea.ask}")
     out.append("")
     out.append("Numbers it used, measured from this repository just now:")
-    out.append(f"  parameter cap            {m.param_cap:,}")
+    out.append(f"  parameter ceiling        {m.param_cap:,} (in force: {m.cap_in_force:,})")
+    out.append(f"  memory rule              refuses only when it cannot fit; this computer has {m.ram_words or 'unreadable'}")
     out.append(f"  word-column categories   {m.max_categories} distinct values max")
     out.append(f"  files switching on type  {len(m.layer_type_files)}")
     out.append(f"  simulator parity cases   {m.parity_cases}")

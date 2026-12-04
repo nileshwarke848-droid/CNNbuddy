@@ -5,6 +5,7 @@ import threading
 import torch
 import torch.nn as nn
 from .model import build_model, build_table_model, estimate_model_parameters
+from .model_limits import memory_verdict
 from .datasets import CSV_ROOT, get_builtin, get_custom, get_table
 from . import tables as table_specs
 
@@ -125,10 +126,23 @@ def _train_stream(layers: list, settings: dict):
                 yield json.dumps({"type": "log", "message": f"Not used for a spreadsheet: {line}"}) + "\n"
             yield json.dumps({"type": "log", "message": f"Table model: {report['parameters']:,} parameters, {in_features} input number(s) per row → "
                                                         f"{'one estimated number' if regression else f'{outputs} possible answers'}."}) + "\n"
+            table_warnings, table_refusal, _table_size = memory_verdict(report["parameters"])
+            for warning in table_warnings:
+                yield json.dumps({"type": "log", "message": warning}) + "\n"
+            if table_refusal:
+                yield json.dumps({"type": "error", "message": table_refusal}) + "\n"
+                return
         else:
             model = None
             estimated = estimate_model_parameters(layers, num_classes=num_classes, in_channels=in_channels, input_size=input_size)
-            yield json.dumps({"type": "log", "message": f"Model size estimate: {estimated:,} parameters (limit: 5,000,000)."}) + "\n"
+            size_warnings, size_refusal, size = memory_verdict(estimated)
+            yield json.dumps({"type": "log", "message": f"Model size estimate: {estimated:,} parameters — about "
+                                                        f"{size['weights']} of weights, {size['training']} while training."}) + "\n"
+            for warning in size_warnings:
+                yield json.dumps({"type": "log", "message": warning}) + "\n"
+            if size_refusal:
+                yield json.dumps({"type": "error", "message": size_refusal}) + "\n"
+                return
             model = build_model(layers, num_classes=num_classes, in_channels=in_channels, input_size=input_size)
     except Exception as e:
         yield json.dumps({"type": "error", "message": f"Could not build the model: {e}"}) + "\n"

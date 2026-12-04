@@ -297,12 +297,12 @@ def _clean_layer_list(layers: Any, dataset: str) -> tuple[list[dict[str, Any]], 
             estimated += channels * 2
         cleaned.append({"type": kind, "label": label, "params": p})
         if estimated > 5_000_000:
-            raise ValueError("This network is too large for the first shared-training version (5 million parameter safety limit).")
+            raise ValueError("This network is too large for shared training, which keeps its own 5-million-parameter limit because it runs on other people's computers. Training on this computer alone allows far more.")
     output_features = flat if flat is not None else channels * spatial * spatial
     if last_dense != 10:
         estimated += output_features * 10 + 10
     if estimated > 5_000_000:
-        raise ValueError("This network is too large for the first shared-training version (5 million parameter safety limit).")
+        raise ValueError("This network is too large for shared training, which keeps its own 5-million-parameter limit because it runs on other people's computers. Training on this computer alone allows far more.")
     return cleaned, estimated
 
 
