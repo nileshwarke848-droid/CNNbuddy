@@ -33,6 +33,7 @@ import GradCamPanel from './components/GradCamPanel'
 import AgentStudio from './components/AgentStudio'
 import CommandPalette from './components/CommandPalette'
 import GuideView from './components/GuideView'
+import UseMyModel from './components/UseMyModel'
 import FaqView from './components/FaqView'
 import GameLab from './components/GameLab'
 import LanGroups from './components/LanGroups'
@@ -44,7 +45,7 @@ import { CustomDataset } from './components/CustomDatasets'
 const API = '/api'
 const STORAGE_KEY = 'cnnbuddy.project'
 
-export type View = 'mode-select' | 'home' | 'llm' | 'maker' | 'layers' | 'combiner' | 'agent' | 'game' | 'groups' | 'lan-training' | 'vault' | 'guide' | 'faq'
+export type View = 'mode-select' | 'home' | 'llm' | 'maker' | 'layers' | 'combiner' | 'predict' | 'agent' | 'game' | 'groups' | 'lan-training' | 'vault' | 'guide' | 'faq'
 
 const defaultSettings: TrainSettings = {
   dataset: '',
@@ -92,6 +93,7 @@ const crumbFor: Record<View, string> = {
   maker: 'Studio › CNN Maker',
   layers: 'Studio › Layers Editor',
   combiner: 'Studio › Combiner',
+  predict: 'Studio › Use my model',
   agent: 'Studio › My Agent',
   game: 'Play › Game Lab',
   groups: 'Play › Home computer groups',
@@ -112,6 +114,9 @@ export default function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [training, setTraining] = useState(false)
   const [history, setHistory] = useState<TrainPoint[]>([])
+  /* 'mae' once a spreadsheet run starts estimating a number — the results chart
+     and verdict then talk about average error instead of accuracy. */
+  const [trainMetric, setTrainMetric] = useState<'accuracy' | 'mae'>('accuracy')
   const [logs, setLogs] = useState<string[]>([])
   const [backendOnline, setBackendOnline] = useState(false)
   const [toast, setToast] = useState('')
@@ -351,6 +356,20 @@ export default function App() {
     const p = l.params
     switch (l.type) {
       case 'resblock': return [`${p.filters} filters`, `stride ${p.stride ?? 1}`, 'skip +']
+      case 'gap': return ['global average', '→ 1×1']
+      case 'seblock': return [`÷${p.reduction ?? 8}`, 'channel gate']
+      case 'spatialattention': return [`${p.kernel ?? 7}×${p.kernel ?? 7} mask`, 'where to look']
+      case 'bottleneck': return [`${p.filters ?? 16} → ${Number(p.filters ?? 16) * 4}`, `stride ${p.stride ?? 1}`, 'skip +']
+      case 'invertedresidual': return [`${p.filters ?? 32} out`, `×${p.expand ?? 4} wide`, `stride ${p.stride ?? 1}`]
+      case 'pad': return [`+${p.size ?? 1} border`, String(p.kind ?? 'zero') === 'reflect' ? 'mirrored' : 'zeros']
+      case 'upsample': return [`×${p.scale ?? 2}`, String(p.mode ?? 'bilinear')]
+      case 'convtranspose': return [`${p.filters ?? 32} filters`, `${p.kernel ?? 4}×${p.kernel ?? 4}`, `grow ×${p.stride ?? 2}`]
+      case 'pixelshuffle': return [`×${p.scale ?? 2} bigger`, 'channels → pixels']
+      case 'globalmaxpool': return ['strongest value', '→ 1×1']
+      case 'adaptivepool': return [`→ ${p.size ?? 4}×${p.size ?? 4}`, String(p.kind ?? 'avg') === 'max' ? 'strongest' : 'average']
+      case 'groupnorm': return [`${p.groups ?? 4} groups`]
+      case 'alphadropout': return [`drop ${p.rate ?? 0.2}`, 'pairs with SELU']
+      case 'gaussnoise': return [`fuzz ${p.std ?? 0.05}`, 'training only']
       case 'conv2d': return [`${p.filters} filters`, `${p.kernel}×${p.kernel}`, `stride ${p.stride}`, `pad ${p.padding}`, ...(Number(p.groups ?? 1) > 1 ? [`groups ${p.groups}`] : [])]
       case 'activation': return [String(p.kind).replace('_', ' ').toUpperCase()]
       case 'maxpool': return [`${p.size}×${p.size}`, `stride ${p.stride}`]
@@ -372,7 +391,11 @@ export default function App() {
     if (flat === -1) return new Set<string>()
     const bad = new Set<string>()
     for (const l of layers.slice(flat + 1)) {
-      if (['conv2d', 'maxpool', 'avgpool', 'resblock', 'dropout2d'].includes(l.type)) bad.add(l.id)
+      // Blocks that need a grid of pixels — below a Flatten there is none left.
+      const needsAGrid = ['conv2d', 'maxpool', 'avgpool', 'resblock', 'dropout2d', 'gap', 'seblock',
+        'globalmaxpool', 'pad', 'upsample', 'convtranspose', 'pixelshuffle', 'adaptivepool',
+        'bottleneck', 'invertedresidual', 'spatialattention']
+      if (needsAGrid.includes(l.type)) bad.add(l.id)
     }
     return bad
   }, [layers])
@@ -573,6 +596,7 @@ export default function App() {
     }
     setTraining(true)
     setHistory([])
+    setTrainMetric('accuracy')
     let sawError = false
     try {
       const res = await fetch(`${API}/train`, {
@@ -591,12 +615,30 @@ export default function App() {
           if (data.type === 'log') log(data.message)
           if (data.type === 'epoch') {
             setHistory((h) => [...h, data.point])
-            log(`Epoch ${data.point.epoch} — loss ${data.point.loss}, acc ${(data.point.accuracy * 100).toFixed(1)}%${data.point.learningRate ? `, LR ${data.point.learningRate}` : ''}`)
+            if (data.metric === 'mae' || data.point.metric === 'mae') {
+              setTrainMetric('mae')
+              log(`Epoch ${data.point.epoch} — average error ${data.point.error} on training rows, ${data.point.valLoss} on rows it had not seen (in your column's own units)${data.point.learningRate ? `, LR ${data.point.learningRate}` : ''}`)
+            } else {
+              log(`Epoch ${data.point.epoch} — loss ${data.point.loss}, acc ${(data.point.accuracy * 100).toFixed(1)}%${data.point.learningRate ? `, LR ${data.point.learningRate}` : ''}`)
+            }
           }
           if (data.type === 'done') {
-            log(`Training complete! Final accuracy ${(data.accuracy * 100).toFixed(1)}% — weights saved on this PC`)
-            showToast('Trained ✔ — real weights loaded into the canvas')
-            loadWeights()
+            if (data.metric === 'mae') {
+              setTrainMetric('mae')
+              log(`Training complete! On rows it had not seen, its answers were off by ${data.meanAbsoluteError} on average — spreadsheet model saved on this PC`)
+              log(`Use it now: open 🔎 Use my model and add a new spreadsheet to label.`)
+              showToast('Trained ✔ — spreadsheet model saved')
+            } else {
+              log(`Training complete! Final accuracy ${(data.accuracy * 100).toFixed(1)}% — weights saved on this PC`)
+              if (data.table) {
+                log(`Spreadsheet model saved for “${data.table.name}” — ${data.table.featureCount} input number(s) per row, ${data.table.task === 'number' ? 'estimating one number' : `${data.table.labels.length} possible answers`}.`)
+                log(`Use it now: open 🔎 Use my model and add a new spreadsheet to label.`)
+                showToast('Trained ✔ — spreadsheet model saved')
+              } else {
+                showToast('Trained ✔ — real weights loaded into the canvas')
+                loadWeights()
+              }
+            }
           }
           if (data.type === 'error') {
             sawError = true
@@ -668,7 +710,7 @@ export default function App() {
   const exportCode = async (kind: 'pytorch' | 'keras', mode: 'backend' | 'quick') => {
     const ds = String(settings.dataset).toLowerCase()
     if (ds.startsWith('csv:')) {
-      showToast('CSV training ignores the canvas and builds a built-in MLP — there is no CNN to export. Export applies to image datasets.')
+      showToast('Code export covers picture models only so far — a spreadsheet model does train from your canvas blocks, but there is no export for it yet.')
       return
     }
     if (mode === 'backend') {
@@ -808,6 +850,7 @@ export default function App() {
           <div className={`nav-item ${view === 'maker' ? 'active' : ''}`} onClick={() => setView('maker')}>🎨 CNN Maker</div>
           <div className={`nav-item ${view === 'combiner' ? 'active' : ''}`} onClick={() => setView('combiner')}>🧬 Combiner <span className="new-pill">New</span></div>
           <div className={`nav-item ${view === 'layers' ? 'active' : ''}`} onClick={() => setView('layers')}>🧱 Layers Editor <span className="new-pill">New</span></div>
+          <div className={`nav-item ${view === 'predict' ? 'active' : ''}`} onClick={() => setView('predict')} title="Run your trained model over a folder of your own pictures and export a spreadsheet">🔎 Use my model <span className="new-pill">New</span></div>
           <div className={`nav-item ${view === 'agent' ? 'active' : ''}`} onClick={() => setView('agent')}>🤖 My Agent <span className="new-pill">New</span></div>
         </div>
 
@@ -1006,10 +1049,19 @@ export default function App() {
                 onDatasetsChanged={refreshDatasets}
                 onNotify={showToast}
               />
-              <ResultsChart data={history} logs={logs} />
+              <ResultsChart data={history} logs={logs} metric={trainMetric} />
               <GradCamPanel layers={layers} dataset={settings.dataset} backendOnline={backendOnline} />
             </aside>
           </div>
+        )}
+
+        {view === 'predict' && (
+          <UseMyModel
+            layers={layers}
+            settings={settings}
+            backendOnline={backendOnline}
+            onNotify={showToast}
+          />
         )}
 
         {view === 'agent' && (

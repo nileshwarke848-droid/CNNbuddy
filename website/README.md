@@ -17,4 +17,4 @@ The page includes a title, summary, search indexing instructions, and software l
 
 ## Installer link
 
-A tag such as `v1.8.1` runs the Windows build workflow. The tag must match `desktop/package.json`'s version. If the package builds and passes the included startup check, the workflow creates a GitHub Release containing a versioned installer and the stable `CNNbuddy-Setup.exe` link used by this site.
+A tag such as `v1.10.0` runs the Windows build workflow. The tag must match `desktop/package.json`'s version. If the package builds and passes the included startup check, the workflow creates a GitHub Release containing a versioned installer and the stable `CNNbuddy-Setup.exe` link used by this site.

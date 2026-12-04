@@ -104,6 +104,7 @@ export default function CustomDatasets({ datasets, selected, onSelect, onUploade
         <label className="ds-btn">
           🗂️ Image folder
           <input type="file" {...{ webkitdirectory: 'true' }} multiple hidden disabled={busy}
+                 accept=".jpg,.jpeg,.png,.bmp,.webp,.tif,.tiff,.gif,.heic,.heif"
                  onChange={(e) => doUpload('folder', e.target.files)} />
         </label>
         <label className="ds-btn">
@@ -112,7 +113,7 @@ export default function CustomDatasets({ datasets, selected, onSelect, onUploade
                  onChange={(e) => doUpload('csv', e.target.files)} />
         </label>
       </div>
-      <p className="ds-hint">Images: one subfolder per class (cats/, dogs/…). ZIP or folder imports are limited to 512 MB per dataset. CSV: header row, label in the last column. Files are imported locally, not sent to a cloud service.</p>
+      <p className="ds-hint">Images: one subfolder per class (cats/, dogs/…). ZIP or folder imports are limited to 512 MB per dataset. Accepted pictures: JPG, PNG, BMP, WEBP, TIFF and GIF (an animated GIF is read as its first frame), plus iPhone HEIC when the free pillow-heif plugin is installed — CNNbuddy names the plugin if it is missing. CSV: header row, and you pick the answer column in the Train panel (the last column is the default guess). Files are imported locally, not sent to a cloud service.</p>
       {busy && <p className="ds-hint">⏳ Uploading…</p>}
       {error && <p className="ds-error">{error}</p>}
 

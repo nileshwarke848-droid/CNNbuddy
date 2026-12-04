@@ -17,12 +17,15 @@ from pydantic import BaseModel
 from app.train import train_stream, _TRAIN_LOCK
 from app.weights import inspect_model, MODEL_PATH
 from app.gradcam import gradcam
+from app.predict import STORE as PREDICT_STORE, MAX_PREVIEW_ROWS as PREDICT_PREVIEW_ROWS, MAX_UPLOAD_BYTES as PREDICT_MAX_UPLOAD_BYTES, MAX_IMAGES_PER_JOB as MAX_IMAGES_PER_PREDICT_JOB, MAX_STORED_JOBS as MAX_STORED_PREDICT_JOBS, MAX_TABLE_ROWS_PER_JOB as MAX_TABLE_ROWS_PER_PREDICT_JOB, MAX_TABLE_BYTES as MAX_TABLE_BYTES_PER_PREDICT_JOB, build_csv as build_prediction_csv, predict_stream, predict_table_stream
 from app.datasets import dataset_health, list_custom, list_csv, safe_slug, safe_join, normalize_custom_root, scan_user_folder, CUSTOM_ROOT, CSV_ROOT, IMG_EXTS
+from app import image_formats
 from app.export import export_pytorch_code, export_keras_code, export_onnx_model, KerasUnsupportedError
 from app.content import GUIDE, FAQ, ABOUT
 from app.shapes import simulate_shapes, dataset_meta
-from app.model import build_model
-from app.model_limits import estimate_model_parameters
+from app.model import build_model, build_table_model
+from app.model_limits import estimate_model_parameters, memory_verdict, plan_table_model
+from app import tables as table_specs
 from app.rl.runner import RUNNER, LATEST as RL_LATEST
 from app.rl.desktop_bridge import probe as desktop_probe
 from app.lan_groups import MAX_REQUEST_BYTES, STORE as LAN_GROUPS, is_local_browser_request
@@ -33,7 +36,7 @@ from app.lan_model import MAX_BUNDLE_BYTES, inspect_bundle, install_bundle, pars
 from app.local_vault import LocalVault, VaultError
 from app.paths import data_path
 
-app = FastAPI(title="CNNbuddy Backend", version="1.8.1")
+app = FastAPI(title="CNNbuddy Backend", version="1.10.0")
 LOCAL_VAULT = LocalVault()
 
 app.add_middleware(
@@ -64,6 +67,10 @@ async def cap_local_upload_requests(request: Request, call_next):
             return JSONResponse({"detail": "That training request is larger than expected."}, status_code=413)
         if request.url.path.startswith("/api/local-vault/") and size > 3 * 1024 * 1024:
             return JSONResponse({"detail": "Local project backup requests are limited to 3 MB."}, status_code=413)
+        if request.url.path.startswith("/api/predict/jobs") and size > PREDICT_MAX_UPLOAD_BYTES + 1024 * 1024:
+            return JSONResponse({"detail": "A batch prediction job is limited to 1 GB of pictures. Split the folder into smaller jobs."}, status_code=413)
+        if request.url.path.startswith("/api/predict/tables") and size > MAX_TABLE_BYTES_PER_PREDICT_JOB + 1024 * 1024:
+            return JSONResponse({"detail": "A spreadsheet is limited to 64 MB. Save only the columns you need and try again."}, status_code=413)
     response = await call_next(request)
     if request.url.path.startswith(("/api/lan-groups/", "/api/lan-files/")):
         response.headers["Cache-Control"] = "no-store, private"
@@ -245,12 +252,15 @@ async def upload_zip(file: UploadFile = File(...), name: str = Form(...)):
                     raise HTTPException(413, "ZIP is larger than 512 MB — please trim it first.")
                 tmp.write(chunk)
         staging = tempfile.mkdtemp(prefix=f".upload_{slug}_", dir=CUSTOM_ROOT)
+        skipped_heic = 0
         try:
             with zipfile.ZipFile(tmp_zip) as zf:
                 for info in zf.infolist():
                     if info.is_dir():
                         continue
                     if not info.filename.lower().endswith(IMG_EXTS):
+                        if image_formats.looks_like_heic(info.filename) and not image_formats.heic_available():
+                            skipped_heic += 1
                         continue
                     target = safe_join(staging, info.filename)
                     os.makedirs(os.path.dirname(target), exist_ok=True)
@@ -260,7 +270,9 @@ async def upload_zip(file: UploadFile = File(...), name: str = Form(...)):
             raise HTTPException(400, "That file is not a valid ZIP archive.")
         normalize_custom_root(staging)
         if scan_user_folder(staging)["total"] == 0:
-            raise HTTPException(400, "No usable images found. CNNbuddy needs one subfolder per class inside the ZIP (e.g. cats/1.jpg, dogs/2.jpg).")
+            detail = (" " + image_formats.refusal_for("photo.heic")) if skipped_heic else ""
+            raise HTTPException(400, "No usable images found. CNNbuddy needs one subfolder per class inside the ZIP (e.g. cats/1.jpg, dogs/2.jpg). "
+                                     f"Accepted: {image_formats.format_note()}" + detail)
         shutil.rmtree(dest, ignore_errors=True)
         os.replace(staging, dest)
         staging = None
@@ -290,6 +302,7 @@ async def upload_images(files: List[UploadFile] = File(...), paths: str = Form("
             rel_paths = []
         staging = tempfile.mkdtemp(prefix=f".upload_{slug}_", dir=CUSTOM_ROOT)
         saved = 0
+        skipped_heic = 0
         total_bytes = 0
         max_bytes = 512 * 1024 * 1024
         if len(files) > 100_000:
@@ -297,6 +310,8 @@ async def upload_images(files: List[UploadFile] = File(...), paths: str = Form("
         for i, f in enumerate(files):
             rel = rel_paths[i] if i < len(rel_paths) else f.filename
             if not (rel or "").lower().endswith(IMG_EXTS):
+                if image_formats.looks_like_heic(rel or "") and not image_formats.heic_available():
+                    skipped_heic += 1
                 continue
             try:
                 target = safe_join(staging, rel)
@@ -315,7 +330,8 @@ async def upload_images(files: List[UploadFile] = File(...), paths: str = Form("
             saved += 1
         normalize_custom_root(staging)
         if saved == 0:
-            raise HTTPException(400, "No image files found. Expected .jpg/.png/.webp images in class subfolders.")
+            detail = (" " + image_formats.refusal_for("photo.heic")) if skipped_heic else ""
+            raise HTTPException(400, f"No image files found. Accepted: {image_formats.format_note()}" + detail)
         if scan_user_folder(staging)["total"] == 0:
             raise HTTPException(400, "No usable images found. CNNbuddy needs one subfolder per class (e.g. cats/1.jpg, dogs/2.jpg).")
         shutil.rmtree(dest, ignore_errors=True)
@@ -377,7 +393,7 @@ def train(req: TrainRequest):
 @app.post("/api/export")
 def export(req: ExportRequest, request: Request):
     if str(req.dataset).lower().startswith("csv:"):
-        raise HTTPException(400, "CSV training ignores the canvas and builds a built-in MLP — there is no CNN to export. Export applies to image datasets (mnist / fashion / cifar10 / custom folders).")
+        raise HTTPException(400, "Code export covers picture models only so far — a spreadsheet model does train from your canvas blocks, but there is no export for it yet. Use an image dataset (mnist / fashion / cifar10 / your own image folder).")
     try:
         if req.kind == "keras":
             return {"filename": "model_keras.py", "code": export_keras_code(req.layers, req.dataset)}
@@ -409,20 +425,36 @@ class CheckRequest(BaseModel):
     dataset: str = "mnist"
 
 
+def _memory_payload(size: Dict[str, Any], warnings: List[str]) -> Dict[str, Any]:
+    """What a model of this size costs in memory, in words the canvas can show."""
+    return {
+        "weights": size["weights"],
+        "training": size["training"],
+        "ram": size["ram"],
+        "shareOfRam": size["shareOfRam"],
+        "warnings": list(warnings),
+    }
+
+
 @app.post("/api/check-model")
 def check_model(req: CheckRequest):
     """Pre-flight: build the model and run one dummy forward pass.
     Returns {ok, params?, outputShape?, error?} — always 200, the error is data."""
     ds = (req.dataset or "mnist").lower()
     if ds.startswith("csv:"):
-        return {"ok": False, "error": "CSV training ignores the canvas and builds a built-in MLP — there is no canvas model to check."}
+        return _check_table_model(req, ds.split(":", 1)[1])
     try:
         import torch
         if not any(layer.get("type") not in {"start", "end", "note"} for layer in req.layers):
             return {"ok": False, "error": "Add at least one trainable block to the empty canvas before checking the model."}
         meta = dataset_meta(req.dataset)
-        estimate_model_parameters(req.layers, num_classes=meta["num_classes"],
-                                  in_channels=meta["in_channels"], input_size=meta["input_size"])
+        estimated = estimate_model_parameters(req.layers, num_classes=meta["num_classes"],
+                                              in_channels=meta["in_channels"], input_size=meta["input_size"])
+        # Refuse before building: a model that cannot fit in memory would hang the
+        # backend while it tried to allocate the weights, not fail politely.
+        _warnings, refusal, pre_size = memory_verdict(estimated)
+        if refusal:
+            return {"ok": False, "error": refusal, "memory": _memory_payload(pre_size, _warnings)}
         model = build_model(req.layers, num_classes=meta["num_classes"],
                             in_channels=meta["in_channels"], input_size=meta["input_size"])
         model.eval()
@@ -430,8 +462,10 @@ def check_model(req: CheckRequest):
         x = torch.zeros(2, meta["in_channels"], size, size)
         with torch.no_grad():
             out = model(x)
-        return {"ok": True, "params": sum(p.numel() for p in model.parameters()),
-                "outputShape": list(out.shape)}
+        params = sum(p.numel() for p in model.parameters())
+        warnings, _refusal, post_size = memory_verdict(params)
+        return {"ok": True, "params": params, "outputShape": list(out.shape),
+                "memory": _memory_payload(post_size, warnings)}
     except Exception as e:
         return {"ok": False, "error": str(e)}
 
@@ -659,6 +693,232 @@ async def gradcam_endpoint(layers: str = Form(...), dataset: str = Form("mnist")
     if "error" in result:
         raise HTTPException(400, result["error"])
     return result
+
+
+def _table_spec_for(name: str) -> dict:
+    """Read a spreadsheet and work out how it would be learned from.
+
+    Used by the pre-flight check and the Train panel's answer-column picker.
+    Raises HTTPException with a sentence a beginner can act on.
+    """
+    try:
+        slug = safe_slug(name)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    path = os.path.join(CSV_ROOT, f"{slug}.csv")
+    if not os.path.isfile(path):
+        raise HTTPException(404, f"Spreadsheet '{slug}' is not on this computer any more — upload it again.")
+    try:
+        return table_specs.build_spec(path, max_rows=20_000)
+    except table_specs.TableError as exc:
+        raise HTTPException(400, f"Spreadsheet problem: {exc}") from exc
+
+
+def _table_outputs(spec: dict) -> int:
+    return 1 if spec.get("task") == "number" else max(2, len(spec.get("labels") or []))
+
+
+def _check_table_model(req: "CheckRequest", name: str) -> dict:
+    """Pre-flight for a spreadsheet model: same idea as the picture check."""
+    spec = _table_spec_for(name)
+    outputs = _table_outputs(spec)
+    features = int(spec.get("featureCount") or 0)
+    try:
+        plan = plan_table_model(req.layers, features, outputs, task=spec.get("task") or "category")
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc), "table": _table_plan_payload(spec, plan=None)}
+    warnings, refusal, size = memory_verdict(plan["parameters"])
+    if refusal:
+        return {"ok": False, "error": refusal, "memory": _memory_payload(size, warnings),
+                "table": _table_plan_payload(spec, plan)}
+    try:
+        import torch
+        model, _ = build_table_model(req.layers, features, outputs, task=spec.get("task") or "category")
+        model.eval()
+        with torch.no_grad():
+            out = model(torch.zeros(2, features))
+        return {"ok": True, "params": plan["parameters"], "outputShape": list(out.shape),
+                "memory": _memory_payload(size, warnings), "table": _table_plan_payload(spec, plan)}
+    except Exception as exc:                       # noqa: BLE001 — the error is the answer
+        return {"ok": False, "error": str(exc), "table": _table_plan_payload(spec, plan)}
+
+
+def _table_plan_payload(spec: dict, plan: Optional[dict]) -> dict:
+    payload = {
+        "task": spec.get("task"),
+        "taskWhy": spec.get("taskWhy"),
+        "labelColumn": (spec.get("labelColumn") or {}).get("name"),
+        "labels": spec.get("labels") or [],
+        "featureCount": spec.get("featureCount"),
+        "rows": spec.get("rows") or {},
+        "columns": [{"name": c["name"], "kind": c["kind"], "reason": c.get("reason", ""), "width": c.get("width", 0)}
+                    for c in spec.get("columns") or []],
+        "notes": spec.get("notes") or [],
+    }
+    if plan is not None:
+        payload.update({"used": plan["used"], "skipped": plan["skipped"],
+                        "fallback": plan["fallback"], "parameters": plan["parameters"]})
+    return payload
+
+
+@app.get("/api/datasets/csv/{name}/columns")
+def csv_columns(request: Request, name: str):
+    """What CNNbuddy makes of a spreadsheet: which columns it can learn from,
+    which it will ignore and why, and whether the answer is a category or a number."""
+    _require_local_browser(request)
+    spec = _table_spec_for(name)
+    return {"name": safe_slug(name), **_table_plan_payload(spec, None)}
+
+
+@app.get("/api/tables")
+def tables_list(request: Request):
+    """Saved spreadsheet models — the ones 🔎 Use my model can label new rows with."""
+    _require_local_browser(request)
+    return {"tables": table_specs.list_tables(), "limits": {
+        "maxRows": table_specs.MAX_ROWS,
+        "maxFeatures": table_specs.MAX_FEATURES,
+        "maxCategories": table_specs.MAX_CATEGORIES,
+        "maxFileBytes": table_specs.MAX_FILE_BYTES,
+    }}
+
+
+@app.delete("/api/tables/{name}")
+def tables_delete(request: Request, name: str):
+    _require_local_browser(request)
+    try:
+        slug = safe_slug(name)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if not table_specs.delete_table(slug):
+        raise HTTPException(404, f"No saved spreadsheet model called '{slug}'.")
+    return {"deleted": slug}
+
+
+class PredictRunRequest(BaseModel):
+    layers: List[Dict[str, Any]]
+    settings: Dict[str, Any] = {}
+
+
+@app.get("/api/predict/jobs")
+def predict_jobs_list(request: Request):
+    _require_local_browser(request)
+    return {"jobs": PREDICT_STORE.list_jobs(), "limits": {
+        "maxImagesPerJob": MAX_IMAGES_PER_PREDICT_JOB,
+        "maxUploadBytes": PREDICT_MAX_UPLOAD_BYTES,
+        "maxStoredJobs": MAX_STORED_PREDICT_JOBS,
+        "maxTableRowsPerJob": MAX_TABLE_ROWS_PER_PREDICT_JOB,
+        "maxTableBytes": MAX_TABLE_BYTES_PER_PREDICT_JOB,
+    }, "tables": table_specs.list_tables()}
+
+
+@app.post("/api/predict/jobs")
+async def predict_jobs_create(request: Request, files: List[UploadFile] = File(...), name: str = Form("")):
+    """Stage the user's own pictures for batch prediction. Nothing is uploaded anywhere else."""
+    _require_local_browser(request)
+    job = None
+    try:
+        job = PREDICT_STORE.create_job(name)
+        for upload in files:
+            job = PREDICT_STORE.add_upload(job["id"], upload.filename or "", upload.file)
+        if job["images"] == 0:
+            raise ValueError("No usable pictures found. Add JPG, PNG, BMP or WEBP files — or a ZIP of them.")
+        return {"job": job}
+    except ValueError as exc:
+        if job is not None:
+            try:
+                PREDICT_STORE.delete_job(job["id"])
+            except ValueError:
+                pass
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/predict/tables")
+async def predict_table_create(request: Request, file: UploadFile = File(...),
+                               tableModel: str = Form(...), name: str = Form("")):
+    """Stage a spreadsheet to be labelled by a model the user trained on this PC."""
+    _require_local_browser(request)
+    job = None
+    try:
+        job = PREDICT_STORE.create_job(name or (file.filename or ""), kind="table")
+        job = PREDICT_STORE.add_table_upload(job["id"], file.filename or "", file.file, tableModel)
+        return {"job": job}
+    except (ValueError, table_specs.TableError) as exc:
+        if job is not None:
+            try:
+                PREDICT_STORE.delete_job(job["id"])
+            except ValueError:
+                pass
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.get("/api/predict/jobs/{job_id}")
+def predict_job_detail(job_id: str, request: Request):
+    _require_local_browser(request)
+    try:
+        meta = PREDICT_STORE.get_meta(job_id)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    preview: List[Dict[str, Any]] = []
+    try:
+        preview = PREDICT_STORE.load_rows(job_id)[:PREDICT_PREVIEW_ROWS]
+    except ValueError:
+        preview = []
+    return {"job": meta, "preview": preview,
+            "csvUrl": f"/api/predict/jobs/{meta['id']}/results.csv" if meta.get("summary") else ""}
+
+
+@app.post("/api/predict/jobs/{job_id}/run")
+def predict_job_run(job_id: str, req: PredictRunRequest, request: Request):
+    _require_local_browser(request)
+    try:
+        kind = PREDICT_STORE.get_meta(job_id).get("kind", "images")
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    stream = (predict_table_stream(PREDICT_STORE, job_id, req.settings) if kind == "table"
+              else predict_stream(PREDICT_STORE, job_id, req.layers, req.settings))
+    return StreamingResponse(stream, media_type="application/x-ndjson")
+
+
+@app.get("/api/predict/jobs/{job_id}/results.csv")
+def predict_job_csv(job_id: str, request: Request):
+    _require_local_browser(request)
+    try:
+        meta = PREDICT_STORE.get_meta(job_id)
+        if meta.get("kind") == "table":
+            # The user's own columns plus CNNbuddy's answers, written during the run.
+            path = os.path.join(PREDICT_STORE.job_dir(job_id), "results.csv")
+            if not os.path.isfile(path):
+                raise ValueError("This spreadsheet run has no results yet. Run it first.")
+            return FileResponse(path, media_type="text/csv",
+                                headers={"Content-Disposition": f'attachment; filename="cnnbuddy-labelled-{meta["id"]}.csv"'})
+        text = build_prediction_csv(PREDICT_STORE.load_rows(job_id), meta.get("thresholdPercent", 70))
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    # utf-8-sig so Excel/LibreOffice open the labels correctly instead of guessing an encoding.
+    return StreamingResponse(
+        io.BytesIO(text.encode("utf-8-sig")), media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="cnnbuddy-predictions-{meta["id"]}.csv"'},
+    )
+
+
+@app.post("/api/predict/jobs/{job_id}/sort")
+def predict_job_sort(job_id: str, request: Request, thresholdPercent: float = Form(70)):
+    """Copy (never move) the pictures into one folder per guessed label."""
+    _require_local_browser(request)
+    try:
+        return PREDICT_STORE.sort_results(job_id, thresholdPercent)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.delete("/api/predict/jobs/{job_id}")
+def predict_job_delete(job_id: str, request: Request):
+    _require_local_browser(request)
+    try:
+        PREDICT_STORE.delete_job(job_id)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    return {"deleted": job_id}
 
 
 @app.post("/api/agent/chat")

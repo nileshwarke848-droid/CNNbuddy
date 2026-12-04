@@ -9,6 +9,7 @@ numpy>=1.26.4
 pydantic>=2.9.2
 python-multipart>=0.0.9
 Pillow>=10.0.0
+pillow-heif>=0.16.0  # Reads iPhone .heic photos. Optional in practice: without it CNNbuddy names the missing plugin instead of failing silently.
 cryptography>=42.0.0  # Ed25519 feeds for the P2P gossip reference core (app/p2p.py)
 pypdf>=5.0.0  # Extract searchable text from local PDF knowledge-pack files.
 onnx>=1.16.0  # Checked ONNX inference export.

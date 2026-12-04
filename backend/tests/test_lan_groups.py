@@ -92,6 +92,76 @@ def test_turning_auto_sync_off_cancels_queued_file_exchange(tmp_path, monkeypatc
     assert calls == ["messages"]
 
 
+def test_auto_sync_reports_each_trusted_peer_separately(tmp_path, monkeypatch):
+    from app.lan_files import FILE_STORE
+
+    store = LanGroupStore(str(tmp_path / "multi-peer.json"))
+    created = store.create_group("Two peers")
+    reachable = "http://192.168.1.42:8000"
+    offline = "http://192.168.1.43:8000"
+    configured = store.configure_auto_sync(created["id"], True, [reachable, offline], 300)
+    assert configured["maxPeers"] == 10
+    assert [peer["url"] for peer in configured["peers"]] == [reachable, offline]
+
+    def fake_message_sync(group_id, peer_url):
+        if peer_url == offline:
+            raise ValueError("Could not reach that peer for message sync.")
+        return {"received": 3}
+
+    monkeypatch.setattr(store, "sync_with_peer", fake_message_sync)
+    monkeypatch.setattr(FILE_STORE, "sync_with_peer", lambda groups, gid, url: {"filesSent": 1, "filesReceived": 2})
+    assert store.run_auto_sync_once(now=1000) == 1
+
+    summary = store.list_groups()[0]["autoSync"]
+    by_url = {peer["url"]: peer for peer in summary["peers"]}
+    assert by_url[reachable]["newMessages"] == 3
+    assert by_url[reachable]["filesSent"] == 1
+    assert by_url[reachable]["filesReceived"] == 2
+    assert by_url[reachable]["lastError"] == ""
+    assert by_url[reachable]["lastSuccess"] == summary["lastSuccess"]
+    assert "Could not reach" in by_url[offline]["lastError"]
+    assert by_url[offline]["lastSuccess"] is None
+
+
+def test_unsaving_a_trusted_peer_forgets_its_run_history(tmp_path, monkeypatch):
+    from app.lan_files import FILE_STORE
+
+    store = LanGroupStore(str(tmp_path / "unsaved-peer.json"))
+    created = store.create_group("Forget peer")
+    dropped = "http://192.168.1.42:8000"
+    kept = "http://192.168.1.44:8000"
+    store.configure_auto_sync(created["id"], True, [dropped, kept], 60)
+
+    def offline(group_id, peer_url):
+        raise ValueError("offline")
+
+    monkeypatch.setattr(store, "sync_with_peer", offline)
+    monkeypatch.setattr(FILE_STORE, "sync_with_peer", lambda groups, gid, url: {})
+    assert store.run_auto_sync_once(now=1000) == 0
+    assert store._auto_sync_runtime[(created["id"], dropped)]["lastError"] == "offline"
+
+    updated = store.configure_auto_sync(created["id"], True, [kept], 60)
+    assert [peer["url"] for peer in updated["peers"]] == [kept]
+    assert (created["id"], dropped) not in store._auto_sync_runtime
+
+
+def test_auto_sync_time_budget_leaves_unstarted_peers_due(tmp_path, monkeypatch):
+    from app.lan_files import FILE_STORE
+
+    store = LanGroupStore(str(tmp_path / "budget.json"))
+    created = store.create_group("Budget")
+    first, second = "http://192.168.1.50:8000", "http://192.168.1.51:8000"
+    store.configure_auto_sync(created["id"], True, [first, second], 60)
+    calls = []
+    monkeypatch.setattr(store, "sync_with_peer", lambda gid, url: calls.append(url) or {"received": 1})
+    monkeypatch.setattr(FILE_STORE, "sync_with_peer", lambda groups, gid, url: {})
+
+    assert store.run_auto_sync_once(now=1000, budget_seconds=0) == 1
+    assert calls == [first]
+    assert store.run_auto_sync_once(now=1001, budget_seconds=0) == 1
+    assert calls == [first, second]
+
+
 def test_older_unsigned_invites_still_join_but_cannot_manage_members(tmp_path):
     import base64
     import uuid

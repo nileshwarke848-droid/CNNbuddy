@@ -1,13 +1,14 @@
 {
   "name": "cnnbuddy-frontend",
   "private": true,
-  "version": "1.8.1",
+  "version": "1.10.0",
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 5173",
     "build": "tsc && vite build",
     "preview": "vite preview --host 0.0.0.0 --port 5173",
-    "check:quick-export": "esbuild scripts/quick-export-check.ts --bundle --platform=node --format=cjs --outfile=node_modules/.cache/quick-export-check.cjs --loader:.ts=ts && node node_modules/.cache/quick-export-check.cjs"
+    "check:quick-export": "esbuild scripts/quick-export-check.ts --bundle --platform=node --format=cjs --outfile=node_modules/.cache/quick-export-check.cjs --loader:.ts=ts && node node_modules/.cache/quick-export-check.cjs",
+    "check:file-safety": "esbuild scripts/file-safety-check.ts --bundle --platform=node --format=cjs --outfile=node_modules/.cache/file-safety-check.cjs --loader:.ts=ts && node node_modules/.cache/file-safety-check.cjs"
   },
   "dependencies": {
     "@xyflow/react": "^12.3.0",

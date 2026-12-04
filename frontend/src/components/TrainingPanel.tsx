@@ -7,12 +7,33 @@ interface HealthReport {
   kind: string
   ok: boolean
   summary: string
-  classes?: { name: string; count: number; broken: number }[]
+  classes?: { name: string; count: number; broken?: number }[]
   total?: number
   broken?: number
   sizeRange?: [number | null, number | null] | null
   warnings?: string[]
   tips?: string[]
+  /* spreadsheet datasets only */
+  task?: 'category' | 'number'
+  taskWhy?: string
+  labelColumn?: string
+  featureCount?: number
+  trainRows?: number
+  testRows?: number
+  notes?: string[]
+}
+
+interface TableColumn { name: string; kind: 'number' | 'category' | 'skipped'; reason?: string; width?: number }
+
+interface TableInfo {
+  task?: 'category' | 'number'
+  taskWhy?: string
+  labelColumn?: string
+  labels?: string[]
+  featureCount?: number
+  columns?: TableColumn[]
+  rows?: { train?: number; test?: number; usable?: number }
+  notes?: string[]
 }
 
 interface Props {
@@ -31,14 +52,32 @@ export default function TrainingPanel({ layers, settings, onChange, training, on
   const [checking, setChecking] = useState(false)
   const [health, setHealth] = useState<HealthReport | null>(null)
   const [healthLoading, setHealthLoading] = useState(false)
+  const [tableInfo, setTableInfo] = useState<TableInfo | null>(null)
+  const [tableLoading, setTableLoading] = useState(false)
 
   const set = (k: keyof TrainSettings, v: string | number | boolean) => onChange({ ...settings, [k]: v })
 
   useEffect(() => { setHealth(null) }, [settings.dataset])
 
   const isImageDataset = settings.dataset.startsWith('custom:')
+  const isCsvDataset = settings.dataset.startsWith('csv:')
 
-  const selectDataset = (id: string) => set('dataset', id)
+  /* When a spreadsheet is chosen, ask the backend what it makes of the columns —
+     which are numbers, which are repeated words, which will be ignored and why,
+     and whether the answer column looks like a group or a number. Read-only. */
+  useEffect(() => {
+    if (!isCsvDataset || !backendOnline) { setTableInfo(null); return }
+    let cancelled = false
+    setTableLoading(true)
+    fetch(`/api/datasets/csv/${encodeURIComponent(settings.dataset.slice(4))}/columns`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => { if (!cancelled) setTableInfo(data) })
+      .catch(() => { if (!cancelled) setTableInfo(null) })
+      .finally(() => { if (!cancelled) setTableLoading(false) })
+    return () => { cancelled = true }
+  }, [settings.dataset, isCsvDataset, backendOnline])
+
+  const selectDataset = (id: string) => onChange({ ...settings, dataset: id, labelColumn: undefined, tableTask: 'auto' })
 
   const handleUploaded = async (id: string) => {
     await onDatasetsChanged()
@@ -57,8 +96,11 @@ export default function TrainingPanel({ layers, settings, onChange, training, on
         body: JSON.stringify({ layers, dataset: settings.dataset }),
       })
       const data = await res.json().catch(() => null)
+      const memory = data?.memory
+      const cost = memory ? ` · about ${memory.weights} of weights, ${memory.training} while training${memory.ram ? ` of the ${memory.ram} this PC has` : ''}` : ''
       if (data?.ok) {
-        onNotify(`✅ Model check passed — ${Number(data.params ?? 0).toLocaleString()} params, output ${(data.outputShape ?? []).join('×')}`)
+        onNotify(`✅ Model check passed — ${Number(data.params ?? 0).toLocaleString()} params, output ${(data.outputShape ?? []).join('×')}${cost}`)
+        for (const warning of (memory?.warnings ?? [])) onNotify(`⚠️ ${warning}`)
       } else {
         onNotify(`Model check failed: ${data?.error ?? `backend error ${res.status}`}`)
       }
@@ -108,7 +150,7 @@ export default function TrainingPanel({ layers, settings, onChange, training, on
       <h3>📊 Dataset & Training</h3>
 
       <label>Dataset
-        <select value={settings.dataset} onChange={(e) => set('dataset', e.target.value)}>
+        <select value={settings.dataset} onChange={(e) => selectDataset(e.target.value)}>
           <option value="">Choose a dataset… (nothing selected by default)</option>
           <optgroup label="Optional built-in examples (download when selected)">
             {builtin.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
@@ -155,6 +197,65 @@ export default function TrainingPanel({ layers, settings, onChange, training, on
           {health.tips && health.tips.length > 0 && (
             <ul className="health-tips">{health.tips.map((t) => <li key={t}>💡 {t}</li>)}</ul>
           )}
+          {health.notes && health.notes.length > 0 && (
+            <ul className="health-tips">{health.notes.map((n) => <li key={n}>📄 {n}</li>)}</ul>
+          )}
+        </div>
+      )}
+
+      {isCsvDataset && (
+        <div className="table-picker">
+          <div className="grid2">
+            <label title="Which column holds the answer you want CNNbuddy to predict. Everything else is used as clues.">
+              Answer column
+              <select value={settings.labelColumn ?? ''} onChange={(e) => set('labelColumn', e.target.value)}>
+                <option value="">Last column{tableInfo?.labelColumn ? ` (“${tableInfo.labelColumn}”)` : ''}</option>
+                {(tableInfo?.columns ?? []).map((c) => (
+                  <option key={c.name} value={c.name}>{c.name}</option>
+                ))}
+              </select>
+              <small>What it should predict</small>
+            </label>
+            <label title="A named group is a category like yes/no or a city. A number is a value to estimate, like a price or a number of days.">
+              Kind of answer
+              <select value={settings.tableTask ?? 'auto'} onChange={(e) => set('tableTask', e.target.value)}>
+                <option value="auto">Let CNNbuddy decide{tableInfo?.task ? ` — it says “${tableInfo.task === 'number' ? 'a number' : 'a named group'}”` : ''}</option>
+                <option value="category">A named group (yes/no, city, status…)</option>
+                <option value="number">A number to estimate (price, days, score…)</option>
+              </select>
+              <small>{tableInfo?.taskWhy ?? 'Many different numbers → estimate one; words or a few whole numbers → pick a group'}</small>
+            </label>
+          </div>
+
+          {tableLoading && <p className="hint" style={{ margin: '4px 0' }}>⏳ Reading the spreadsheet…</p>}
+          {tableInfo && (
+            <div className="table-report">
+              <p className="hint" style={{ margin: '0 0 6px' }}>
+                <strong>{tableInfo.featureCount ?? 0}</strong> number(s) per row will be learned from ·
+                {' '}<strong>{tableInfo.rows?.train ?? 0}</strong> rows for training ·
+                {' '}<strong>{tableInfo.rows?.test ?? 0}</strong> held back for an honest score
+                {tableInfo.task === 'number'
+                  ? ` · estimating the number in “${tableInfo.labelColumn}”`
+                  : ` · ${tableInfo.labels?.length ?? 0} possible answers for “${tableInfo.labelColumn}”`}
+              </p>
+              <ul className="table-columns">
+                {(tableInfo.columns ?? []).map((c) => (
+                  <li key={c.name} className={`tcol tcol-${c.kind}`}>
+                    <span className="tcol-icon">{c.kind === 'number' ? '🔢' : c.kind === 'category' ? '🔤' : '🚫'}</span>
+                    <strong>{c.name}</strong>
+                    {c.name === tableInfo.labelColumn && <em> · the answer</em>}
+                    {c.kind === 'category' && <span className="hint" style={{ display: 'inline' }}> → {c.width} yes/no flags</span>}
+                    {c.kind === 'skipped' && <span className="hint" style={{ display: 'inline' }}> — {c.reason}</span>}
+                  </li>
+                ))}
+              </ul>
+              <p className="hint" style={{ margin: '6px 0 0' }}>
+                Picture blocks (Conv2D, pooling, residual) are not used for a spreadsheet — a row has no pixels in it.
+                Your <strong>Dense</strong>, <strong>Dropout</strong>, <strong>BatchNorm</strong> and activation blocks are used, in canvas order.
+                With no Dense block on the canvas, CNNbuddy uses its standard small spreadsheet network and tells you so in the log.
+              </p>
+            </div>
+          )}
         </div>
       )}
 
@@ -165,7 +266,7 @@ export default function TrainingPanel({ layers, settings, onChange, training, on
         </label>
         <label>Batch size
           <input type="number" min={1} max={128} value={settings.batchSize} onChange={(e) => set('batchSize', Math.min(128, Math.max(1, Number(e.target.value) || 1)))} />
-          <small>Images at once (max 128)</small>
+          <small>{isCsvDataset ? 'Rows at once (max 128)' : 'Images at once (max 128)'}</small>
         </label>
         <label>Learning rate
           <input type="number" step="0.0001" min={0} value={settings.learningRate} onChange={(e) => set('learningRate', Number(e.target.value))} />
@@ -196,11 +297,13 @@ export default function TrainingPanel({ layers, settings, onChange, training, on
         </label>
       </div>
 
-      <label className="tp-toggle" title={isImageDataset ? 'Random flips/rotations/brightness on YOUR training images — the single best fix for overfitting small datasets' : 'Only applies to your own image datasets (custom:…)'}>
+      <label className="tp-toggle" title={isImageDataset ? 'Random flips/rotations/brightness on YOUR training images — the single best fix for overfitting small datasets' : 'Only applies to your own image datasets (custom:…) — there is nothing to flip in a spreadsheet'}>
         <input type="checkbox" checked={!!settings.augment} disabled={!isImageDataset} onChange={(e) => set('augment', e.target.checked)} />
         🔄 <strong>Augment my images</strong>{!isImageDataset && <span className="hint" style={{ display: 'inline', marginLeft: 6 }}>custom image datasets only</span>}
       </label>
-      <label className="tp-toggle" title="Keep going from the last saved weights (model.pt) instead of starting from scratch — trains faster and builds on what it already learned">
+      <label className="tp-toggle" title={isCsvDataset
+        ? 'Keep going from this spreadsheet model\'s own saved weights instead of starting from scratch'
+        : 'Keep going from the last saved weights (model.pt) instead of starting from scratch — trains faster and builds on what it already learned'}>
         <input type="checkbox" checked={!!settings.resume} onChange={(e) => set('resume', e.target.checked)} />
         ⏯ <strong>Resume from saved weights</strong>
       </label>

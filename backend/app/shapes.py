@@ -33,6 +33,80 @@ def simulate_shapes(layers, in_channels=1, input_size=28):
             ns = (spatial - size) // stride + 1
             rec.update(inShape=f"{spatial}×{spatial}×{channels}", outShape=f"{ns}×{ns}×{channels}")
             spatial = ns
+        elif t == "gap":
+            if flat is not None:
+                rec.update(inShape=str(flat), outShape=str(flat))   # nothing left to pool
+            else:
+                # Global Average Pooling: every feature map becomes one number, so the
+                # grid collapses to 1×1 and a Dense after it needs only `channels` inputs.
+                rec.update(inShape=f"{spatial}×{spatial}×{channels}", outShape=f"1×1×{channels}")
+                spatial = 1
+        elif t == "seblock":
+            shape = str(flat) if flat is not None else f"{spatial}×{spatial}×{channels}"
+            rec.update(inShape=shape, outShape=shape)
+        elif t == "globalmaxpool":
+            if flat is not None:
+                rec.update(inShape=str(flat), outShape=str(flat))
+            else:
+                rec.update(inShape=f"{spatial}×{spatial}×{channels}", outShape=f"1×1×{channels}")
+                spatial = 1
+        elif t == "pad":
+            size = int(p.get("size", 1))
+            if flat is not None:
+                rec.update(inShape=str(flat), outShape=str(flat))
+            else:
+                ns = spatial + 2 * size
+                rec.update(inShape=f"{spatial}×{spatial}×{channels}", outShape=f"{ns}×{ns}×{channels}")
+                spatial = ns
+        elif t == "upsample":
+            scale = float(p.get("scale", 2))
+            if flat is not None:
+                rec.update(inShape=str(flat), outShape=str(flat))
+            else:
+                ns = int(spatial * scale + 1e-9)
+                rec.update(inShape=f"{spatial}×{spatial}×{channels}", outShape=f"{ns}×{ns}×{channels}")
+                spatial = ns
+        elif t == "convtranspose":
+            f = int(p.get("filters", 32)); k = int(p.get("kernel", 3))
+            stride = int(p.get("stride", 2)); pad = int(p.get("padding", 1))
+            ns = max(1, (spatial - 1) * stride - 2 * pad + k)
+            rec.update(inShape=f"{spatial}×{spatial}×{channels}", outShape=f"{ns}×{ns}×{f}")
+            spatial = ns; channels = f
+        elif t == "pixelshuffle":
+            r = int(p.get("scale", 2))
+            if channels % (r * r) == 0:
+                rec.update(inShape=f"{spatial}×{spatial}×{channels}",
+                           outShape=f"{spatial * r}×{spatial * r}×{channels // (r * r)}")
+                channels = channels // (r * r); spatial = spatial * r
+            else:
+                rec.update(inShape=f"{spatial}×{spatial}×{channels}", outShape="needs a divisible channel count")
+        elif t == "adaptivepool":
+            size = int(p.get("size", 4))
+            if flat is not None:
+                rec.update(inShape=str(flat), outShape=str(flat))
+            else:
+                rec.update(inShape=f"{spatial}×{spatial}×{channels}", outShape=f"{size}×{size}×{channels}")
+                spatial = size
+        elif t == "groupnorm":
+            shape = str(flat) if flat is not None else f"{spatial}×{spatial}×{channels}"
+            rec.update(inShape=shape, outShape=shape)
+        elif t in ("alphadropout", "gaussnoise"):
+            shape = str(flat) if flat is not None else f"{spatial}×{spatial}×{channels}"
+            rec.update(inShape=shape, outShape=shape)
+        elif t == "bottleneck":
+            f = int(p.get("filters", 32)); stride = int(p.get("stride", 1))
+            ns = (spatial - 1) // stride + 1
+            rec.update(inShape=f"{spatial}×{spatial}×{channels}", outShape=f"{ns}×{ns}×{f * 4}")
+            spatial = ns; channels = f * 4
+        elif t == "invertedresidual":
+            f = int(p.get("filters", 32)); stride = int(p.get("stride", 1))
+            ns = (spatial - 1) // stride + 1
+            rec.update(inShape=f"{spatial}×{spatial}×{channels}", outShape=f"{ns}×{ns}×{f}")
+            spatial = ns; channels = f
+        elif t == "spatialattention":
+            # below a Flatten there is no grid left to mask, so report the list
+            shape = str(flat) if flat is not None else f"{spatial}×{spatial}×{channels}"
+            rec.update(inShape=shape, outShape=shape)
         elif t == "resblock":
             f = int(p.get("filters", 32))
             stride = int(p.get("stride", 1))
@@ -78,6 +152,33 @@ def final_linear_size(layers, in_channels=1, input_size=28):
         elif t in ("maxpool", "avgpool"):
             size, stride = int(p.get("size", 2)), int(p.get("stride", 2))
             spatial = (spatial - size) // stride + 1
+        elif t == "gap":
+            spatial = 1
+        elif t == "globalmaxpool":
+            spatial = 1
+        elif t == "pad":
+            spatial += 2 * int(p.get("size", 1))
+        elif t == "upsample":
+            spatial = int(spatial * float(p.get("scale", 2)) + 1e-9)
+        elif t == "convtranspose":
+            stride = int(p.get("stride", 2))
+            spatial = max(1, (spatial - 1) * stride - 2 * int(p.get("padding", 1)) + int(p.get("kernel", 3)))
+            channels = int(p.get("filters", 32))
+        elif t == "pixelshuffle":
+            r = int(p.get("scale", 2))
+            if channels % (r * r) == 0:
+                channels //= r * r
+                spatial *= r
+        elif t == "adaptivepool":
+            spatial = int(p.get("size", 4))
+        elif t == "bottleneck":
+            stride = int(p.get("stride", 1))
+            spatial = (spatial - 1) // stride + 1
+            channels = int(p.get("filters", 32)) * 4
+        elif t == "invertedresidual":
+            stride = int(p.get("stride", 1))
+            spatial = (spatial - 1) // stride + 1
+            channels = int(p.get("filters", 32))
         elif t == "resblock":
             stride = int(p.get("stride", 1))
             spatial = (spatial - 1) // stride + 1

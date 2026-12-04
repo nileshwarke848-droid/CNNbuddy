@@ -5,9 +5,12 @@ interface Props {
   onTool: (tool: Tool) => void
 }
 
+/* Drawers open on a fresh visit: the ones a first model actually needs. */
+const OPEN_BY_DEFAULT = ['essentials', 'see', 'gate', 'size']
+
 export default function ToolPalette({ onTool }: Props) {
   const [query, setQuery] = useState('')
-  const [open, setOpen] = useState<Set<string>>(new Set(['essentials', 'layers', 'activations', 'blocks']))
+  const [open, setOpen] = useState<Set<string>>(new Set(OPEN_BY_DEFAULT))
 
   const q = query.trim().toLowerCase()
   const filtered = useMemo(
@@ -53,6 +56,10 @@ export default function ToolPalette({ onTool }: Props) {
           onChange={(e) => setQuery(e.target.value)}
           aria-label="Search tools"
         />
+        <p className="tool-legend" title="Every block keeps its family colour on the canvas too">
+          Blocks are grouped by <strong>what they do</strong>, and each group has its own colour —
+          the same colour the block wears on the canvas.
+        </p>
       </div>
 
       <div className="tool-scroll">
@@ -60,31 +67,40 @@ export default function ToolPalette({ onTool }: Props) {
           const items = byCat.get(cat.id)!
           const expanded = isSearching || open.has(cat.id)
           return (
-            <div key={cat.id} className="tool-cat">
-              <button className="tool-cat-head" onClick={() => toggle(cat.id)} aria-expanded={expanded}>
+            <div key={cat.id} className="tool-cat" style={{ '--cat-color': cat.color } as React.CSSProperties}>
+              <button
+                className="tool-cat-head"
+                onClick={() => toggle(cat.id)}
+                aria-expanded={expanded}
+                title={cat.blurb}
+              >
                 <span className="tool-cat-chev" data-open={expanded}>›</span>
+                <span className="tool-cat-swatch" aria-hidden="true" />
                 <span className="tool-cat-label">{cat.label}</span>
                 <span className="tool-cat-n">{items.length}</span>
               </button>
               {expanded && (
-                <div className="tool-grid">
-                  {items.map((tool) => {
-                    const soon = tool.kind === 'soon'
-                    return (
-                      <button
-                        key={tool.id}
-                        className={`tool-btn ${soon ? 'tool-soon' : ''}`}
-                        title={soon ? `${tool.desc} — coming soon` : tool.desc}
-                        onClick={() => onTool(tool)}
-                        aria-disabled={soon}
-                      >
-                        <span className="tool-icon" style={{ background: `${tool.color}1A`, color: tool.color }}>{tool.icon}</span>
-                        <span className="tool-label">{tool.label}</span>
-                        {tool.badge && <span className={`tool-badge ${tool.badge.toLowerCase()}`}>{tool.badge}</span>}
-                      </button>
-                    )
-                  })}
-                </div>
+                <>
+                  <p className="tool-cat-blurb">{cat.blurb}</p>
+                  <div className="tool-grid">
+                    {items.map((tool) => {
+                      const soon = tool.kind === 'soon'
+                      return (
+                        <button
+                          key={tool.id}
+                          className={`tool-btn ${soon ? 'tool-soon' : ''}`}
+                          title={soon ? `${tool.desc} — coming soon` : tool.desc}
+                          onClick={() => onTool(tool)}
+                          aria-disabled={soon}
+                        >
+                          <span className="tool-icon" style={{ background: `${tool.color}1A`, color: tool.color }}>{tool.icon}</span>
+                          <span className="tool-label">{tool.label}</span>
+                          {tool.badge && <span className={`tool-badge ${tool.badge.toLowerCase()}`}>{tool.badge}</span>}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </>
               )}
             </div>
           )

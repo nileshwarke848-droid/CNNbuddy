@@ -19,6 +19,20 @@ function chipsFor(l: LayerNode): string[] {
   const p = l.params
   switch (l.type) {
     case 'resblock': return [`${p.filters} filters`, `s${p.stride ?? 1}`, 'skip']
+    case 'gap': return ['global average', '→ 1×1']
+    case 'seblock': return [`÷${p.reduction ?? 8}`, 'channel gate']
+    case 'spatialattention': return [`${p.kernel ?? 7}×${p.kernel ?? 7} mask`, 'where to look']
+    case 'bottleneck': return [`${p.filters ?? 16} → ${(Number(p.filters ?? 16)) * 4}`, `s${p.stride ?? 1}`, 'skip']
+    case 'invertedresidual': return [`${p.filters ?? 32} out`, `×${p.expand ?? 4} wide`, `s${p.stride ?? 1}`]
+    case 'pad': return [`+${p.size ?? 1} border`, String(p.kind ?? 'zero') === 'reflect' ? 'mirrored' : 'zeros']
+    case 'upsample': return [`×${p.scale ?? 2}`, String(p.mode ?? 'bilinear')]
+    case 'convtranspose': return [`${p.filters ?? 32} filters`, `${p.kernel ?? 4}×${p.kernel ?? 4}`, `grow ×${p.stride ?? 2}`]
+    case 'pixelshuffle': return [`×${p.scale ?? 2} bigger`, 'channels → pixels']
+    case 'globalmaxpool': return ['strongest value', '→ 1×1']
+    case 'adaptivepool': return [`→ ${p.size ?? 4}×${p.size ?? 4}`, String(p.kind ?? 'avg') === 'max' ? 'strongest' : 'average']
+    case 'groupnorm': return [`${p.groups ?? 4} groups`]
+    case 'alphadropout': return [`drop ${p.rate ?? 0.2}`, 'pairs with SELU']
+    case 'gaussnoise': return [`fuzz ${p.std ?? 0.05}`, 'training only']
     case 'conv2d': return [`${p.filters} filters`, `${p.kernel}×${p.kernel}`, `s${p.stride}`, `pad ${p.padding}`, Number(p.groups ?? 1) > 1 ? `groups ${p.groups}` : ''].filter(Boolean)
     case 'activation': return [String(p.kind).replace('_', ' ').toUpperCase()]
     case 'maxpool': case 'avgpool': return [`${p.size}×${p.size}`, `stride ${p.stride}`]

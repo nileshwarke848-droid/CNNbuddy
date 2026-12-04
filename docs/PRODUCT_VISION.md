@@ -1,6 +1,6 @@
 # CNNbuddy's next direction — vision and staged plan
 
-This page records the product direction discussed on 2026-11-30. It is a **proposal and roadmap**, not a claim that these features already exist. The current app's real features and limits remain in [What CNNbuddy can do](./WHAT_IT_CAN_DO.md) and [What's missing](./WHATS_MISSING.md).
+This page records the product direction first discussed on 2026-11-30; the pricing section and the stage table below were added on 2026-12-02. It is a **proposal and roadmap**, not a claim that these features already exist. The current app's real features and limits remain in [What CNNbuddy can do](./WHAT_IT_CAN_DO.md) and [What's missing](./WHATS_MISSING.md).
 
 ## The vision, in plain English
 
@@ -104,6 +104,58 @@ Stages are ordered to reduce risk. They are goals, not promises or fixed dates. 
 - Only then investigate internet-wide contributions. Use tasks that tolerate computers joining and leaving, and design explicit consent, identity, security, and review before accepting data or model results.
 - Treat 10,000-member capacity or frontier-model competition as research goals that need evidence—not product promises.
 
+## Why someone would pay (added 2026-12-02)
+
+A teaching tool is worth sharing freely; people pay when software does a job they would otherwise pay a person or a cloud service for. The gap CNNbuddy had was that it could **train** a model but not **use** one: the journey ended at "you trained it… now what?", and export produced Python code a beginner cannot run.
+
+**Closed first:** 🔎 **Use my model** — batch prediction on the user's own pictures, producing a CSV spreadsheet (best guess, confidence, next two guesses, needs-review flag) and an optional copy of the pictures sorted into one folder per label. It runs locally, copies rather than moves, refuses to guess when the canvas and saved weights disagree, and shows an error instead of invented results if the engine is offline. See [What CNNbuddy can do](./WHAT_IT_CAN_DO.md).
+
+**Closed second:** 📊 **real spreadsheet models** — the CSV path used to be a dead end (the canvas was ignored, the weights were not saved, 🔎 Use my model refused CSV). It now reads word columns as well as numbers, lets the user pick the answer column and whether the answer is a **category** or a **number**, builds the network from the canvas blocks that make sense for a row of numbers (listing the picture-only ones it skipped, with the reason), **saves** the trained weights next to a recipe of their exact shape, and labels a new CSV afterwards — columns matched by name, review flags on rows with gaps or never-seen words, and an "outside the range it learned from" flag for number answers. Still missing: code export for spreadsheet models, `.xlsx` reading, and the printable report.
+
+**The sellable claim** is therefore: *"point it at your own files and get answers, on your own computer, without uploading anything."* Privacy plus batch work plus no coding is the combination worth money; any one of them alone is not.
+
+### What people would pay for next, in order of who has a budget
+
+1. ~~**Real table/spreadsheet models**~~ — **built** (2026-12-02, in code; still needs a real PyTorch run on the owner's machine). Predicts a category *or* a number from CSV columns, uses the canvas, saves the weights with their exact recipe, and labels a new spreadsheet through 🔎 Use my model. What is still open on this line: code export for spreadsheet models, `.xlsx` input, and the printable one-page report below.
+2. **A one-page report** — accuracy, what it confused with what, and examples it got wrong, printable. People pay for artifacts they can hand to a boss, client, or examiner.
+3. **Saved recipes / repeat runs** — the same model and settings on a new folder every week. Repeat use justifies charging more than once.
+4. **Text sorting** — label support messages, reviews, or tickets by topic.
+5. **Classroom and team packs** — a teacher machine handing a task to student machines over the existing LAN features and collecting results. Schools have budgets.
+6. **Human support** — setup help and "why is my model bad" reviews. No new engineering, real money.
+
+### The gate that must be cleared before charging anyone
+
+- An installer **proven on a real Windows PC** (the build script has never produced and run a real `.exe`).
+- **Code signing** (a publisher certificate, roughly $100–400/year) so SmartScreen does not frighten people.
+- **Automatic updates**, plus a repair path that never touches user projects (designed in this document, not built).
+- **Licence clarity.** The repository is MIT, so anyone may repackage and sell it. Keep the core open and charge for signing, updates, convenience and support, or move paid parts to a separate licence — but decide deliberately, and protect the *name*, which MIT does not.
+- **Feature gating keys**, if anything is locked, with the honest understanding that local checks can be defeated; gating serves honest customers, not fortress-building.
+- **Payments and tax** — a provider account (a merchant-of-record service such as Paddle or Lemon Squeezy handles sales tax for a solo seller; Stripe does not), plus the owner's own banking and tax setup. None of this is code, and no code change creates revenue.
+- **A live website** with a download and a buy button. The `website/` draft is not deployed; deploying needs accounts and explicit authorization.
+
+### Pricing shapes worth considering (options, not forecasts)
+
+- **Free:** everything the app does today, generously — it is the marketing.
+- **Pro, one-time ($29–79):** batch prediction, table models, reports, automatic updates. One-time is easier to sell than a subscription when there are no server costs.
+- **Subscription ($5–15/month):** only if servers are run or new value ships continuously.
+- **School/site licence ($99–499/year):** often the easiest real money in this space.
+- **Setup/support:** fixed-price onboarding or hourly.
+
+### Delivery order agreed on 2026-12-02
+
+| Stage | Work | Who |
+|---|---|---|
+| 0 | Build and run the Windows installer on a real PC; report what breaks | Owner (needs a real machine) |
+| 1 | 🔎 Use my model — batch prediction, spreadsheet export, sorted copies, review pile | **Done in code; still needs a real PyTorch run** |
+| 2a | Real table models from CSV (categories and numbers), saved weights, spreadsheet labelling in 🔎 Use my model | **Done in code; still needs a real PyTorch run** |
+| 2b | Global Average Pooling + SE channel attention, TIFF/GIF/HEIC picture input | **Done in code; still needs a real PyTorch run** |
+| 2c | One-page printable report, spreadsheet code export | Next |
+| 2.0 | The CNNbuddy 2.0 roadmap (smart block library, canvas, inspector, assistant, validation, comparison) — audited item by item in [ROADMAP_2_AUDIT.md](./ROADMAP_2_AUDIT.md) | Audited; ordered list of work at the end of that page |
+| 3 | Licence keys, pricing page, signing certificate, automatic updates | Owner + agent |
+| 4 | Text sorting, classroom packs | Later |
+
+Cheapest validation before building further: ask 5–10 people who actually have one of these jobs what they would pay and what they use now. Ten honest answers beat a month of guessing. **No revenue is promised or implied by anything in this document.**
+
 ## What success should look like
 
 - A first-time user can pick the right starting area without knowing AI jargon.
@@ -121,4 +173,4 @@ The safe approach is to warn the user, avoid running a release that fails verifi
 
 ## Current status reminder
 
-Today CNNbuddy has a local visual picture-model builder and trainer, an agent feature that can use existing AI models, experimental local-network features, a browser-based app, and an optional Windows desktop shell. New projects now start with an empty canvas and no dataset selected; starter CNN presets and built-in sample datasets remain optional user choices. Users must confirm they have permission and authorize each local file import; imported copies are stored in CNNbuddy's local app data, and image or CSV examples are read by batches during training (CSV feature scaling is calculated from the training split first). Training now bounds CPU threads (1–4), batch size (128 maximum), epochs (100 maximum), and estimated model size (5 million parameters maximum); these are workload limits, not a guarantee against overheating or hardware failure. The app also has a two-workspace chooser and an LLM & Agents page that separates the existing My Agent feature from future from-the-beginning training. It does **not** yet provide general table/text/audio model-building workflows, a polished all-in-one desktop installation, an internet-wide 10,000-computer training group, or a way to train a frontier LLM from scratch. Check [What's missing](./WHATS_MISSING.md) for the project's current verification notes.
+Today CNNbuddy has a local visual picture-model builder and trainer, **batch prediction that puts a trained model to work on the user's own pictures**, an agent feature that can use existing AI models, experimental local-network features, a browser-based app, and an optional Windows desktop shell. New projects now start with an empty canvas and no dataset selected; starter CNN presets and built-in sample datasets remain optional user choices. Users must confirm they have permission and authorize each local file import; imported copies are stored in CNNbuddy's local app data, and image or CSV examples are read by batches during training (CSV scaling factors and word lists are calculated from the training split first, so the held-back check stays honest). Training now bounds CPU threads (1–4), batch size (128 maximum), epochs (100 maximum), and estimated model size (5 million parameters maximum); these are workload limits, not a guarantee against overheating or hardware failure. The app also has a two-workspace chooser and an LLM & Agents page that separates the existing My Agent feature from future from-the-beginning training. It now trains **spreadsheet models** (a category or a number from CSV columns, built from the canvas blocks that apply and saved with their exact recipe) and labels new spreadsheets with them. It does **not** yet provide text/audio model-building workflows, spreadsheet code export, a one-page printable report, a proven or signed all-in-one desktop installation, automatic updates, any payment or licensing mechanism, an internet-wide 10,000-computer training group, or a way to train a frontier LLM from scratch. Check [What's missing](./WHATS_MISSING.md) for the project's current verification notes.

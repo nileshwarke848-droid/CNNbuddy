@@ -51,7 +51,9 @@ export default function GradCamPanel({ layers, dataset, backendOnline }: Props) 
     }
   }
 
-  const hasConv = layers.some((l) => l.type === 'conv2d' || l.type === 'resblock')
+  // Anything that owns filters looking at a grid of pixels will do for Grad-CAM.
+  const CONV_LIKE = ['conv2d', 'resblock', 'bottleneck', 'invertedresidual', 'convtranspose']
+  const hasConv = layers.some((l) => CONV_LIKE.includes(l.type))
 
   return (
     <div className="panel gradcam">

@@ -1,4 +1,15 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { fileRisk, fileRiskWarning } from '../lib/fileSafety'
+
+interface AutoSyncPeerStatus {
+  url: string
+  lastAttempt?: number
+  lastSuccess?: number
+  lastError?: string
+  newMessages?: number
+  filesSent?: number
+  filesReceived?: number
+}
 
 interface Group {
   id: string
@@ -10,7 +21,15 @@ interface Group {
   ownerSupported: boolean
   generation: number
   retentionSeconds: number
-  autoSync: { enabled: boolean; peerUrls: string[]; intervalSeconds: number; lastSuccess?: number; lastError?: string }
+  autoSync: {
+    enabled: boolean
+    peerUrls: string[]
+    intervalSeconds: number
+    maxPeers?: number
+    lastSuccess?: number
+    lastError?: string
+    peers?: AutoSyncPeerStatus[]
+  }
   members: string[]
   revokedPeers: string[]
 }
@@ -43,6 +62,50 @@ function formatBytes(bytes: number) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
+function formatWhen(seconds?: number) {
+  return seconds ? new Date(seconds * 1000).toLocaleString() : 'not yet'
+}
+
+// Unread counts and the alert preference live only in this browser profile on this computer.
+const SEEN_KEY = 'cnnbuddy.lan.seenCounts.v1'
+const ALERTS_KEY = 'cnnbuddy.lan.desktopAlerts.v1'
+const FALLBACK_MAX_PEERS = 10
+const REFRESH_MS = 60_000
+
+function readSeenCounts(): Record<string, number> {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(SEEN_KEY) || '{}') as Record<string, unknown>
+    const clean: Record<string, number> = {}
+    for (const [key, value] of Object.entries(parsed || {})) {
+      if (typeof value === 'number' && Number.isFinite(value) && value >= 0) clean[key] = Math.floor(value)
+    }
+    return clean
+  } catch { return {} }
+}
+
+function writeSeenCounts(value: Record<string, number>) {
+  try { window.localStorage.setItem(SEEN_KEY, JSON.stringify(value)) } catch { /* private browsing: counts simply reset */ }
+}
+
+function readAlertsEnabled(): boolean {
+  try { return window.localStorage.getItem(ALERTS_KEY) === '1' } catch { return false }
+}
+
+function writeAlertsEnabled(value: boolean) {
+  try { window.localStorage.setItem(ALERTS_KEY, value ? '1' : '0') } catch { /* ignore */ }
+}
+
+/** Desktop alerts are a convenience: they only fire when CNNbuddy is in the background. */
+function notifyNewMessages(names: string[]) {
+  try {
+    if (!readAlertsEnabled()) return
+    if (typeof document === 'undefined' || !document.hidden) return
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return
+    const title = names.length === 1 ? `New messages in ${names[0]}` : `New messages in ${names.length} CNNbuddy groups`
+    new Notification(title, { body: 'Open CNNbuddy to read them and sync with the other computers.', tag: 'cnnbuddy-lan-groups' })
+  } catch { /* never break the screen over a notification */ }
+}
+
 export default function LanGroups() {
   const [enabled, setEnabled] = useState<boolean | null>(null)
   const [statusUnavailable, setStatusUnavailable] = useState(false)
@@ -61,6 +124,13 @@ export default function LanGroups() {
   const [busy, setBusy] = useState(false)
   const [autoSyncEnabled, setAutoSyncEnabled] = useState(false)
   const [autoSyncInterval, setAutoSyncInterval] = useState(300)
+  const [savedPeers, setSavedPeers] = useState<string[]>([])
+  const [newPeer, setNewPeer] = useState('')
+  const [search, setSearch] = useState('')
+  const [unread, setUnread] = useState<Record<string, number>>({})
+  const [alertsOn, setAlertsOn] = useState(false)
+  const [alertsBlocked, setAlertsBlocked] = useState(false)
+  const activeIdRef = useRef('')
 
   const request = async (url: string, init?: RequestInit) => {
     const response = await fetch(url, init)
@@ -74,6 +144,30 @@ export default function LanGroups() {
     const next: Group[] = data.groups || []
     setGroups(next)
     setActiveId((current) => next.some((group) => group.id === current) ? current : next[0]?.id || '')
+
+    // Unread = messages this computer has not looked at yet. A group you are viewing
+    // while CNNbuddy is visible counts as read, so the badge clears itself.
+    const seen = readSeenCounts()
+    const nextUnread: Record<string, number> = {}
+    const arrived: string[] = []
+    const visible = typeof document === 'undefined' ? true : !document.hidden
+    const openGroupId = activeIdRef.current
+    for (const group of next) {
+      const stored = seen[group.id]
+      const firstSight = typeof stored !== 'number'
+      const previous = firstSight ? group.messageCount : stored
+      const delta = group.messageCount - previous
+      const reading = group.id === openGroupId && visible
+      if (delta > 0 && !reading) {
+        nextUnread[group.id] = Math.min(delta, 999)
+        if (!firstSight) arrived.push(group.name)
+      } else {
+        seen[group.id] = group.messageCount
+      }
+    }
+    writeSeenCounts(seen)
+    setUnread(nextUnread)
+    if (arrived.length) notifyNewMessages(arrived)
   }, [])
 
   const refreshMessages = useCallback(async (id: string) => {
@@ -105,9 +199,34 @@ export default function LanGroups() {
       refreshGroups().catch((error) => setNotice(error.message))
     }
     refresh()
-    const timer = window.setInterval(refresh, 60_000)
+    const timer = window.setInterval(refresh, REFRESH_MS)
     return () => window.clearInterval(timer)
   }, [enabled, activeId, refreshMessages, refreshFiles, refreshGroups])
+
+  useEffect(() => { activeIdRef.current = activeId }, [activeId])
+
+  useEffect(() => {
+    const supported = typeof Notification !== 'undefined'
+    setAlertsOn(readAlertsEnabled() && supported && Notification.permission === 'granted')
+    setAlertsBlocked(supported && Notification.permission === 'denied')
+  }, [])
+
+  const activeGroup = groups.find((group) => group.id === activeId)
+  const activeGroupId = activeGroup?.id
+
+  // Switching to another group loads that group's saved settings into the form.
+  // Deliberately keyed on the group id only, so the minute-by-minute refresh
+  // never overwrites an address you are still typing.
+  useEffect(() => {
+    const peers = activeGroup?.autoSync?.peerUrls || []
+    setPeerUrl(peers[0] || '')
+    setSavedPeers(peers.slice())
+    setNewPeer('')
+    setSearch('')
+    setAutoSyncEnabled(Boolean(activeGroup?.autoSync?.enabled))
+    setAutoSyncInterval(activeGroup?.autoSync?.intervalSeconds || 300)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeGroupId])
 
   const run = async (action: () => Promise<void>) => {
     setBusy(true)
@@ -185,6 +304,8 @@ export default function LanGroups() {
 
   const shareFile = (file: File | undefined) => {
     if (!file || !activeId) return
+    const warning = fileRiskWarning(file.name)
+    if (warning && !window.confirm(`“${file.name}” — ${warning}\n\nEveryone in this group can receive and open it. CNNbuddy does not scan files for viruses or malware, so only share files from people you trust. Share it anyway?`)) return
     void run(async () => {
       const form = new FormData()
       form.append('file', file)
@@ -192,7 +313,7 @@ export default function LanGroups() {
       await refreshMessages(activeId)
       await refreshFiles(activeId)
       await refreshGroups()
-      setNotice(`Added “${data.file.name}” to this computer and signed its file receipt into the group feed. Press Sync messages, then Sync shared files on other computers.`)
+      setNotice(`Added “${data.file.name}” to this computer and signed its file receipt into the group feed. Press Sync messages, then Sync shared files on other computers.${warning ? ` Remember: ${warning}` : ''}`)
     })
   }
 
@@ -210,7 +331,7 @@ export default function LanGroups() {
     const data = await request('/api/lan-groups/discover', { method: 'POST' })
     const peers: NearbyPeer[] = data.peers || []
     setNearbyPeers(peers)
-    setNotice(peers.length ? `Found ${peers.length} CNNbuddy computer${peers.length === 1 ? '' : 's'} on this network.` : 'No other computers answered. Check that LAN groups are on and CNNbuddy is running on the same network.')
+    setNotice(peers.length ? `Found ${peers.length} CNNbuddy computer${peers.length === 1 ? '' : 's'} on this network. Choose one to sync now, or save it as a trusted address for automatic sync.` : 'No other computers answered. Check that LAN groups are on and CNNbuddy is running on the same network.')
   })
 
   const sync = () => run(async () => {
@@ -223,27 +344,95 @@ export default function LanGroups() {
     setNotice(`Sync complete: ${result.received} new message${result.received === 1 ? '' : 's'} received.`)
   })
 
-  const activeGroup = groups.find((group) => group.id === activeId)
+  const maxPeers = activeGroup?.autoSync?.maxPeers || FALLBACK_MAX_PEERS
+  const peerStatuses = activeGroup?.autoSync?.peers || []
+  const settingsChanged = (activeGroup?.autoSync?.peerUrls || []).join('\n') !== savedPeers.join('\n')
+    || Boolean(activeGroup?.autoSync?.enabled) !== autoSyncEnabled
+    || (activeGroup?.autoSync?.intervalSeconds || 300) !== autoSyncInterval
 
-  useEffect(() => {
-    setPeerUrl(activeGroup?.autoSync?.peerUrls?.[0] || '')
-    setAutoSyncEnabled(Boolean(activeGroup?.autoSync?.enabled))
-    setAutoSyncInterval(activeGroup?.autoSync?.intervalSeconds || 300)
-  }, [activeGroup?.id, activeGroup?.autoSync?.enabled, activeGroup?.autoSync?.intervalSeconds])
+  const addSavedPeer = (raw: string) => {
+    const value = raw.trim()
+    if (!value) return
+    if (!/^https?:\/\//i.test(value)) {
+      setNotice('Enter a full address, such as http://192.168.1.42:8000 or https://peer.example.com')
+      return
+    }
+    if (savedPeers.some((item) => item.toLowerCase() === value.toLowerCase())) {
+      setNotice('That address is already in your trusted list.')
+      return
+    }
+    if (savedPeers.length >= maxPeers) {
+      setNotice(`CNNbuddy saves at most ${maxPeers} trusted addresses for automatic sync. Remove one first.`)
+      return
+    }
+    setSavedPeers([...savedPeers, value])
+    setNewPeer('')
+    setNotice(`Added ${value} to the list. Press “Save automatic sync” to store it on this computer.`)
+  }
+
+  const removeSavedPeer = (value: string) => {
+    setSavedPeers(savedPeers.filter((item) => item !== value))
+    setNotice('Removed from the list. Press “Save automatic sync” to store that change.')
+  }
 
   const saveAutoSync = () => run(async () => {
     if (!activeId) return
-    const existingPeers = activeGroup?.autoSync?.peerUrls || []
-    const peers = peerUrl.trim() ? [peerUrl.trim()] : (autoSyncEnabled ? existingPeers : [])
+    const peers = savedPeers.map((item) => item.trim()).filter(Boolean)
+    if (autoSyncEnabled && peers.length === 0) {
+      setNotice('Add at least one trusted peer address before turning automatic sync on.')
+      return
+    }
     const result = await request(`/api/lan-groups/${activeId}/auto-sync`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ enabled: autoSyncEnabled, peerUrls: peers, intervalSeconds: autoSyncInterval }),
     })
+    setSavedPeers(result.peerUrls || [])
     await refreshGroups()
     setNotice(result.enabled
-      ? `Automatic sync is on for ${result.peerUrls.length} trusted peer${result.peerUrls.length === 1 ? '' : 's'}. This computer must stay running and connected.`
-      : 'Automatic sync is off. Manual sync is still available.')
+      ? `Automatic sync is on for ${result.peerUrls.length} trusted peer${result.peerUrls.length === 1 ? '' : 's'}, about every ${intervalLabel(autoSyncInterval)}. This computer must stay running and connected.`
+      : 'Automatic sync is off. Your trusted addresses are still saved, and manual sync still works.')
   })
+
+  const markRead = () => {
+    const group = groups.find((item) => item.id === activeId)
+    if (!group) return
+    const seen = readSeenCounts()
+    seen[group.id] = group.messageCount
+    writeSeenCounts(seen)
+    setUnread((current) => {
+      if (!current[group.id]) return current
+      const next = { ...current }
+      delete next[group.id]
+      return next
+    })
+  }
+
+  const toggleAlerts = async () => {
+    if (alertsOn) {
+      setAlertsOn(false)
+      writeAlertsEnabled(false)
+      setNotice('Desktop alerts are off. Unread counts still appear next to each group.')
+      return
+    }
+    if (typeof Notification === 'undefined') {
+      setNotice('This browser does not offer desktop alerts. Unread counts still appear next to each group.')
+      return
+    }
+    try {
+      const permission = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission()
+      if (permission === 'granted') {
+        setAlertsOn(true)
+        writeAlertsEnabled(true)
+        setNotice('Desktop alerts are on. They appear only while CNNbuddy is in the background.')
+      } else {
+        setAlertsBlocked(permission === 'denied')
+        setNotice('Alerts were not allowed, so they stay off. Unread counts still appear next to each group.')
+      }
+    } catch {
+      setAlertsBlocked(true)
+      setNotice('Alerts could not be turned on here. Unread counts still appear next to each group.')
+    }
+  }
 
   const copyCode = async () => {
     try {
@@ -251,6 +440,15 @@ export default function LanGroups() {
       setNotice('Invite code copied. Send it privately to people you trust.')
     } catch { setNotice('Select and copy the invite code below. Keep it private; it lets someone join this group.') }
   }
+
+  const query = search.trim().toLowerCase()
+  const visibleMessages = useMemo(() => {
+    if (!query) return messages
+    return messages.filter((message) => {
+      const who = message.mine ? 'you' : `computer ${message.author.slice(0, 8)}`
+      return (message.text || '').toLowerCase().includes(query) || who.includes(query)
+    })
+  }, [messages, query])
 
   return (
     <div className="view-scroll">
@@ -307,15 +505,32 @@ export default function LanGroups() {
                 <h2>Your groups</h2>
                 {groups.length === 0 ? <p className="hint">No groups yet. Create one or join with an invite code.</p> : groups.map((group) => (
                   <button key={group.id} className={`lan-group-choice ${activeId === group.id ? 'active' : ''}`} onClick={() => setActiveId(group.id)}>
-                    <strong>{group.name}</strong><span>{group.messageCount} message{group.messageCount === 1 ? '' : 's'}</span>
+                    <strong>{group.name}</strong>
+                    <span>{group.messageCount} message{group.messageCount === 1 ? '' : 's'}</span>
+                    {unread[group.id] ? <em className="lan-unread-pill">{unread[group.id] > 99 ? '99+' : unread[group.id]} new</em> : null}
                   </button>
                 ))}
+                <p className="hint lan-alert-hint">Unread counts are kept on this computer only, and clear themselves when you open the group while CNNbuddy is visible.</p>
               </section>
             </div>
 
             <section className="panel lan-chat">
-              <h2>{activeGroup?.name || 'Choose a group'}</h2>
+              <div className="lan-chat-head">
+                <h2>{activeGroup?.name || 'Choose a group'}</h2>
+                {activeId && <button className="home-cta" onClick={toggleAlerts}>{alertsOn ? 'Turn off desktop alerts' : 'Turn on desktop alerts'}</button>}
+              </div>
+              {activeId && <small className="lan-alert-note">
+                {alertsBlocked
+                  ? 'This browser blocked desktop alerts. Unread counts still appear next to each group.'
+                  : alertsOn
+                    ? 'Desktop alerts are on: they appear when a group receives messages while CNNbuddy is in the background.'
+                    : 'Optional: get a system alert when a group receives messages while CNNbuddy is in the background.'}
+              </small>}
               {activeId ? <>
+                {activeId && unread[activeId] ? <div className="lan-unread-banner">
+                  <span>{unread[activeId]} unread message{unread[activeId] === 1 ? '' : 's'} in this group.</span>
+                  <button className="home-cta" onClick={markRead}>Mark as read</button>
+                </div> : null}
                 {activeGroup?.isOwner && <div className="lan-sync-box lan-member-tools">
                   <h3>Group access</h3>
                   <p className="hint">Only computers whose message has synced to this group owner appear below. A computer that joined but has not posted and synced may not be listed.</p>
@@ -324,7 +539,7 @@ export default function LanGroups() {
                   {activeGroup.members.filter((member) => member !== activeGroup.peerId).map((member) => (
                     <div className="lan-member-row" key={member}>
                       <span>Computer {member.slice(0, 12)}…</span>
-                      <button className="home-cta" disabled={busy} onClick={() => removeMember(member)}>Remove</button>
+                      <button className="home-cta danger" disabled={busy} onClick={() => removeMember(member)}>Remove</button>
                     </div>
                   ))}
                   {activeGroup.members.length <= 1 && <small>No other known message-author computers to remove yet.</small>}
@@ -345,43 +560,87 @@ export default function LanGroups() {
                     <option value={86400}>Temporary — hide after 24 hours on this PC</option>
                   </select>
                   <small>Temporary mode removes message text and related local file chunks older than 24 hours from this PC’s active CNNbuddy data, using periodic cleanup while the backend is running and cleanup again at startup. Peers keep copies they already received. Signed hash checkpoints stay so newer messages remain verifiable. Rewriting app data cannot promise forensic erasure from SSD snapshots or backups.</small>
+
+                  <h3>Sync with one computer now</h3>
                   <label htmlFor="lan-peer">Other computer’s private LAN IP or Internet HTTPS address</label>
                   <div className="lan-form-row">
                     <input id="lan-peer" value={peerUrl} onChange={(event) => setPeerUrl(event.target.value)} placeholder="http://192.168.1.42:8000 or https://peer.example.com" />
-                    <button className="home-cta" disabled={busy || !peerUrl.trim()} onClick={sync}>{busy ? 'Working…' : 'Sync'}</button>
+                    <button className="home-cta" disabled={busy || !peerUrl.trim()} onClick={sync}>{busy ? 'Working…' : 'Sync messages'}</button>
                   </div>
                   <small>Find computers on your local network with the button below, or enter a private LAN address / publicly reachable HTTPS peer address. Both computers must be online and reachable; sync messages first so both know the signed file receipts.</small>
                   <button className="home-cta" disabled={busy || !peerUrl.trim()} onClick={syncFiles}>{busy ? 'Working…' : 'Sync shared files'}</button>
+                  <button className="home-cta lan-find" disabled={busy} onClick={discover}>{busy ? 'Looking…' : 'Find nearby CNNbuddy computers'}</button>
+                  {nearbyPeers.map((peer) => <div className="lan-peer-choice" key={peer.peerId}>
+                    <button className="lan-peer-pick" onClick={() => { setPeerUrl(peer.peerUrl); setNotice(`Selected computer ${peer.peerId.slice(0, 8)}. Sync messages to exchange them.`) }}>
+                      <strong>CNNbuddy computer {peer.peerId.slice(0, 8)}</strong><span>{peer.address}</span>
+                    </button>
+                    <button className="home-cta" disabled={busy || savedPeers.length >= maxPeers} onClick={() => addSavedPeer(peer.peerUrl)}>Save as trusted</button>
+                  </div>)}
+
+                  <button className="home-cta" disabled={busy || !peerUrl.trim() || savedPeers.length >= maxPeers} onClick={() => addSavedPeer(peerUrl)}>Add this address to the trusted list</button>
+
                   <div className="lan-auto-sync">
-                    <label><input type="checkbox" checked={autoSyncEnabled} disabled={busy} onChange={(event) => setAutoSyncEnabled(event.target.checked)} /> Turn on automatic background sync to this trusted peer</label>
+                    <h3>Automatic background sync</h3>
+                    <label htmlFor="lan-auto-peers">Trusted addresses on this computer (up to {maxPeers})</label>
+                    {savedPeers.length === 0
+                      ? <small className="lan-empty">No trusted address saved yet. Add one below, press “Add this address to the trusted list” after typing it above, or use “Save as trusted” on a computer you found.</small>
+                      : <div className="lan-peer-list">
+                          {savedPeers.map((url) => {
+                            const status = peerStatuses.find((peer) => peer.url === url)
+                            return <div className="lan-saved-peer" key={url}>
+                              <span className="lan-saved-url">{url}</span>
+                              <span className="lan-saved-actions">
+                                <button className="home-cta" disabled={busy} onClick={() => { setPeerUrl(url); setNotice(`Manual sync will now use ${url}.`) }}>Use for manual sync</button>
+                                <button className="home-cta danger" disabled={busy} onClick={() => removeSavedPeer(url)}>Remove</button>
+                              </span>
+                              {status?.lastError
+                                ? <small className="lan-peer-error">Last issue: {status.lastError}</small>
+                                : <small className="lan-peer-ok">Last success: {formatWhen(status?.lastSuccess)}{status?.lastSuccess ? ` · ${status.newMessages || 0} new message(s), ${status.filesSent || 0} file(s) sent, ${status.filesReceived || 0} received` : ''}</small>}
+                            </div>
+                          })}
+                        </div>}
+                    <div className="lan-form-row">
+                      <input id="lan-auto-peers" value={newPeer} onChange={(event) => setNewPeer(event.target.value)} placeholder="http://192.168.1.42:8000 or https://peer.example.com" />
+                      <button className="home-cta" disabled={busy || !newPeer.trim() || savedPeers.length >= maxPeers} onClick={() => addSavedPeer(newPeer)}>Add peer</button>
+                    </div>
+                    <label className="lan-check"><input type="checkbox" checked={autoSyncEnabled} disabled={busy} onChange={(event) => setAutoSyncEnabled(event.target.checked)} /> Turn on automatic background sync to these trusted peers</label>
                     <label htmlFor="lan-auto-interval">Check about every</label>
                     <select id="lan-auto-interval" value={autoSyncInterval} disabled={busy} onChange={(event) => setAutoSyncInterval(Number(event.target.value))}>
                       <option value={60}>1 minute</option><option value={300}>5 minutes</option><option value={900}>15 minutes</option><option value={3600}>1 hour</option><option value={86400}>24 hours</option>
                     </select>
-                    <button className="home-cta" disabled={busy || (autoSyncEnabled && !peerUrl.trim() && !(activeGroup?.autoSync?.peerUrls?.length))} onClick={saveAutoSync}>Save automatic sync</button>
-                    <small>Only the address above (or an already saved address) is contacted. This setting does not discover peers or open an incoming Internet port; a public HTTPS peer you explicitly enter can still be contacted if reachable. It syncs messages and files while CNNbuddy is running; missed checks retry later. Last success: {activeGroup?.autoSync?.lastSuccess ? new Date(activeGroup.autoSync.lastSuccess * 1000).toLocaleString() : 'not yet'}. {activeGroup?.autoSync?.lastError ? `Last issue: ${activeGroup.autoSync.lastError}` : ''} In the desktop app, enable “Keep running in tray after closing the window” in the tray menu to keep it working with the window closed; choose Quit to stop background activity.</small>
+                    <button className="home-cta primary" disabled={busy || (autoSyncEnabled && savedPeers.length === 0)} onClick={saveAutoSync}>Save automatic sync</button>
+                    {settingsChanged && <small className="lan-unsaved">Not saved yet — press “Save automatic sync” to store these changes on this computer.</small>}
+                    <small>Only the addresses in this list are contacted. This setting never discovers peers, never accepts new ones, and does not open an incoming Internet port; a public HTTPS address you explicitly save can still be contacted if it is reachable. Sync runs while CNNbuddy is running, messages first and then files, and a missed check retries later. Each address reports its own result above, so one offline computer does not hide the others. Group-level last success: {formatWhen(activeGroup?.autoSync?.lastSuccess)}. {activeGroup?.autoSync?.lastError ? `Last issue: ${activeGroup.autoSync.lastError}` : ''} Turning automatic sync off keeps your saved addresses. In the desktop app, enable “Keep running in tray after closing the window” in the tray menu to keep it working with the window closed; choose Quit to stop background activity.</small>
                   </div>
-                  <button className="home-cta lan-find" disabled={busy} onClick={discover}>{busy ? 'Looking…' : 'Find nearby CNNbuddy computers'}</button>
-                  {nearbyPeers.map((peer) => <button key={peer.peerId} className="lan-peer-choice" onClick={() => { setPeerUrl(peer.peerUrl); setNotice(`Selected computer ${peer.peerId.slice(0, 8)}. Sync to exchange messages.`) }}>
-                    <strong>CNNbuddy computer {peer.peerId.slice(0, 8)}</strong><span>{peer.address}</span>
-                  </button>)}
                 </div>
                 <section className="lan-sync-box">
                   <h3>Files shared in this group</h3>
-                  <p className="hint">Files are split into 1 MiB chunks, encrypted on this PC and while sent, and checked against the signed SHA-256 receipt. Each file is limited to 128 MiB and each group to 100 files / 512 MiB total. At a sustained 20 Mbps, 128 MiB takes about 55 seconds in ideal conditions; actual transfers can take longer, and this LAN-only version does not combine bandwidth across multiple computers. Share only files you have permission to distribute; LAN peers who know the invite can receive them.</p>
-                  <label className="home-cta" style={{ display: 'inline-block', cursor: 'pointer' }}>
+                  <p className="hint">Files are split into 1 MiB chunks, encrypted on this PC and while sent, and checked against the signed SHA-256 receipt. Each file is limited to 128 MiB and each group to 100 files / 512 MiB total. At a sustained 20 Mbps, 128 MiB takes about 55 seconds in ideal conditions; actual transfers can take longer, and this LAN-only version does not combine bandwidth across multiple computers. Share only files you have permission to distribute; LAN peers who know the invite can receive them. CNNbuddy does not scan files for viruses, so files that can run programs are labelled — decide before opening one.</p>
+                  <label className="home-cta lan-file-picker" style={{ display: 'inline-block', cursor: 'pointer' }}>
                     Choose a file to share
                     <input type="file" hidden disabled={busy} onChange={(event) => { shareFile(event.target.files?.[0]); event.currentTarget.value = '' }} />
                   </label>
-                  {sharedFiles.length === 0 ? <p className="hint">No file receipts in this group yet.</p> : sharedFiles.map((file) => (
-                    <div className="lan-member-row" key={file.fileId}>
-                      <span>📎 {file.name} · {formatBytes(file.size)} · {file.complete ? 'verified on this PC' : 'not downloaded here'}</span>
+                  {sharedFiles.length === 0 ? <p className="hint">No file receipts in this group yet.</p> : sharedFiles.map((file) => {
+                    const risk = fileRisk(file.name)
+                    return <div className="lan-member-row" key={file.fileId}>
+                      <span>📎 {file.name} · {formatBytes(file.size)} · {file.complete ? 'verified on this PC' : 'not downloaded here'}
+                        {risk.label ? <em className={`lan-risk ${risk.level}`}>{risk.label}</em> : null}
+                      </span>
                       {file.complete && <a className="home-cta" href={`/api/lan-files/${activeId}/${file.fileId}`} download={file.name}>Download</a>}
                     </div>
-                  ))}
+                  })}
                 </section>
+                <div className="lan-search">
+                  <input aria-label="Search messages in this group" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search these messages…" />
+                  {query ? <button className="home-cta" onClick={() => setSearch('')}>Clear</button> : null}
+                  <small>{query
+                    ? `${visibleMessages.length} of ${messages.length} message${messages.length === 1 ? '' : 's'} stored on this computer match “${search.trim()}”.`
+                    : `Searches the ${messages.length} message${messages.length === 1 ? '' : 's'} stored on this computer. Messages already redacted by 24-hour mode have no text left to find.`}</small>
+                </div>
                 <div className="lan-messages" aria-live="polite">
-                  {messages.length === 0 ? <p className="hint">No messages yet. Send one, then sync with another computer.</p> : messages.map((message) => (
+                  {messages.length === 0 ? <p className="hint">No messages yet. Send one, then sync with another computer.</p>
+                    : visibleMessages.length === 0 ? <p className="hint">No stored message matches that search.</p>
+                    : visibleMessages.map((message) => (
                     <div key={`${message.author}-${message.seq}`} className={`lan-message ${message.mine ? 'mine' : ''}`}>
                       <small>{message.mine ? 'You' : `Computer ${message.author.slice(0, 8)}`} · {new Date(message.timestamp * 1000).toLocaleString()}</small>
                       <p>{message.text}</p>
@@ -401,4 +660,11 @@ export default function LanGroups() {
       </div>
     </div>
   )
+}
+
+function intervalLabel(seconds: number) {
+  if (seconds < 60) return `${seconds} seconds`
+  if (seconds < 3600) return `${Math.round(seconds / 60)} minute${seconds === 60 ? '' : 's'}`
+  if (seconds < 86400) return `${Math.round(seconds / 3600)} hour${seconds === 3600 ? '' : 's'}`
+  return '24 hours'
 }

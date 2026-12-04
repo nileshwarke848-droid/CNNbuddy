@@ -7,8 +7,68 @@ export interface Verdict {
   lines: string[]
 }
 
+/** Verdict for a run that estimates a NUMBER (spreadsheet column), where
+ *  "accuracy" is meaningless and the honest measure is the average mistake in
+ *  the column's own units. */
+function numberVerdict(history: TrainPoint[]): Verdict | null {
+  const first = history[0]
+  const last = history[history.length - 1]
+  const err = (h: TrainPoint) => h.valLoss ?? h.error ?? h.loss
+  const firstErr = err(first)
+  const lastErr = err(last)
+  const trainErr = last.error ?? last.loss
+  const drop = firstErr > 0 ? (firstErr - lastErr) / firstErr : 0
+  const gap = lastErr > 0 ? (lastErr - trainErr) / lastErr : 0
+
+  if (!(lastErr >= 0)) {
+    return { level: 'warn', title: 'No error was reported.', lines: ['The run finished without a usable score — check the log above.'] }
+  }
+  if (drop < 0.05) {
+    return {
+      level: 'bad',
+      title: 'It is barely learning the numbers.',
+      lines: [
+        `The average mistake on held-back rows only fell ${(drop * 100).toFixed(0)}% across ${history.length} epoch(s), to ${lastErr.toFixed(4)}.`,
+        'Check the spreadsheet first: 🩺 Check this dataset tells you which columns were used and which were ignored.',
+        'Then try more epochs, a larger learning rate (0.001 → 0.01), or a wider Dense block.',
+      ],
+    }
+  }
+  if (gap > 0.35) {
+    return {
+      level: 'warn',
+      title: 'It is memorizing rows rather than learning the pattern.',
+      lines: [
+        `Average mistake on training rows ${trainErr.toFixed(4)} but ${lastErr.toFixed(4)} on rows it had not seen — a ${(gap * 100).toFixed(0)}% gap.`,
+        'Add Dropout, use a smaller Dense block, or add more rows. Fewer epochs also helps.',
+      ],
+    }
+  }
+  if (drop > 0.5) {
+    return {
+      level: 'great',
+      title: `It is learning — average mistake down to ${lastErr.toFixed(4)}.`,
+      lines: [
+        `Down ${(drop * 100).toFixed(0)}% from the first epoch, and training/held-back errors are close.`,
+        'Judge the number against your column\'s own spread: if a typical answer is 100 and the mistake is 40, it is weak; if the mistake is 3, it is useful.',
+        'Now open 🔎 Use my model to label a new spreadsheet with it.',
+      ],
+    }
+  }
+  return {
+    level: 'ok',
+    title: `Learning, slowly — average mistake ${lastErr.toFixed(4)}.`,
+    lines: [
+      `Down ${(drop * 100).toFixed(0)}% from ${firstErr.toFixed(4)} in the first epoch.`,
+      'More epochs (5 → 20) or a wider Dense block usually squeezes more out of a spreadsheet.',
+      'Compare the mistake with the spread of your answers before trusting it.',
+    ],
+  }
+}
+
 export function trainingVerdict(history: TrainPoint[]): Verdict | null {
   if (history.length < 2) return null
+  if (history[history.length - 1].metric === 'mae') return numberVerdict(history)
   // valAccuracy is optional in the type (older logged runs may lack it) — default to training accuracy.
   const val = (h: TrainPoint) => h.valAccuracy ?? h.accuracy
   const first = history[0]

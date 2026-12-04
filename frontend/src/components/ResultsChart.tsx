@@ -5,10 +5,13 @@ import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, Responsi
 interface Props {
   data: TrainPoint[]
   logs: string[]
+  /** 'mae' for runs that estimate a number instead of picking a category. */
+  metric?: 'accuracy' | 'mae'
 }
 
-export default function ResultsChart({ data, logs }: Props) {
+export default function ResultsChart({ data, logs, metric = 'accuracy' }: Props) {
   const verdict = trainingVerdict(data)
+  const estimating = metric === 'mae' || data[data.length - 1]?.metric === 'mae'
   return (
     <div className="panel results">
       <h3>📈 Live Results</h3>
@@ -34,9 +37,18 @@ export default function ResultsChart({ data, logs }: Props) {
                 }}
               />
               <Legend />
-              <Line type="monotone" dataKey="loss" stroke="#C4632E" strokeWidth={2} name="Loss" dot={false} />
-              <Line type="monotone" dataKey="accuracy" stroke="#2E7D4F" strokeWidth={2} name="Accuracy" dot={false} />
-              <Line type="monotone" dataKey="valAccuracy" stroke="#6F5FD0" strokeWidth={2} strokeDasharray="5 4" name="Val Accuracy" dot={false} />
+              <Line type="monotone" dataKey="loss" stroke="#C4632E" strokeWidth={2} name={estimating ? 'Training loss' : 'Loss'} dot={false} />
+              {estimating ? (
+                <>
+                  <Line type="monotone" dataKey="error" stroke="#2E7D4F" strokeWidth={2} name="Avg error (training rows)" dot={false} />
+                  <Line type="monotone" dataKey="valLoss" stroke="#6F5FD0" strokeWidth={2} strokeDasharray="5 4" name="Avg error (held-back rows)" dot={false} />
+                </>
+              ) : (
+                <>
+                  <Line type="monotone" dataKey="accuracy" stroke="#2E7D4F" strokeWidth={2} name="Accuracy" dot={false} />
+                  <Line type="monotone" dataKey="valAccuracy" stroke="#6F5FD0" strokeWidth={2} strokeDasharray="5 4" name="Val Accuracy" dot={false} />
+                </>
+              )}
             </LineChart>
           </ResponsiveContainer>
         </div>
