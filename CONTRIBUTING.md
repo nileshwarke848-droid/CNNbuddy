@@ -14,6 +14,7 @@ Short version: **be honest, test what you touch, and never merge code you can't 
    ```
 4. **Keep the offline path working.** Demo mode (no backend) must always render the UI. `FALLBACK_*` in `frontend/src/lib/content.ts` mirrors the backend's content — edit both in the same commit.
 5. **Branch discipline.** Work on your branch; open a PR; merge with a real description. `main` is protected by review, not luck.
+6. **Argue feature decisions, don't assert them.** `python3 scripts/advisors.py` runs a scripted panel of six advisors over a proposed feature and prints a verdict where every line is labelled **measured** (a number computed from this repo at run time), **cited** (a file and line, with the exact words that line must still contain) or **reasoned** (an argument, which may be wrong). It is not an AI and does not pretend to be. Before proposing a big feature, run the panel on it; if a citation drifts, `--check-citations` fails and `backend/tests/test_advisors.py` fails CI with it.
 
 ## Style notes
 

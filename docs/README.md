@@ -14,20 +14,21 @@
 **What is left to build:**
 
 6. **[ROADMAP_2_AUDIT.md](./ROADMAP_2_AUDIT.md)** — the CNNbuddy 2.0 roadmap checked item by item against the code: what is already built, what simply has not been written yet, and what should **not** be built (with the reason and the file that proves it). Read this before planning any new feature.
+7. **[ADVISORY_TEXT_AND_LEXICONS.md](./ADVISORY_TEXT_AND_LEXICONS.md)** — “should CNNbuddy learn language?” asked of a scripted panel of six advisors: LLM-style layers and bundled lexicons are **not** approved, a character-level “sort my text” model is, and three real language bugs (Devanagari tokenising, ASCII-only names, English-only stopwords) should be fixed either way.
 
 **How it works underneath:**
 
-7. **[ARCHITECTURE.md](./ARCHITECTURE.md)** — the map: what the frontend (the page), backend (the kitchen), and the files on disk do.
-8. **[GROUPS_AT_SCALE.md](./GROUPS_AT_SCALE.md)** — the honest math and machinery for groups as large as a billion (spoiler: possible only as broadcast-style groups; here's the proof and the design).
-9. **[P2P_GOSSIP_MESSAGES.md](./P2P_GOSSIP_MESSAGES.md)** — the "every stable computer around you, messages load when you come online" design — Secure Scuttlebutt-class architecture, with the two walls (NAT, moderation) stated plainly.
-10. **[LAN_GROUP_SECURITY.md](./LAN_GROUP_SECURITY.md)** — local message encryption, temporary retention, resumable files, and the requirements/limits for direct HTTPS peer sync.
+8. **[ARCHITECTURE.md](./ARCHITECTURE.md)** — the map: what the frontend (the page), backend (the kitchen), and the files on disk do.
+9. **[GROUPS_AT_SCALE.md](./GROUPS_AT_SCALE.md)** — the honest math and machinery for groups as large as a billion (spoiler: possible only as broadcast-style groups; here's the proof and the design).
+10. **[P2P_GOSSIP_MESSAGES.md](./P2P_GOSSIP_MESSAGES.md)** — the "every stable computer around you, messages load when you come online" design — Secure Scuttlebutt-class architecture, with the two walls (NAT, moderation) stated plainly.
+11. **[LAN_GROUP_SECURITY.md](./LAN_GROUP_SECURITY.md)** — local message encryption, temporary retention, resumable files, and the requirements/limits for direct HTTPS peer sync.
 
 **Inside the code:**
 
-11. **[../backend/README.md](../backend/README.md)** — the Python side vs. what lives where, file by file.
-12. **[../frontend/README.md](../frontend/README.md)** — the React side file by file.
-13. **[../desktop/README.md](../desktop/README.md)** — the standalone Windows installer build and the older developer launcher.
-14. **[../website/README.md](../website/README.md)** — deploy the public site on Vercel and submit it for Google indexing.
-15. **[../CONTRIBUTING.md](../CONTRIBUTING.md)** — how to work on this repo (tests, checks, branches, honesty rule).
+12. **[../backend/README.md](../backend/README.md)** — the Python side vs. what lives where, file by file.
+13. **[../frontend/README.md](../frontend/README.md)** — the React side file by file.
+14. **[../desktop/README.md](../desktop/README.md)** — the standalone Windows installer build and the older developer launcher.
+15. **[../website/README.md](../website/README.md)** — deploy the public site on Vercel and submit it for Google indexing.
+16. **[../CONTRIBUTING.md](../CONTRIBUTING.md)** — how to work on this repo (tests, checks, branches, honesty rule).
 
 Everything in this repo is free (MIT license) and runs offline on your machine.
