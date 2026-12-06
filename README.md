@@ -147,7 +147,7 @@ npm run dev                     # OR: dev mode with hot reload on :5173 (proxies
 - [ ] Phase 2 next: encrypted-at-rest storage for local messages and My Agent knowledge-pack text, group model/training sharing; native desktop packaging (Tauri) if Electron's weight becomes a problem; verified desktop-game bridge
 - [ ] Phase 3: More layers, templates, model hub
 
-There is no separate `PLAN.md` — the plan lives in three places: [docs/PRODUCT_VISION.md](docs/PRODUCT_VISION.md) (what to build next and why anyone would pay for it, with the agreed stage table — stage 2c, the printable one-page report and spreadsheet code export, is next), [docs/ROADMAP_2_AUDIT.md](docs/ROADMAP_2_AUDIT.md) (the CNNbuddy 2.0 wishlist checked item by item against this code), and [docs/WHATS_MISSING.md](docs/WHATS_MISSING.md) (what has never been claimed).
+The original plan is [PLAN.md](./PLAN.md) at the top of this folder — the v1 planning document from 2026-11-28, which says at its own top that parts of it are now outdated; read it for history, not for what is true today. For today's truth: [docs/PRODUCT_VISION.md](docs/PRODUCT_VISION.md) (what to build next and why anyone would pay for it, with the agreed stage table — stage 2c, the printable one-page report and spreadsheet code export, is next), [docs/ROADMAP_2_AUDIT.md](docs/ROADMAP_2_AUDIT.md) (the CNNbuddy 2.0 wishlist checked item by item against this code), and [docs/WHATS_MISSING.md](docs/WHATS_MISSING.md) (what has never been claimed).
 
 ## License
 MIT
