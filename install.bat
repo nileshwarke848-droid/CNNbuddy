@@ -23,7 +23,10 @@ echo [ok] Python and Node found
 
 echo.
 echo [1/4] Creating the engine (one-time, CPU-only PyTorch ~200 MB)...
-python -m venv backend\.venv || goto :error
+REM --clear: if an earlier attempt left a half-made .venv behind, rebuild it
+REM instead of failing. The .venv folder is the installer's own scratch space;
+REM it never holds user data, so clearing it is always safe.
+python -m venv --clear backend\.venv || goto :error
 backend\.venv\Scripts\python.exe -m pip install --upgrade pip --quiet
 backend\.venv\Scripts\pip.exe install --quiet --index-url https://download.pytorch.org/whl/cpu "torch>=2.4.1" "torchvision>=0.19.1" || goto :error
 backend\.venv\Scripts\pip.exe install --quiet -r backend\requirements.txt || goto :error
@@ -87,5 +90,14 @@ exit /b 1
 :error
 echo.
 echo [ERROR] Something failed above. Re-running install.bat is safe (it never deletes your data).
+echo.
+echo If the failure above mentions "[WinError 5] Access is denied", Windows or your
+echo antivirus blocked CNNbuddy from creating its own folder. In that case:
+echo   1. Close this window and restart the PC (clears stuck file locks).
+echo   2. In this folder open backend\ and delete the half-made .venv folder if it
+echo      is there (in Explorer: View - Show - tick "Hidden items" to see it).
+echo   3. Right-click install.bat and choose "Run as administrator".
+echo   4. Still blocked? Temporarily pause your antivirus real-time protection,
+echo      run install.bat again, then turn the protection back on.
 pause
 exit /b 1
