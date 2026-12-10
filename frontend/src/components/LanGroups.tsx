@@ -61,6 +61,26 @@ interface CapabilityCaps {
   compute: boolean
   label: boolean
 }
+interface DatasetHealth {
+  pin?: { ok?: boolean; reason?: string }
+  files?: number
+  consent?: { consented?: number; missing?: string[] }
+  chunks?: { incomplete?: string[] }
+  flags?: { open?: number }
+  labels?: { tasks?: number; voted?: number }
+  warnings?: string[]
+  tips?: string[]
+  health?: Array<{ kind: string; name?: string; ok?: boolean; summary?: string }>
+}
+interface DatasetScore {
+  username?: string; peerId: string
+  files: number; consents: number; tasks: number; votes: number
+  score: number; flags: number; banned?: boolean
+}
+interface DatasetFlag {
+  fileId: string; open: number
+  flags: Array<{ by: string; reason: string; at?: number }>
+}
 interface Announcement {
   peerId: string
   username: string
@@ -151,6 +171,13 @@ export default function LanGroups() {
   const [capsForm, setCapsForm] = useState<CapabilityCaps>({ gpu: false, compute: false, label: false })
   const [capsDetail, setCapsDetail] = useState('')
   const [announcements, setAnnouncements] = useState<Announcement[]>([])
+  const [dataset, setDataset] = useState<DatasetHealth | null>(null)
+  const [scores, setScores] = useState<DatasetScore[]>([])
+  const [datasetFlags, setDatasetFlags] = useState<DatasetFlag[]>([])
+  const [contributeLicense, setContributeLicense] = useState('MIT')
+  const [contributePurpose, setContributePurpose] = useState('training')
+  const [flagTarget, setFlagTarget] = useState('')
+  const [flagReason, setFlagReason] = useState('')
   const [unread, setUnread] = useState<Record<string, number>>({})
   const [alertsOn, setAlertsOn] = useState(false)
   const [alertsBlocked, setAlertsBlocked] = useState(false)
@@ -223,6 +250,14 @@ export default function LanGroups() {
     setAnnouncements(data.capabilities || [])
   }, [])
 
+  const refreshDataset = useCallback(async (id: string) => {
+    if (!id) { setDataset(null); return }
+    const data = await request(`/api/lan-groups/${id}/dataset`)
+    setDataset(data.dataset || null)
+    setScores(data.scores || [])
+    setDatasetFlags(data.flags || [])
+  }, [])
+
   useEffect(() => {
     request('/api/lan-groups/status')
       .then(async (data) => {
@@ -242,6 +277,7 @@ export default function LanGroups() {
       refreshFiles(activeId).catch((error) => setNotice(error.message))
       refreshBlocked(activeId).catch(() => setBlocked([]))
       refreshCapabilities(activeId).catch(() => setAnnouncements([]))
+      refreshDataset(activeId).catch(() => setDataset(null))
       refreshGroups().catch((error) => setNotice(error.message))
     }
     refresh()
@@ -545,6 +581,52 @@ export default function LanGroups() {
     setNotice('Announced to this group. Every member sees it once the feed syncs.')
   })
 
+  const shareContribution = (file: File | undefined) => {
+    if (!file || !activeId) return
+    void run(async () => {
+      const form = new FormData()
+      form.append('file', file)
+      form.append('license', contributeLicense)
+      form.append('purpose', contributePurpose)
+      await request(`/api/lan-groups/${activeId}/dataset/contribute`, { method: 'POST', body: form })
+      await refreshDataset(activeId)
+      setNotice(`“${file.name}” contributed with ${contributeLicense} consent (${contributePurpose}). The signed consent travels with the file receipt; sync messages so every computer counts it the same way.`)
+    })
+  }
+
+  const verifyDataset = () => run(async () => {
+    await refreshDataset(activeId)
+    setNotice('Re-hashed every byte of the manifest against the signed receipts on this computer.')
+  })
+
+  const writeDatasetCopies = () => run(async () => {
+    const data = await request(`/api/lan-groups/${activeId}/dataset/materialize`, { method: 'POST' })
+    setNotice(`Wrote ${data.materialized?.files ?? 0} hash-verified local copy file(s). CSVs also land in the app's csv folder so the dataset tooling reads them.`)
+  })
+
+  const raiseDispute = () => run(async () => {
+    await request(`/api/lan-groups/${activeId}/dataset/flag`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fileId: flagTarget.trim(), reason: flagReason.trim() }),
+    })
+    setFlagReason('')
+    await refreshDataset(activeId)
+    setNotice('Dispute raised. It stays open until a moderator dismisses it; the feed is never rewritten.')
+  })
+
+  const resolveDispute = (action: 'dismiss' | 'uphold') => run(async () => {
+    const confirmText = action === 'dismiss'
+      ? 'Dismiss this dispute? The signed dismissal clears earlier flags on this file; any flag raised later reopens it.'
+      : 'Record uphold? Uphold keeps the dispute open — it never clears flags.'
+    if (!window.confirm(confirmText)) return
+    await request(`/api/lan-groups/${activeId}/dataset/resolve`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fileId: flagTarget.trim(), action }),
+    })
+    await refreshDataset(activeId)
+    setNotice(action === 'dismiss' ? 'Dismissed — the signed dismiss record is in the feed.' : 'Uphold recorded; the dispute stays open.')
+  })
+
   const flagLabels: Record<keyof CapabilityCaps, string> = {
     gpu: 'I have a GPU',
     compute: 'I need compute',
@@ -796,6 +878,63 @@ export default function LanGroups() {
                       {file.complete && <a className="home-cta" href={`/api/lan-files/${activeId}/${file.fileId}`} download={file.name}>Download</a>}
                     </div>
                   })}
+                </section>
+                <section className="lan-sync-box">
+                  <h3>Group dataset (collective data)</h3>
+                  <p className="hint">A file joins the dataset only with a signed consent naming its license (MIT, Apache-2.0, CC…) and its purpose. The pin below re-hashes every byte against the signed receipts each time this panel loads; it changes only when the group adds files. Disputes are signed and append-only — moderators dismiss or uphold them, nothing is ever deleted.</p>
+                  <div className="lan-member-row">
+                    <label className="home-cta lan-file-picker" style={{ display: 'inline-block', cursor: 'pointer' }}>
+                      Choose a file to contribute
+                      <input type="file" hidden disabled={busy} onChange={(event) => { shareContribution(event.target.files?.[0]); event.currentTarget.value = '' }} />
+                    </label>
+                    <select aria-label="License" value={contributeLicense} onChange={(event) => setContributeLicense(event.target.value)}>
+                      {['MIT', 'Apache-2.0', 'cc0-1.0', 'cc-by-4.0', 'cc-by-sa-4.0', 'group-internal'].map((value) => <option key={value} value={value}>{value}</option>)}
+                    </select>
+                    <select aria-label="Purpose" value={contributePurpose} onChange={(event) => setContributePurpose(event.target.value)}>
+                      <option value="training">training</option>
+                      <option value="any-purpose">any-purpose</option>
+                    </select>
+                  </div>
+                  {dataset ? (
+                    <>
+                      <div className="lan-member-row">
+                        <span>{dataset.pin?.ok ? '✅' : '⛔'} dataset pin {dataset.pin?.ok ? 'verified' : 'refused'} · {dataset.files ?? 0} file(s) · consent {dataset.consent?.consented ?? 0} · labels {dataset.labels?.tasks ?? 0} task(s)</span>
+                        <button className="home-cta" disabled={busy} onClick={verifyDataset}>Verify now</button>
+                        <button className="home-cta" disabled={busy} onClick={writeDatasetCopies}>Write local copies</button>
+                      </div>
+                      {!dataset.pin?.ok && <p className="hint">{dataset.pin?.reason || 'No verified manifest on this computer yet.'}</p>}
+                      {(dataset.consent?.missing?.length ?? 0) > 0 && <p className="lan-risk warn">No consent for: {dataset.consent?.missing?.join(', ')}</p>}
+                      {(dataset.chunks?.incomplete?.length ?? 0) > 0 && <p className="lan-risk warn">Chunks missing here: {dataset.chunks?.incomplete?.join(', ')} — run “Sync shared files”.</p>}
+                      {(dataset.warnings || []).map((warning) => <p className="hint" key={warning}>⚠ {warning}</p>)}
+                      <div className="lan-member-row">
+                        <input aria-label="Dispute target file" list="lan-dataset-files" value={flagTarget} onChange={(event) => setFlagTarget(event.target.value)} placeholder="fileId to dispute" style={{ minWidth: '18rem' }} />
+                        <datalist id="lan-dataset-files">{sharedFiles.map((file) => <option key={file.fileId} value={file.fileId}>{file.name}</option>)}</datalist>
+                        <input aria-label="Dispute reason" value={flagReason} onChange={(event) => setFlagReason(event.target.value)} placeholder="Why is it wrong?" maxLength={120} />
+                        <button className="home-cta" disabled={busy || !flagTarget.trim() || !flagReason.trim()} onClick={raiseDispute}>Raise dispute</button>
+                        <button className="home-cta" disabled={busy || !flagTarget.trim()} onClick={() => resolveDispute('dismiss')}>Moderator: dismiss</button>
+                        <button className="home-cta" disabled={busy || !flagTarget.trim()} onClick={() => resolveDispute('uphold')}>Moderator: uphold</button>
+                      </div>
+                      {datasetFlags.map((flag) => (
+                        <div className="lan-member-row" key={flag.fileId}>
+                          <span>🚩 {flag.open} open dispute(s) on {flag.fileId.slice(0, 12)}… — {flag.flags.map((item) => item.reason).join(' · ')}</span>
+                        </div>
+                      ))}
+                      {scores.length > 0 && (
+                        <table className="lan-scores">
+                          <thead><tr><th>Member</th><th>Files</th><th>Consents</th><th>Labels</th><th>Votes</th><th>Score</th></tr></thead>
+                          <tbody>{scores.map((row) => (
+                            <tr key={row.peerId}>
+                              <td>{row.username || row.peerId.slice(0, 8)}{row.banned ? ' (banned)' : ''}</td>
+                              <td>{row.files}</td><td>{row.consents}</td><td>{row.tasks}</td><td>{row.votes}</td><td>{row.score}</td>
+                            </tr>
+                          ))}</tbody>
+                        </table>
+                      )}
+                      {(dataset.health || []).map((entry, index) => (
+                        <p className="hint" key={`${entry.kind}-${index}`}>{entry.kind} {entry.name || ''}: {entry.summary || (entry.ok ? 'ok' : 'needs attention')}</p>
+                      ))}
+                    </>
+                  ) : <p className="hint">The dataset panel loads with this group — pin, scores, and disputes appear here.</p>}
                 </section>
                 <div className="lan-search">
                   <input aria-label="Search messages in this group" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search these messages…" />

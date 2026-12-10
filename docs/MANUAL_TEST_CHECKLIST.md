@@ -209,6 +209,16 @@ Each of these trains, exports and predicts, but none has ever been run.
     ~2.4 s,3 rounds, ~799 syncs, ~650 KB on loopback when this was written) and record the real
     numbers next to it. Nothing gets called "at scale" until rungs 1–3 have real paragraphs.
 
+39. **Two machines, one dataset** (the Wave 3 rung): with `CNNBUDDY_LAN_GROUPS=1` on both,
+    contribute a CSV from computer A choosing a license and purpose, sync messages, and on computer B
+    open the Group dataset panel — the pin must verify against the same bytes, consent must count the
+    file, and the scores table must show both members identically. Raise a dispute from A with a
+    reason; on B (a moderator) it must appear only in the dataset panel, never in chat, and a dismiss
+    must clear it on both computers while a later flag reopens it. Press **Write local copies** on B
+    and confirm the written file's SHA-256 matches A's receipt and that the CSV appears in the app's
+    csv folder as `csv:group-…`. Record what each step felt like, including any step that needed the
+    same key material twice (that is a real finding, not a nuisance).
+
 ---
 
 ### What is deliberately *not* on this list

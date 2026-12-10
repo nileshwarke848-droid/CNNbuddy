@@ -141,6 +141,16 @@ class LanReportRequest(BaseModel):
     reason: str = ""
 
 
+class LanDatasetFlagRequest(BaseModel):
+    fileId: str
+    reason: str
+
+
+class LanDatasetResolveRequest(BaseModel):
+    fileId: str
+    action: str
+
+
 class LanCapabilityRequest(BaseModel):
     gpu: bool = False
     compute: bool = False
@@ -1343,6 +1353,89 @@ def lan_group_files_exchange(
         return LAN_FILES.receive_exchange(LAN_GROUPS, group_id, req.envelope, auth_time, auth_nonce, source)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/lan-groups/{group_id}/dataset/contribute")
+def lan_group_contribute(
+    group_id: str,
+    request: Request,
+    file: UploadFile = File(...),
+    license: str = Form(...),
+    purpose: str = Form(...),
+):
+    """Share a file into the group together with its signed consent —
+    the only way a file ever enters the dataset manifest."""
+    _require_lan_groups(request, local_ui=True)
+    from app.group_data import contribute
+    try:
+        return {"contribution": contribute(
+            LAN_GROUPS, LAN_FILES, group_id,
+            file.filename or "shared-file", file.file, license, purpose)}
+    except ValueError as exc:
+        message = str(exc)
+        if "moderator" in message:
+            raise HTTPException(403, message) from exc
+        raise HTTPException(400, message) from exc
+
+
+@app.get("/api/lan-groups/{group_id}/dataset")
+def lan_group_dataset(group_id: str, request: Request):
+    """Everything the dataset panel shows in one honest call: the pin
+    (re-verified on every fetch), member scores, label coverage, and the
+    dispute queue for moderators only."""
+    _require_lan_groups(request, local_ui=True)
+    from app import group_data
+    try:
+        health = group_data.group_dataset_health(LAN_GROUPS, LAN_FILES, group_id)
+        scores = group_data.contribution_scores(LAN_GROUPS, group_id)
+        try:
+            open_flags = group_data.flags(LAN_GROUPS, group_id)
+        except ValueError:
+            open_flags = []          # not a moderator: queue is mod-only
+        return {"dataset": health, "scores": scores, "flags": open_flags}
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@app.post("/api/lan-groups/{group_id}/dataset/flag")
+def lan_group_dataset_flag(group_id: str, req: LanDatasetFlagRequest, request: Request):
+    _require_lan_groups(request, local_ui=True)
+    from app.group_data import raise_flag
+    try:
+        return {"flag": raise_flag(LAN_GROUPS, group_id, req.fileId, req.reason)}
+    except ValueError as exc:
+        message = str(exc)
+        if "not shared" in message:
+            raise HTTPException(404, message) from exc
+        raise HTTPException(400, message) from exc
+
+
+@app.post("/api/lan-groups/{group_id}/dataset/resolve")
+def lan_group_dataset_resolve(group_id: str, req: LanDatasetResolveRequest, request: Request):
+    _require_lan_groups(request, local_ui=True)
+    from app.group_data import resolve_flag
+    try:
+        return {"resolved": resolve_flag(LAN_GROUPS, group_id, req.fileId, req.action)}
+    except ValueError as exc:
+        message = str(exc)
+        if "moderator" in message:
+            raise HTTPException(403, message) from exc
+        raise HTTPException(400, message) from exc
+
+
+@app.post("/api/lan-groups/{group_id}/dataset/materialize")
+def lan_group_dataset_materialize(group_id: str, request: Request):
+    """Write hash-verified local copies of the manifest (CSVs also land
+    in the app's csv root so the existing dataset tooling reads them)."""
+    _require_lan_groups(request, local_ui=True)
+    from app.group_data import materialize
+    try:
+        return {"materialized": materialize(LAN_GROUPS, LAN_FILES, group_id)}
+    except ValueError as exc:
+        message = str(exc)
+        if "does not exist" in message:
+            raise HTTPException(404, message) from exc
+        raise HTTPException(400, message) from exc
 
 
 @app.post("/api/lan-groups/{group_id}/sync")

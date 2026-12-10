@@ -75,7 +75,7 @@ walls in rungs — each rung proven before the next is promised.
 | 0 | Close-outs (2c remainder + honesty fixes) | — | **built 2026-12-08 — all five items in code + docs (real-machine passes = checklist 29/30/31)** |
 | 1 | Identity & username-only chats | — | **built 2026-12-08 — all seven items in code + docs (414 backend tests; open manual gates = checklist 34/35)** |
 | 2 | Groups at scale (reference → live) | Wave 1 | **built 2026-12-10 — all four items in code + docs (434 tests; ladder simulation recorded); open manual gates = checklist 34/35/36/37/38** |
-| 3 | Collective data | Wave 1 | planned |
+| 3 | Collective data | Wave 1 | **built 2026-12-10 — all four items in code + docs (460 tests; dataset route smoke 17/17); open manual gate = checklist 39 (earlier waves keep 34/35/36–38)** |
 | 4 | Compute-sharing ladder (4 rungs) | Waves 2–3 | planned |
 | 5 | Product & packaging | Waves 1–4 | planned |
 
@@ -207,7 +207,13 @@ Build order (each item unit-tested in-sandbox; the honesty ladder closes the wav
 
 ## Wave 3 — collective data (the fuel)
 
-Build order (each item unit-tested in-sandbox; docs close the wave):
+**All four items built 2026-12-10** (460 backend tests; dataset route smoke 17/17;
+open manual gate = checklist 39). Build order as executed:
+
+1. ✅ consent receipts + pin, 2. ✅ labelling, 3. ✅ quality (flags/scores/materialise/health),
+4. ✅ frontend panel + docs.
+
+Original build order (each item unit-tested in-sandbox; docs close the wave):
 
 1. **Consent receipts + hash-pinned dataset** — a contribution = the existing
    signed file receipt (fileId is already the content's SHA-256) **plus** a
