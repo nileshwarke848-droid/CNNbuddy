@@ -36,6 +36,7 @@ from .p2p import FeedEntry, FeedStore, generate_node_keypair, node_id
 
 from .paths import data_path
 from .identity import DEFAULT_PATH as IDENTITY_DEFAULT_PATH
+from .capabilities import capability_body, parse_capability_body
 from .moderation import (REPORT_TYPE, ban_body, build_ban_state, is_hex_key,
                          parse_moderation_body, report_body, unban_body)
 from .relay import (
@@ -824,6 +825,8 @@ class LanGroupStore:
                         continue  # identity claim, not chat
                     if parse_moderation_body(entry.body) is not None:
                         continue  # moderation record, not chat
+                    if parse_capability_body(entry.body) is not None:
+                        continue  # capability announcement, not chat
                     attachment = parse_manifest_body(entry.body)
                     text = (f"Shared file: {attachment['name']} ({attachment['size']:,} bytes)"
                             if attachment else entry.body)
@@ -1013,6 +1016,59 @@ class LanGroupStore:
                                    "seq": entry.seq}))
             found.sort(key=lambda item: item[0])
             return [item[1] for item in found]
+
+    def announce_capabilities(self, group_id: str, gpu: bool = False,
+                              compute: bool = False, label: bool = False,
+                              detail: str = "") -> dict[str, Any]:
+        """Replace this member's signed capability announcement (latest wins).
+
+        Announcements ride the same hash-chained feed as messages: signed by
+        this computer's key, synced with everything else, and rebuildable by
+        every member without trusting anyone.
+        """
+        with self._lock:
+            group = self._get_group(group_id)
+            self._check_rate(group_id, self.peer_id, "capability", 10)
+            self._ensure_own_claim(group)   # the name rides with the flags
+            group["feed"].append(
+                self._public_key_hex(), self._private_key,
+                capability_body(bool(gpu), bool(compute), bool(label),
+                                str(detail or "")))
+            self._save()
+            caps = {"gpu": bool(gpu), "compute": bool(compute), "label": bool(label)}
+            return {"announced": True, "caps": caps,
+                    "detail": str(detail or "")[:200]}
+
+    def capabilities(self, group_id: str) -> list[dict[str, Any]]:
+        """Latest announcement per member, banned authors hidden, shown under
+        the same verified display names the chat uses."""
+        with self._lock:
+            group = self._get_group(group_id)
+            banned = set(self._ban_state(group))
+            registry = self._claim_registry(group, banned)
+            latest: dict[str, dict[str, Any]] = {}
+            for author_pub, chain in group["feed"].chains.items():
+                if author_pub in banned:
+                    continue
+                for entry in chain:
+                    if entry.body is None:
+                        continue
+                    record = parse_capability_body(entry.body)
+                    if record is None:
+                        continue
+                    latest[author_pub] = record   # later seq replaces earlier
+            announcements = []
+            for author_pub, record in latest.items():
+                peer = node_id(author_pub)
+                announcements.append({
+                    "peerId": peer,
+                    "username": registry.display(author_pub) or peer,
+                    "caps": record["caps"],
+                    "detail": record["detail"],
+                    "at": record["issued_at"],
+                })
+            announcements.sort(key=lambda item: item["peerId"])
+            return announcements
 
     def _identity(self) -> Identity | None:
         """This computer's identity, or None when no username has been chosen.

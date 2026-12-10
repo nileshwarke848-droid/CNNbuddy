@@ -56,6 +56,18 @@ interface IdentityStatus {
   username: string | null
   peerId: string
 }
+interface CapabilityCaps {
+  gpu: boolean
+  compute: boolean
+  label: boolean
+}
+interface Announcement {
+  peerId: string
+  username: string
+  caps: Partial<CapabilityCaps>
+  detail: string
+  at: number | null
+}
 interface NearbyPeer {
   peerId: string
   address: string
@@ -136,6 +148,9 @@ export default function LanGroups() {
   const [identity, setIdentity] = useState<IdentityStatus | null>(null)
   const [newUsername, setNewUsername] = useState('')
   const [blocked, setBlocked] = useState<string[]>([])
+  const [capsForm, setCapsForm] = useState<CapabilityCaps>({ gpu: false, compute: false, label: false })
+  const [capsDetail, setCapsDetail] = useState('')
+  const [announcements, setAnnouncements] = useState<Announcement[]>([])
   const [unread, setUnread] = useState<Record<string, number>>({})
   const [alertsOn, setAlertsOn] = useState(false)
   const [alertsBlocked, setAlertsBlocked] = useState(false)
@@ -202,6 +217,12 @@ export default function LanGroups() {
     setBlocked(data.blocked || [])
   }, [])
 
+  const refreshCapabilities = useCallback(async (id: string) => {
+    if (!id) { setAnnouncements([]); return }
+    const data = await request(`/api/lan-groups/${id}/capabilities`)
+    setAnnouncements(data.capabilities || [])
+  }, [])
+
   useEffect(() => {
     request('/api/lan-groups/status')
       .then(async (data) => {
@@ -220,6 +241,7 @@ export default function LanGroups() {
       refreshMessages(activeId).catch((error) => setNotice(error.message))
       refreshFiles(activeId).catch((error) => setNotice(error.message))
       refreshBlocked(activeId).catch(() => setBlocked([]))
+      refreshCapabilities(activeId).catch(() => setAnnouncements([]))
       refreshGroups().catch((error) => setNotice(error.message))
     }
     refresh()
@@ -514,6 +536,21 @@ export default function LanGroups() {
     })
   }
 
+  const saveCapabilities = () => run(async () => {
+    await request(`/api/lan-groups/${activeId}/capabilities`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...capsForm, detail: capsDetail.trim() }),
+    })
+    await refreshCapabilities(activeId)
+    setNotice('Announced to this group. Every member sees it once the feed syncs.')
+  })
+
+  const flagLabels: Record<keyof CapabilityCaps, string> = {
+    gpu: 'I have a GPU',
+    compute: 'I need compute',
+    label: 'I can label data',
+  }
+
   const query = search.trim().toLowerCase()
   const visibleMessages = useMemo(() => {
     if (!query) return messages
@@ -564,6 +601,48 @@ export default function LanGroups() {
                       <button className="home-cta primary" disabled={busy || newUsername.trim().length < 3} onClick={chooseUsername}>Use this name</button>
                     </div>
                   </>
+                )}
+              </section>
+
+              <section className="panel">
+                <h2>What this computer offers</h2>
+                {activeId ? (
+                  <>
+                    <p className="hint">A signed announcement that rides the group feed itself — no server, no directory. Other members see it after the next sync; waves3–4 matchmake from these.</p>
+                    <div className="lan-cap-flags">
+                      {(Object.keys(flagLabels) as Array<keyof CapabilityCaps>).map((key) => (
+                        <label key={key} className="lan-cap-flag">
+                          <input type="checkbox" checked={capsForm[key]}
+                            onChange={(event) => setCapsForm({ ...capsForm, [key]: event.target.checked })} />
+                          {flagLabels[key]}
+                        </label>
+                      ))}
+                    </div>
+                    <div className="lan-form-row">
+                      <input aria-label="Capability detail" value={capsDetail} maxLength={200}
+                        onChange={(event) => setCapsDetail(event.target.value)}
+                        placeholder="Detail, e.g. RTX 3060, 8 GB" />
+                      <button className="home-cta primary" disabled={busy} onClick={saveCapabilities}>Announce</button>
+                    </div>
+                    {announcements.length > 0 && (
+                      <div className="lan-cap-list">
+                        {announcements.map((item) => (
+                          <div key={item.peerId} className="lan-cap-row">
+                            <strong>@{item.username}</strong>
+                            <span>
+                              {(['gpu', 'compute', 'label'] as Array<keyof CapabilityCaps>)
+                                .filter((key) => item.caps[key])
+                                .map((key) => (key === 'gpu' ? 'GPU' : key === 'compute' ? 'needs compute' : 'can label'))
+                                .join(' · ') || 'no flags'}
+                            </span>
+                            {item.detail ? <em>{item.detail}</em> : null}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <p className="hint">Choose a group first — announcements live inside a group's feed.</p>
                 )}
               </section>
 
