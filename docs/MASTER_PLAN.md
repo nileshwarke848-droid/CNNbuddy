@@ -74,7 +74,7 @@ walls in rungs — each rung proven before the next is promised.
 |---|---|---|---|
 | 0 | Close-outs (2c remainder + honesty fixes) | — | **built 2026-12-08 — all five items in code + docs (real-machine passes = checklist 29/30/31)** |
 | 1 | Identity & username-only chats | — | **built 2026-12-08 — all seven items in code + docs (414 backend tests; open manual gates = checklist 34/35)** |
-| 2 | Groups at scale (reference → live) | Wave 1 | planned |
+| 2 | Groups at scale (reference → live) | Wave 1 | **built 2026-12-10 — all four items in code + docs (434 tests; ladder simulation recorded); open manual gates = checklist 34/35/36/37/38** |
 | 3 | Collective data | Wave 1 | planned |
 | 4 | Compute-sharing ladder (4 rungs) | Waves 2–3 | planned |
 | 5 | Product & packaging | Waves 1–4 | planned |
@@ -194,13 +194,14 @@ Build order (each item unit-tested in-sandbox; the honesty ladder closes the wav
    compute / I can label" as feed records (latest per author wins, banned
    authors' announcements hidden), queryable per group — the matchmaking layer
    Waves 3–4 consume. Store API + route + a small panel in the group screen.
-4. **Honesty ladder + docs in step** — `scripts/scale_ladder.py` runs N
-   (10/50/100) in-process stores over a wired graph and measures delivery
-   rate, hops, wall time and bytes — **labelled simulation, never a rung**.
-   The real rungs stay manual gates: 2 real PCs → 10 → 100s, each recording
-   setup pain, failure recovery and privacy (checklist 36–38). Nothing is
-   called "at scale" until a rung passes; GROUPS_AT_SCALE §6 and
-   WHATS_MISSING close with the measured numbers.
+4. **Honesty ladder + docs in step** ✅ *done 2026-12-10 (434 tests green; ladder = script, not tests)* —
+   `scripts/scale_ladder.py` runs N (10/50/100) in-process stores over a wired graph and measures
+   delivery, poll rounds, sync calls and bytes: **simulation, never a rung** — measured here:
+   10/10 in 0.2 s, 50/50 in 1.1 s, **100/100 in 2.4 s, 3 rounds, ~799 syncs, ~650 KB on loopback**.
+   The real rungs stay manual gates — checklist 36 (two real PCs), 37 (ten), 38 (hundreds) — each
+   recording setup pain, failure recovery and privacy; nothing is called "at scale" until a rung
+   passes. GROUPS_AT_SCALE §6, WHATS_MISSING #1/#23, README and the checklist all close with these
+   numbers and their label.
 
 ---
 
