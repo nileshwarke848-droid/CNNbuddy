@@ -1247,6 +1247,11 @@ ul.table-columns li.tcol-skipped strong { color: #8F887C; text-decoration: line-
 .lan-message-actions .home-cta { font-size: 11px; padding: 3px 9px; }
 .lan-blocked-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 10px; padding: 9px 11px; border: 1px dashed var(--line-2); border-radius: 10px; background: var(--card-warm); font-size: 12.5px; }
 .lan-blocked-bar strong { font-size: 12.5px; }
+.lan-cap-flags { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.lan-cap-flag { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink); }
+.lan-cap-list { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.lan-cap-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; padding: 7px 9px; border: 1px solid var(--line-2); border-radius: 9px; background: var(--card-warm); font-size: 12.5px; }
+.lan-cap-row em { font-style: normal; color: var(--ink-3); }
 
 .lan-compose { display: flex; gap: 8px; align-items: flex-end; }
 .lan-compose textarea { flex: 1 1 auto; min-width: 0; margin: 0; }

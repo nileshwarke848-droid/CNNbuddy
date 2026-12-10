@@ -188,6 +188,27 @@ Each of these trains, exports and predicts, but none has ever been run.
       bar offers Unblock); Report asks for a reason and states that moderators must read it —
       nothing disappears for anyone else because of a report.
 
+36. **Honesty ladder, rung 1 — two real PCs (different networks, ideally different locations).**
+    Create a group on A, join on B, enable automatic sync with each other's address on both, post
+    from A, and time how long until B shows it with `@names`. Then stop A's backend, post on B,
+    restart A, and sync again.
+    - **Expect:** B receives A's post in seconds (post-triggered fanout, not the interval), the
+      reply carries only missing entries (watch both terminals: no full-feed resends after the
+      first sync), and the restart case converges on the next sync.
+    - **Record honestly:** setup time, anything that confused you, failure recovery, what an
+      observer on the network can see (IPs, sizes — traffic is encrypted but not hidden). Write
+      the numbers in the PR/notes; this rung's result is a paragraph, not a benchmark.
+
+37. **Honesty ladder, rung 2 — ten machines** (ten VMs on one host counts only as "ten processes",
+    and say so): same flow, one poster, measure delivery time to all nine others and whether any
+    node missed the message. Record setup pain per machine and any manual intervention.
+
+38. **Honesty ladder, rung 3 — hundreds** (many VMs/containers; note explicitly that many VMs on
+    one physical host is NOT hundreds of real networks): compare against
+    `python3 scripts/scale_ladder.py --nodes 100` (a labelled simulation:100/100 delivered in
+    ~2.4 s,3 rounds, ~799 syncs, ~650 KB on loopback when this was written) and record the real
+    numbers next to it. Nothing gets called "at scale" until rungs 1–3 have real paragraphs.
+
 ---
 
 ### What is deliberately *not* on this list

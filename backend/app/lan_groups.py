@@ -36,6 +36,7 @@ from .p2p import FeedEntry, FeedStore, generate_node_keypair, node_id
 
 from .paths import data_path
 from .identity import DEFAULT_PATH as IDENTITY_DEFAULT_PATH
+from .capabilities import capability_body, parse_capability_body
 from .moderation import (REPORT_TYPE, ban_body, build_ban_state, is_hex_key,
                          parse_moderation_body, report_body, unban_body)
 from .relay import (
@@ -60,6 +61,9 @@ DATA_PATH = data_path("lan_groups.json")
 MAX_GROUPS = 20
 MAX_GROUP_PEERS = 30
 MAX_AUTO_SYNC_PEERS = 10
+# Per-event fanout bound — group_scale.fanout_tree's default max_fanout: the
+# sender does O(F) work per message, never O(N).
+POST_FANOUT_LIMIT = 8
 AUTO_SYNC_BUDGET_SECONDS = 25.0
 MIN_AUTO_SYNC_INTERVAL_SECONDS = 60
 MAX_AUTO_SYNC_INTERVAL_SECONDS = 86_400
@@ -162,6 +166,26 @@ def _entry_from(value: Any) -> FeedEntry:
     return entry
 
 
+def _tails_for(digest: Any, feed: FeedStore) -> list[dict[str, Any]]:
+    """Entries in `feed` that a peer holding `digest` does not have yet.
+
+    A missing or malformed digest means "first contact" (or an old peer):
+    send everything — over-sending is always safe because feed apply is
+    idempotent, while under-sending would strand a member.
+    """
+    if not isinstance(digest, dict):
+        return [_entry_dict(entry)
+                for chain in feed.chains.values() for entry in chain]
+    tails: list[dict[str, Any]] = []
+    for author, chain in feed.chains.items():
+        have = digest.get(author, 0)
+        if not isinstance(have, int) or isinstance(have, bool) or have < 0:
+            return [_entry_dict(entry)
+                    for c in feed.chains.values() for entry in c]
+        tails.extend(_entry_dict(entry) for entry in chain[max(0, have):])
+    return tails
+
+
 def _decode_invite(code: str) -> dict[str, Any]:
     if not isinstance(code, str) or len(code) > 20_000:
         raise ValueError("That invite code is not valid.")
@@ -227,6 +251,14 @@ class LanGroupStore:
         self._retention_thread: threading.Thread | None = None
         self._auto_sync_runtime: dict[tuple[str, str], dict[str, Any]] = {}
         self._auto_sync_run_lock = threading.Lock()
+        # Last digest each peer CONFIRMED (their reply, post-apply) — in-memory
+        # on purpose: losing it costs one full resend, never correctness.
+        self._peer_digests: dict[tuple[str, str], dict[str, int]] = {}
+        # Background post/receive fanout (Wave 2): threads joined via
+        # drain_fanout(); failures are recorded, never raised at the caller.
+        self._fanout_lock = threading.Lock()
+        self._fanout_threads: list[threading.Thread] = []
+        self._fanout_last: dict[str, dict[str, Any]] = {}
         self._private_key: Ed25519PrivateKey
         self._groups: dict[str, dict[str, Any]] = {}
         self._storage_key = load_or_create_key(self.path)
@@ -492,6 +524,63 @@ class LanGroupStore:
             self._auto_sync_runtime[(group_id, peer_url)].update({"lastAttempt": now, "lastError": ""})
             return group_id, peer_url
 
+    def _spawn_fanout(self, group_id: str) -> None:
+        """Start a best-effort background fanout; never raises at the caller."""
+        thread = threading.Thread(target=self._fanout_target, args=(group_id,),
+                                  daemon=True, name=f"fanout-{group_id[:8]}")
+        with self._fanout_lock:
+            self._fanout_threads = [t for t in self._fanout_threads if t.is_alive()]
+            self._fanout_threads.append(thread)
+        thread.start()
+
+    def _fanout_target(self, group_id: str) -> None:
+        try:
+            result = self.fanout_group(group_id)
+        except Exception as exc:  # a background thread must never die loudly
+            result = {"forwarded": 0, "failed": 0, "error": str(exc)}
+        with self._fanout_lock:
+            self._fanout_last[group_id] = result
+
+    def drain_fanout(self, timeout: float = 20.0) -> dict[str, dict[str, Any]]:
+        """Join background fanout threads (tests, ladder harness, shutdown)."""
+        with self._fanout_lock:
+            threads = list(self._fanout_threads)
+        for thread in threads:
+            thread.join(timeout)
+        with self._fanout_lock:
+            self._fanout_threads = [t for t in self._fanout_threads if t.is_alive()]
+            return dict(self._fanout_last)
+
+    def fanout_group(self, group_id: str) -> dict[str, Any]:
+        """Push this group's new entries to up to POST_FANOUT_LIMIT saved peers
+        right now — the epidemic step behind post-triggered propagation.
+
+        Respects the auto-sync opt-in (saved AND enabled only), carries deltas
+        thanks to tail-only sync, and reports rather than raises: one dead
+        peer is a fact, not an error. Termination is the feed's job — a peer
+        that applies zero new entries does not re-forward.
+        """
+        with self._lock:
+            group = self._get_group(group_id)
+            if not group.get("auto_sync_enabled"):
+                return {"forwarded": 0, "failed": 0, "peers": 0, "sent": 0,
+                        "received": 0, "skipped": "automatic sync is off"}
+            peers = [str(url) for url in group.get("auto_sync_peers", [])][:POST_FANOUT_LIMIT]
+        forwarded = failed = sent = received = 0
+        errors: list[dict[str, str]] = []
+        for peer in peers:
+            try:
+                result = self.sync_with_peer(group_id, peer)
+                forwarded += 1
+                sent += int(result.get("sent", 0))
+                received += int(result.get("received", 0))
+            except ValueError as exc:
+                failed += 1
+                if len(errors) < 3:
+                    errors.append({"peer": peer, "error": str(exc)})
+        return {"forwarded": forwarded, "failed": failed, "errors": errors,
+                "peers": len(peers), "sent": sent, "received": received}
+
     def run_auto_sync_once(self, now: float | None = None, budget_seconds: float = AUTO_SYNC_BUDGET_SECONDS) -> int:
         """Run due opt-in direct peer sync jobs. The local background worker never discovers peers or accepts new ones."""
         if not self._auto_sync_run_lock.acquire(blocking=False):
@@ -736,6 +825,8 @@ class LanGroupStore:
                         continue  # identity claim, not chat
                     if parse_moderation_body(entry.body) is not None:
                         continue  # moderation record, not chat
+                    if parse_capability_body(entry.body) is not None:
+                        continue  # capability announcement, not chat
                     attachment = parse_manifest_body(entry.body)
                     text = (f"Shared file: {attachment['name']} ({attachment['size']:,} bytes)"
                             if attachment else entry.body)
@@ -787,6 +878,8 @@ class LanGroupStore:
             self._ensure_own_claim(group)
             entry = group["feed"].append(self._public_key_hex(), self._private_key, text)
             self._save()
+            if group.get("auto_sync_enabled"):
+                self._spawn_fanout(group_id)   # post lands in saved peers' feeds now, not next interval
             return {"author": self.peer_id, "mine": True, "text": entry.body, "timestamp": entry.timestamp, "seq": entry.seq}
 
     def _moderator_keys(self, group: dict[str, Any]) -> list[str]:
@@ -924,6 +1017,59 @@ class LanGroupStore:
             found.sort(key=lambda item: item[0])
             return [item[1] for item in found]
 
+    def announce_capabilities(self, group_id: str, gpu: bool = False,
+                              compute: bool = False, label: bool = False,
+                              detail: str = "") -> dict[str, Any]:
+        """Replace this member's signed capability announcement (latest wins).
+
+        Announcements ride the same hash-chained feed as messages: signed by
+        this computer's key, synced with everything else, and rebuildable by
+        every member without trusting anyone.
+        """
+        with self._lock:
+            group = self._get_group(group_id)
+            self._check_rate(group_id, self.peer_id, "capability", 10)
+            self._ensure_own_claim(group)   # the name rides with the flags
+            group["feed"].append(
+                self._public_key_hex(), self._private_key,
+                capability_body(bool(gpu), bool(compute), bool(label),
+                                str(detail or "")))
+            self._save()
+            caps = {"gpu": bool(gpu), "compute": bool(compute), "label": bool(label)}
+            return {"announced": True, "caps": caps,
+                    "detail": str(detail or "")[:200]}
+
+    def capabilities(self, group_id: str) -> list[dict[str, Any]]:
+        """Latest announcement per member, banned authors hidden, shown under
+        the same verified display names the chat uses."""
+        with self._lock:
+            group = self._get_group(group_id)
+            banned = set(self._ban_state(group))
+            registry = self._claim_registry(group, banned)
+            latest: dict[str, dict[str, Any]] = {}
+            for author_pub, chain in group["feed"].chains.items():
+                if author_pub in banned:
+                    continue
+                for entry in chain:
+                    if entry.body is None:
+                        continue
+                    record = parse_capability_body(entry.body)
+                    if record is None:
+                        continue
+                    latest[author_pub] = record   # later seq replaces earlier
+            announcements = []
+            for author_pub, record in latest.items():
+                peer = node_id(author_pub)
+                announcements.append({
+                    "peerId": peer,
+                    "username": registry.display(author_pub) or peer,
+                    "caps": record["caps"],
+                    "detail": record["detail"],
+                    "at": record["issued_at"],
+                })
+            announcements.sort(key=lambda item: item["peerId"])
+            return announcements
+
     def _identity(self) -> Identity | None:
         """This computer's identity, or None when no username has been chosen.
 
@@ -1011,16 +1157,19 @@ class LanGroupStore:
             if sum(map(len, candidate.chains.values())) > MAX_FEED_ENTRIES:
                 raise ValueError("This group has reached its 2,000-message limit.")
             group["feed"] = candidate; self._save()
+            if result["applied"] and group.get("auto_sync_enabled"):
+                self._spawn_fanout(group_id)   # epidemic: new entries move onward
             reply_payload = {"digest": candidate.digest(),
-                             "entries": [_entry_dict(entry) for chain in candidate.chains.values() for entry in chain]}
+                             "entries": _tails_for(payload.get("digest"), candidate)}
             return {"time": timestamp, "envelope": _encrypt_payload(group_id, group["key"], timestamp, nonce, "response", reply_payload)}
 
     def sync_with_peer(self, group_id: str, peer_url: str) -> dict[str, Any]:
         base = self._validate_peer_url(peer_url)
         with self._lock:
             group = self._get_group(group_id)
-            payload = {"digest": group["feed"].digest(),
-                       "entries": [_entry_dict(entry) for chain in group["feed"].chains.values() for entry in chain]}
+            outbound = _tails_for(self._peer_digests.get((group_id, base)),
+                                  group["feed"])
+            payload = {"digest": group["feed"].digest(), "entries": outbound}
             timestamp = str(int(time.time())); nonce = secrets.token_urlsafe(24)
             envelope = _encrypt_payload(group_id, group["key"], timestamp, nonce, "request", payload)
         request = urllib.request.Request(base + f"/api/lan-groups/{group_id}/exchange", data=_canonical({"envelope": envelope}),
@@ -1052,7 +1201,17 @@ class LanGroupStore:
             if result["rejected"]:
                 raise ValueError("Some messages failed their safety checks, so they were not added.")
             group["feed"] = candidate; self._save()
-            return {"received": result["applied"], "alreadyHad": result["skipped"], "peer": base}
+            reply_digest = response_payload.get("digest")
+            if isinstance(reply_digest, dict) and all(
+                    isinstance(key, str) and isinstance(value, int)
+                    and not isinstance(value, bool) and value >= 0
+                    for key, value in reply_digest.items()):
+                # Only advance after a successful exchange: the peer's reply
+                # digest is their exact post-apply state, so the next sync
+                # sends exactly the delta.
+                self._peer_digests[(group_id, base)] = reply_digest
+            return {"received": result["applied"], "alreadyHad": result["skipped"],
+                    "sent": len(outbound), "peer": base}
 
     def relay_push(self, group_id: str, relay_url: str) -> dict[str, Any]:
         """Send this group's signed feed to the relay as one encrypted blob.

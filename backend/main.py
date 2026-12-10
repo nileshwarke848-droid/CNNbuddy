@@ -141,6 +141,13 @@ class LanReportRequest(BaseModel):
     reason: str = ""
 
 
+class LanCapabilityRequest(BaseModel):
+    gpu: bool = False
+    compute: bool = False
+    label: bool = False
+    detail: str = ""
+
+
 class LanRetentionRequest(BaseModel):
     seconds: int
 
@@ -1245,6 +1252,27 @@ def lan_group_report(group_id: str, req: LanReportRequest, request: Request):
         return LAN_GROUPS.report_member(group_id, req.peerId, req.reason)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/lan-groups/{group_id}/capabilities")
+def lan_group_announce(group_id: str, req: LanCapabilityRequest, request: Request):
+    _require_lan_groups(request, local_ui=True)
+    try:
+        return LAN_GROUPS.announce_capabilities(group_id, gpu=req.gpu,
+                                                compute=req.compute,
+                                                label=req.label,
+                                                detail=req.detail)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.get("/api/lan-groups/{group_id}/capabilities")
+def lan_group_capabilities(group_id: str, request: Request):
+    _require_lan_groups(request, local_ui=True)
+    try:
+        return {"capabilities": LAN_GROUPS.capabilities(group_id)}
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
 
 
 @app.get("/api/lan-groups/{group_id}/reports")
