@@ -811,6 +811,9 @@ class LanGroupStore:
             banned = set(self._ban_state(group))
             blocked = set(group.get("blocked", []))
             registry = self._claim_registry(group, banned)
+            from .group_data import (parse_consent_body, parse_flag_body,
+                                     parse_resolve_body)
+            from .labeling import parse_result_body, parse_task_body
             from .lan_files import parse_manifest_body
             for chain in group["feed"].chains.values():
                 for entry in chain:
@@ -827,6 +830,16 @@ class LanGroupStore:
                         continue  # moderation record, not chat
                     if parse_capability_body(entry.body) is not None:
                         continue  # capability announcement, not chat
+                    if parse_consent_body(entry.body) is not None:
+                        continue  # data-consent record, not chat
+                    if parse_flag_body(entry.body) is not None:
+                        continue  # dispute flag, not chat
+                    if parse_resolve_body(entry.body) is not None:
+                        continue  # moderator resolve, not chat
+                    if parse_task_body(entry.body) is not None:
+                        continue  # labeling task, not chat
+                    if parse_result_body(entry.body) is not None:
+                        continue  # labeling vote, not chat
                     attachment = parse_manifest_body(entry.body)
                     text = (f"Shared file: {attachment['name']} ({attachment['size']:,} bytes)"
                             if attachment else entry.body)

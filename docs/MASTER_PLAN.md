@@ -75,7 +75,7 @@ walls in rungs — each rung proven before the next is promised.
 | 0 | Close-outs (2c remainder + honesty fixes) | — | **built 2026-12-08 — all five items in code + docs (real-machine passes = checklist 29/30/31)** |
 | 1 | Identity & username-only chats | — | **built 2026-12-08 — all seven items in code + docs (414 backend tests; open manual gates = checklist 34/35)** |
 | 2 | Groups at scale (reference → live) | Wave 1 | **built 2026-12-10 — all four items in code + docs (434 tests; ladder simulation recorded); open manual gates = checklist 34/35/36/37/38** |
-| 3 | Collective data | Wave 1 | planned |
+| 3 | Collective data | Wave 1 | **built 2026-12-10 — all four items in code + docs (460 tests; dataset route smoke 17/17); open manual gate = checklist 39 (earlier waves keep 34/35/36–38)** |
 | 4 | Compute-sharing ladder (4 rungs) | Waves 2–3 | planned |
 | 5 | Product & packaging | Waves 1–4 | planned |
 
@@ -207,18 +207,43 @@ Build order (each item unit-tested in-sandbox; the honesty ladder closes the wav
 
 ## Wave 3 — collective data (the fuel)
 
-- **Group datasets with consent and provenance:** every contribution is a signed
-  hash receipt (file-receipt machinery exists in the LAN groups code), aggregated
-  into a **content-addressed, hash-pinned dataset** — the same SHA-256 discipline
-  as `data/native/` — so *nobody, including the group owner, can silently alter
-  the training data.*
-- **Labeling at group scale:** annotation tasks gossiped to volunteers, results
-  signed, aggregation verifiable; an append-only signed provenance ledger makes the
-  dataset tamper-evident end to end.
-- **License + consent recorded per contribution** — training a flagship model on
-  unconsented data is a lawsuit, not a lab.
-- **Quality controls:** reputation/scoring for contributions, review queues for
-  disputed items, dataset health checks reused from the existing 🩺 tooling.
+**All four items built 2026-12-10** (460 backend tests; dataset route smoke 17/17;
+open manual gate = checklist 39). Build order as executed:
+
+1. ✅ consent receipts + pin, 2. ✅ labelling, 3. ✅ quality (flags/scores/materialise/health),
+4. ✅ frontend panel + docs.
+
+Original build order (each item unit-tested in-sandbox; docs close the wave):
+
+1. **Consent receipts + hash-pinned dataset** — a contribution = the existing
+   signed file receipt (fileId is already the content's SHA-256) **plus** a
+   signed consent record naming an allowlisted license and purpose, from the
+   same key that shared the file (you cannot consent someone else's data).
+   `build_dataset` walks the feed, refuses any file without valid consent,
+   re-hashes every byte locally against the signed receipt, and emits a
+   content-addressed manifest whose **pin** (SHA-256 over canonical entries,
+   the `data/native/ MANIFEST.sha256` discipline) any member can recompute —
+   so *nobody, including the group owner, can silently alter the training
+   data*: a flipped byte, a forged consent or an edited manifest all fail the
+   pin or the signature check. The feed itself is the append-only signed
+   provenance ledger; every manifest entry cites the receipt and consent
+   entries (author, seq) it stands on.
+2. **Labeling at group scale** — annotation tasks as signed feed records
+   (task id = hash of file + label space + question), volunteers post signed
+   choices (latest per author wins), and the tally is recomputed identically
+   by every member from the same chain — verification is not a server's
+   opinion. Tasks and results sync with messages for free.
+3. **Quality controls** — recomputable contribution scores per member
+   (files contributed, consents given, labels cast), a dispute/flag queue
+   (signed flags any member can raise, visible to moderators), and
+   `group_dataset_health` that reports pin status, consent coverage, missing
+   chunks and delegates into the existing 🩺 `dataset_health` tooling where
+   the materialised files match its input shapes.
+4. **Frontend + docs in step** — contribute-with-license UI, a dataset panel
+   (pin, verify button, health, flags, tallies), FAQ/README/WHATS_MISSING
+   updates, and a manual checklist gate for a real two-machine dataset run
+   (checklist 39). Consent is append-only in v1 — withdrawal is documented
+   as out of scope, not silently ignored.
 
 ---
 
@@ -330,6 +355,7 @@ professionals at Rung 3; labs at Rung 4.
 | 2026-12-08 | Scope: 2c remainder + honesty fixes ("2c_b"); **no printable report**; docs updated as code lands |
 | 2026-12-08 | North star restated: P2P groups + compute sharing, local-first, username-only chats, collective data, specialised models (4B rocket-science flagship), learner→lab progression, tamper-proof |
 | 2026-12-08 | **Pricing deferred from the docs** (owner: "do not add pricing yet") — no price numbers in the repo until the owner sets them for real |
+| 2026-12-10 | Wave 3 consent model | Consent is a signed record from the same key that shared the file, against an allowlisted license set, and is append-only in v1 (withdrawal documented out of scope). The dataset pin is recomputable by every member from feed + local bytes — verification is arithmetic, not the owner's word |
 | 2026-12-10 | Wave 2 transport shape | One global fanout tree would require an address per member — private groups deliberately have none. The reference tree becomes bounded-degree (F=8) epidemic forwarding over reachable peers; feed apply is idempotent so loops are impossible; simulation numbers are labelled simulation, and the real rungs (checklist 36–38) are the only things called "at scale" |
 | 2026-12-08 | NAT punch claims | `sync_real` reports `path: "direct"` only when the peer's authenticated probe actually arrived, otherwise `"relay"`; the real-internet run is checklist 34 — until it passes on two real networks the docs say "hole-punching, tested on local sockets", never "works across the internet" |
 | 2026-12-08 | Wave 1 items 1–2 shipped: `app/identity.py` (Ed25519 identity, signed username claims, first-seen registry with deterministic renames) + claims riding the signed group feed with `messages()` display names; identity key becomes the group account key at store open; 367 backend tests green |
