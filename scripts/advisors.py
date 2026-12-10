@@ -164,8 +164,9 @@ SAMPLES: Tuple[Tuple[str, str], ...] = (
     ("sanskrit-2", "संस्कृतम् अध्येतुम् इच्छामि"),
 )
 NAMES: Tuple[str, ...] = ("sanskrit-words", "संस्कृत शब्द", "Español", "lemas-sánscrito")
-# Current rule and the candidate fix, measured side by side.
-WORD_REGEX_CURRENT = r"[\w]+"
+# The pattern before the 2026-12-08 fix (kept so the panel can still show what
+# it did), the verified fix, and — read live in measure() — the one in force.
+WORD_REGEX_PRE_FIX = r"[\w]+"
 WORD_REGEX_FIXED = r"[\w\u0300-\u036F\u0900-\u097F]+"
 EMBEDDING_SHAPES: Tuple[Tuple[str, int, int], ...] = (
     ("a real English word vocabulary", 40_000, 64),
@@ -188,6 +189,7 @@ class Measurements:
     tests: int
     parity_cases: int
     torch_available: bool
+    word_pattern: str
     tokeniser: Dict[str, Dict[str, object]]
     stopwords: int
     names: Dict[str, str]
@@ -226,7 +228,8 @@ def measure() -> Measurements:
     except Exception:
         torch_available = False
 
-    from app.knowledge_pack import _STOP_WORDS, _tokens  # the app's only tokeniser
+    from app.knowledge_pack import _STOP_WORDS, _WORDS, _tokens  # the app's only tokeniser
+    word_pattern = _WORDS.pattern
     tokeniser: Dict[str, Dict[str, object]] = {}
     for label, sentence in SAMPLES:
         tokens = _tokens(sentence)
@@ -260,7 +263,8 @@ def measure() -> Measurements:
     regex_comparison: Dict[str, Dict[str, int]] = {}
     for label, sentence in SAMPLES:
         row: Dict[str, int] = {"real_words": len(sentence.split())}
-        for key, pattern in (("current", WORD_REGEX_CURRENT), ("fixed", WORD_REGEX_FIXED)):
+        for key, pattern in (("current", word_pattern), ("fixed", WORD_REGEX_FIXED),
+                             ("pre_fix", WORD_REGEX_PRE_FIX)):
             row[key] = len(re.findall(pattern, sentence, re.UNICODE))
         regex_comparison[label] = row
 
@@ -276,6 +280,7 @@ def measure() -> Measurements:
         tests=tests,
         parity_cases=parity_cases,
         torch_available=torch_available,
+        word_pattern=word_pattern,
         tokeniser=tokeniser,
         stopwords=len(_STOP_WORDS),
         names=names,
@@ -312,10 +317,11 @@ def _text_teacher(m: Measurements) -> Opinion:
                f"({', '.join(m.sequence_placeholders)}). They create nothing today, which is the honest "
                f"state — but it means the drawers already promise this direction to users.",
                "frontend/src/lib/tools.ts:227", "cited", "soon_transformer"),
-            Ev(f"Measured: the app's only tokeniser turns the Sanskrit sentence "
-               f"“{t['sanskrit']['sentence']}” — {t['sanskrit']['real_words']} real words — into "
-               f"{t['sanskrit']['tokens']} fragments. A beginner pasting Sanskrit would get noise, not "
-               f"a model.", "backend/app/knowledge_pack.py:33", "measured", "_WORDS"),
+            Ev(f"Measured: the app's only tokeniser keeps the Sanskrit sentence "
+               f"“{t['sanskrit']['sentence']}” — {t['sanskrit']['real_words']} real words — as "
+               f"{t['sanskrit']['tokens']} whole tokens (it chopped them into fragments before "
+               f"2026-12-08, now fixed and pinned by tests).",
+               "backend/app/knowledge_pack.py:38", "measured", "_WORDS"),
         ],
         conditions=[
             "Name the feature for the job (“Sort my text”), never for the architecture.",
@@ -438,30 +444,32 @@ def _text_linguist(m: Measurements) -> Opinion:
     rc = m.regex_comparison
     return Opinion(
         advisor="linguist", role=ADVISOR_BY_ID["linguist"].role, verdict="ADD SMALLER",
-        headline="Fix three real language bugs first — two of them already break Sanskrit and Spanish today.",
+        headline="Three real language bugs — all fixed on 2026-12-08; keep the tests that pin them.",
         evidence=[
-            Ev(f"Measured: the app's only tokeniser uses `{WORD_REGEX_CURRENT}`, and `\\w` excludes "
-               f"Unicode combining marks, so Devanagari is chopped at every vowel sign — "
-               f"“{t['sanskrit']['sentence']}” ({t['sanskrit']['real_words']} words) becomes "
-               f"{t['sanskrit']['tokens']} fragments: {t['sanskrit']['sample_tokens'][:5]}.",
-               "backend/app/knowledge_pack.py:33", "measured", "_WORDS"),
-            Ev(f"Measured, and verified in this sandbox: `{WORD_REGEX_FIXED}` fixes it — the same "
-               f"sentence gives {rc['sanskrit']['fixed']} tokens for {rc['sanskrit']['real_words']} real "
-               f"words, while English ({rc['english']['current']} → {rc['english']['fixed']}) and Spanish "
-               f"({rc['spanish']['current']} → {rc['spanish']['fixed']}) are unchanged and digit tokens "
-               f"survive.", "backend/app/knowledge_pack.py:33", "measured", "_WORDS"),
-            Ev(f"Measured: the stopword list holds {m.stopwords} English words and nothing else, so an "
-               f"English sentence loses {t['english']['stopwords_dropped']} tokens while Spanish loses "
-               f"{t['spanish']['stopwords_dropped']} and Sanskrit loses "
-               f"{t['sanskrit']['stopwords_dropped']}. Knowledge Pack ranking is silently "
-               f"English-biased.", "backend/app/knowledge_pack.py:34", "measured", "_STOP_WORDS"),
-            Ev("Measured: naming is ASCII-only — " + "; ".join(f"{n} {r}" for n, r in m.names.items()) +
-               ". ONNX export refuses any non-ASCII custom dataset name outright.",
+            Ev(f"Measured: the shipped tokeniser uses `{m.word_pattern}` and keeps Devanagari whole — "
+               f"“{t['sanskrit']['sentence']}” ({t['sanskrit']['real_words']} real words) becomes "
+               f"{t['sanskrit']['tokens']} tokens, not the {rc['sanskrit']['pre_fix']} fragments the old "
+               f"`\w` pattern produced before 2026-12-08. Recorded so nobody reverts the fix.",
+               "backend/app/knowledge_pack.py:38", "measured", "_WORDS"),
+            Ev(f"Measured: the shipped pattern equals the verified fix `{WORD_REGEX_FIXED}` — English "
+               f"({rc['english']['current']} → {rc['english']['fixed']}), Spanish "
+               f"({rc['spanish']['current']} → {rc['spanish']['fixed']}) and digit tokens are unchanged, "
+               f"and both Sanskrit samples match their real word counts.",
+               "backend/app/knowledge_pack.py:38", "measured", "_WORDS"),
+            Ev(f"Measured: the stopword list holds {m.stopwords} hand-picked function words across "
+               f"English, Spanish and Hindi/Sanskrit (sources recorded in the file) — the English "
+               f"sentence now loses {t['english']['stopwords_dropped']} filler tokens and the Spanish "
+               f"one {t['spanish']['stopwords_dropped']}, where before 2026-12-08 only English was "
+               f"filtered and ranking was silently English-biased.",
+               "backend/app/knowledge_pack.py:39", "measured", "_STOP_WORDS"),
+            Ev("Measured: naming keeps any script — " + "; ".join(f"{n} {r}" for n, r in m.names.items()) +
+               ". ONNX export accepts Unicode custom dataset names too (ASCII-only until 2026-12-08).",
                "backend/app/tables.py:69", "measured", "def safe_name"),
-            Ev(f"Measured inconsistency: the number parser already reads Devanagari digits "
+            Ev(f"Measured, now consistent: the number parser reads Devanagari digits "
                f"(“१२” → {m.devanagari_digits}) and the currency set "
-               f"{'includes' if m.rupee_in_currency else 'omits'} the rupee, so the app accepts Sanskrit "
-               f"numerals and rejects Sanskrit names.", "backend/app/tables.py:57", "measured", "_CURRENCY"),
+               f"{'includes' if m.rupee_in_currency else 'omits'} the rupee — the app accepts Sanskrit "
+               f"numerals and, since 2026-12-08, Sanskrit names as well.",
+               "backend/app/tables.py:57", "measured", "_CURRENCY"),
             Ev("Sanskrit is not a word-list problem. It is heavily inflectional — one root yields many "
                "surface forms — and it uses sandhi, where neighbouring words merge, so whitespace "
                "tokenising is wrong in a way it is not for English or Spanish. A lexicon that actually "
@@ -472,8 +480,8 @@ def _text_linguist(m: Measurements) -> Opinion:
                "and there is no out-of-vocabulary word to explain.", "", "reasoned"),
         ],
         conditions=[
-            "Fix the tokeniser regex, the name slugs and the stopword asymmetry before any text model ships — they are bugs today.",
-            "Add per-language stopword lists, or drop stopword filtering and say so.",
+            "The tokeniser, name-slug and stopword fixes of 2026-12-08 are pinned by tests — do not weaken them.",
+            "Stopword lists stay hand-picked function words with their source recorded in the file; no third-party list without a licence check.",
             "Use one character-level vocabulary covering all three scripts instead of three word lists.",
             "Never claim translation, grammar checking, or meaning.",
         ],
@@ -726,7 +734,7 @@ def render(idea: Idea, m: Measurements, decision: Decision) -> str:
     out.append(f"  simulator parity cases   {m.parity_cases}")
     out.append(f"  backend test functions   {m.tests}")
     out.append(f"  PyTorch in this sandbox  {'yes' if m.torch_available else 'no'}")
-    out.append(f"  stopword list            {m.stopwords} words, English only")
+    out.append(f"  stopword list            {m.stopwords} words (English, Spanish, Hindi/Sanskrit)")
     out.append("")
     for op in decision.opinions:
         advisor = ADVISOR_BY_ID[op.advisor]

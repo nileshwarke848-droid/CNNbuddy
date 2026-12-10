@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>CNNbuddy — native web</title>
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<header id="hdr">
+  <div class="logo">B</div>
+  <div class="title">CNNbuddy — native web (C++ core)</div>
+  <div id="status">booting…</div>
+</header>
+
+<div id="main">
+  <aside id="left">
+    <div class="sec">BLOCKS <span>(click to add)</span></div>
+    <div id="tools"></div>
+  </aside>
+
+  <section id="center">
+    <div id="stack"></div>
+    <div id="empty">click a block on the left to start — or load a preset</div>
+  </section>
+
+  <aside id="right">
+    <div class="sec">DATASET</div>
+    <div id="datasets"></div>
+    <div class="sec">PRESETS</div>
+    <div id="presets"></div>
+    <div class="sec">RUN SETTINGS</div>
+    <div class="row"><span>epochs</span><b id="epochs">3</b>
+      <button data-act="ep-">−</button><button data-act="ep+">+</button></div>
+    <div class="row"><span>samples</span><b id="samples">800</b>
+      <button data-act="sp-">−</button><button data-act="sp+">+</button></div>
+    <div id="params">params: 0</div>
+    <div id="blocks-n">0 blocks</div>
+    <div id="actions">
+      <button id="btn-check" data-act="check">Check</button>
+      <button id="btn-train" data-act="train">Train</button>
+      <button id="btn-export" data-act="export">Export</button>
+      <button id="btn-clear" data-act="clear">Clear</button>
+    </div>
+    <div id="reorder">
+      <button data-act="up">Up</button>
+      <button data-act="down">Down</button>
+      <button data-act="del">Remove</button>
+    </div>
+    <div class="hint">v1 limits: fixed block defaults; full app retunes</div>
+  </aside>
+</div>
+
+<footer id="logpanel">
+  <div id="loghdr">LOG
+    <button data-act="logup">^</button><button data-act="logdn">v</button>
+  </div>
+  <div id="log"></div>
+</footer>
+
+<script src="app.js"></script>
+</body>
+</html>

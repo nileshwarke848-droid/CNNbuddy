@@ -74,6 +74,15 @@ def test_to_number_refuses_text_and_ambiguous_formats():
     assert tables.to_number("inf") is None
 
 
+def test_safe_name_keeps_every_scripts_letters():
+    """Fixed 2026-12-08: Devanagari and accented names survive untouched."""
+    assert tables.safe_name("संस्कृत शब्द") == "संस्कृत_शब्द"
+    assert tables.safe_name("Español") == "Español"
+    assert tables.safe_name("lemas-sánscrito") == "lemas-sánscrito"
+    assert tables.slugify("!!!") == ""
+    assert tables.slugify("café") == "café"  # NFC: decomposed input normalises
+
+
 def test_safe_name_strips_unsafe_characters():
     assert tables.safe_name("My Sales 2026!") == "My_Sales_2026"
     with pytest.raises(tables.TableError):

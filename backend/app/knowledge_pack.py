@@ -10,7 +10,6 @@ import json
 import math
 import os
 import re
-import tempfile
 import threading
 import uuid
 from datetime import datetime, timezone
@@ -19,6 +18,12 @@ from typing import Any
 
 from pypdf import PdfReader
 
+from .local_storage_crypto import (
+    is_envelope,
+    load_json as load_encrypted_json,
+    load_or_create_key,
+    save_json as save_encrypted_json,
+)
 from .paths import data_path
 
 DATA_PATH = data_path("knowledge_pack.json")
@@ -30,12 +35,26 @@ MAX_PDF_PAGES = 100
 CHUNK_CHARS = 900
 CHUNK_OVERLAP = 120
 SUPPORTED_EXTENSIONS = {".txt", ".md", ".csv", ".json", ".pdf"}
-_WORDS = re.compile(r"[\w]+", re.UNICODE)
+_WORDS = re.compile(r"[\w\u0300-\u036F\u0900-\u097F]+", re.UNICODE)
 _STOP_WORDS = {
+    # Sources: English list predates 2026-12-08; Spanish and Hindi/Sanskrit lists
+    # were hand-picked for this repo from ordinary function words (articles,
+    # pronouns, postpositions, auxiliaries) — authored here, not copied from a
+    # third-party list, so the MIT licence stays clean.
+    # English (41)
     "a", "an", "and", "are", "as", "at", "be", "but", "by", "can", "could",
     "did", "do", "does", "for", "from", "how", "i", "in", "is", "it", "me",
     "my", "of", "on", "or", "our", "the", "this", "to", "was", "we", "what",
     "when", "where", "which", "who", "why", "with", "you", "your",
+    # Spanish (33)
+    "el", "la", "los", "las", "un", "una", "de", "del", "y", "o", "u",
+    "pero", "porque", "que", "se", "en", "con", "por", "para", "sin", "su",
+    "sus", "este", "esta", "esto", "ese", "esa", "eso", "es", "son", "era",
+    "está", "qué",
+    # Hindi / Sanskrit function words (30)
+    "है", "हैं", "था", "थी", "थे", "कि", "की", "के", "का", "को", "से", "पर",
+    "में", "और", "यह", "ये", "वह", "वे", "एक", "कोई", "नहीं", "तो", "भी",
+    "क्या", "कैसे", "जब", "तब", "यदि", "लिए", "द्वारा",
 }
 
 
@@ -115,13 +134,25 @@ def _split_chunks(pages: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 class KnowledgePackStore:
-    """Persists extracted user documents locally and searches chunks with BM25-like scoring."""
+    """Persists extracted user documents locally and searches chunks with BM25-like scoring.
+
+    Documents are authenticated-encrypted at rest (AES-GCM via
+    local_storage_crypto) with the key stored beside the file. Packs written
+    before 2026-12-08 as plaintext are re-encrypted the first time they are
+    opened.
+    """
 
     def __init__(self, path: str = DATA_PATH):
         self.path = os.path.abspath(path)
         self._lock = threading.RLock()
         self._documents: dict[str, dict[str, Any]] = {}
+        self._storage_key: bytes | None = None
         self._load()
+
+    def _key(self) -> bytes:
+        if self._storage_key is None:
+            self._storage_key = load_or_create_key(self.path)
+        return self._storage_key
 
     def _load(self) -> None:
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
@@ -130,28 +161,28 @@ class KnowledgePackStore:
         try:
             with open(self.path, "r", encoding="utf-8") as file:
                 saved = json.load(file)
-            docs = saved.get("documents", {})
-            if isinstance(docs, dict):
-                self._documents = {
-                    str(doc_id): item for doc_id, item in docs.items()
-                    if isinstance(item, dict) and isinstance(item.get("pages"), list)
-                }
         except (OSError, json.JSONDecodeError) as exc:
             raise ValueError("The saved knowledge pack cannot be read. Back it up before changing the file.") from exc
+        if is_envelope(saved):
+            saved = load_encrypted_json(self.path, self._key(), purpose="knowledge-pack")
+        docs = saved.get("documents", {}) if isinstance(saved, dict) else {}
+        if isinstance(docs, dict):
+            self._documents = {
+                str(doc_id): item for doc_id, item in docs.items()
+                if isinstance(item, dict) and isinstance(item.get("pages"), list)
+            }
+        if isinstance(saved, dict) and isinstance(saved.get("documents"), dict) and not is_envelope(saved):
+            # A plaintext pack from before 2026-12-08: encrypt it right away so
+            # it does not linger readable on disk. If the directory is not
+            # writable the read still succeeds and the next save encrypts.
+            try:
+                self._save()
+            except OSError:
+                pass
 
     def _save(self) -> None:
         payload = {"documents": self._documents}
-        fd, temp_path = tempfile.mkstemp(prefix=".knowledge_pack_", dir=os.path.dirname(self.path))
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as file:
-                json.dump(payload, file, ensure_ascii=False)
-                file.flush()
-                os.fsync(file.fileno())
-            os.chmod(temp_path, 0o600)
-            os.replace(temp_path, self.path)
-        finally:
-            if os.path.exists(temp_path):
-                os.unlink(temp_path)
+        save_encrypted_json(self.path, payload, self._key(), purpose="knowledge-pack")
 
     @staticmethod
     def _summary(doc_id: str, item: dict[str, Any]) -> dict[str, Any]:

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Parity check: frontend simulateShapes() (TS) must match backend simulate_shapes() (Python)
-on a battery of layer stacks. The two implementations are separate on purpose (one must run
-offline in the browser, the other drives training/exports) — this is the contract that keeps
-them honest. CI runs it; run locally with: python scripts/check_simulators.py
+and the native C++ simulator on a battery of layer stacks. Three implementations, separate on
+purpose (browser / training server / native app) — this is the contract that keeps them
+honest. CI runs it; run locally with: python3 scripts/check_simulators.py
 """
 import json
 import os
@@ -121,6 +121,20 @@ CASES = [
     ], "mnist"),
 ]
 
+def run_cpp(cases_payload):
+    """Run the native C++ simulator; None when the binary has not been built."""
+    binary = os.path.join(ROOT, "native", "build", "cnnbuddy")
+    if not os.path.exists(binary):
+        print("  SKIP C++ leg (native/build/cnnbuddy missing — make -C native/core all)")
+        return None
+    proc = subprocess.run(
+        [binary],
+        input=json.dumps({"op": "simulate-cases", "cases": cases_payload}, ensure_ascii=False),
+        check=True, capture_output=True, text=True,
+    )
+    return json.loads(proc.stdout)
+
+
 def main():
     cases_payload = [{"layers": layers, "meta": META[meta_key]} for _n, layers, meta_key in CASES]
     expected = [simulate_shapes(layers, META[meta_key]["in_channels"], META[meta_key]["input_size"])
@@ -141,25 +155,36 @@ def main():
     finally:
         try: os.unlink(cases_file)
         except OSError: pass
-    actual = json.loads(proc.stdout)
+    actual_ts = json.loads(proc.stdout)
+    actual_cpp = run_cpp(cases_payload)
+
     failures = 0
-    for (name, _l, _m), exp, act in zip(CASES, expected, actual):
-        if exp == act:
+    for idx, (name, _l, _m) in enumerate(CASES):
+        exp = expected[idx]
+        act_ts = actual_ts[idx]
+        bad = []
+        if exp != act_ts:
+            bad.append(("ts", exp, act_ts))
+        if actual_cpp is not None and exp != actual_cpp[idx]:
+            bad.append(("cpp", exp, actual_cpp[idx]))
+        if not bad:
             print(f"  ok  {name}")
             continue
         failures += 1
         print(f"  FAIL {name}")
-        for i, (e, a) in enumerate(zip(exp, act)):
-            if e != a:
-                print(f"    layer {i} ({e.get('type')} vs {a.get('type')}):")
-                print(f"      python: {e}")
-                print(f"      ts:     {a}")
-        if len(exp) != len(act):
-            print(f"    length mismatch: python {len(exp)} vs ts {len(act)}")
+        for leg, e, a in bad:
+            for i, (ev, av) in enumerate(zip(e, a)):
+                if ev != av:
+                    print(f"    layer {i} ({ev.get('type')} vs {av.get('type')}) [{leg}]:")
+                    print(f"      python: {ev}")
+                    print(f"      {leg}:     {av}")
+            if len(e) != len(a):
+                print(f"    length mismatch: python {len(e)} vs {leg} {len(a)}")
     if failures:
-        print(f"\n{failures}/{len(CASES)} simulator cases out of sync — update BOTH simulators.")
+        print(f"\n{failures}/{len(CASES)} simulator cases out of sync — update ALL simulators.")
         sys.exit(1)
-    print(f"\nsimulators in sync across {len(CASES)} cases")
+    legs = "TS, Python, C++" if actual_cpp is not None else "TS and Python (C++ skipped)"
+    print(f"\nsimulators in sync across {len(CASES)} cases ({legs})")
 
 if __name__ == "__main__":
     main()

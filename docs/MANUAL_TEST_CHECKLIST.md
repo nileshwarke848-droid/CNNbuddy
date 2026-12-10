@@ -97,8 +97,9 @@ Each of these trains, exports and predicts, but none has ever been run.
     - **Expect:** all read; animated/multi-page use the **first frame**; HEIC works only with
       `pillow-heif` installed, and when it is missing the app names the plugin instead of failing
       quietly.
-21. Try a `.xlsx`, a `.pdf`, an `.svg` and a video file.
-    - **Expect:** a plain refusal that says what to do instead (save as `.csv`, export as `.png`).
+21. Try a `.pdf`, an `.svg` and a video file in the picture upload — and a `.xlsx` there too.
+    - **Expect:** a plain refusal that says what to do instead (the `.xlsx` one points at the
+      spreadsheet upload, which does read `.xlsx`); export as `.png` for the vector/video cases.
 
 ## F. The new toolbox (5 minutes, eyes only)
 
@@ -128,7 +129,64 @@ Each of these trains, exports and predicts, but none has ever been run.
     - **Expect:** it builds, installs, and starts. **It is unsigned**, so Windows SmartScreen will
       warn — that is expected and is the reason stage 3 exists.
 28. Check auto-update.
+29. Upload a **real Excel `.xlsx`** as a spreadsheet: one with two sheets, a date column, a
+    formula column and a boolean column (plus a plain `.csv` control).
+    - **Expect:** the first sheet arrives as a spreadsheet dataset (the second sheet is not read —
+      the FAQ says so); dates show up as text like `2024-05-01`, never as Excel's serial numbers;
+      formula cells show the value Excel last displayed; old `.xls` and password-protected files are
+      refused with Save-As instructions.
+30. On a machine **with PyTorch**, export a trained spreadsheet model (`Export PyTorch` with a
+    `csv:` dataset), then run the generated `table_model.py`: first with the original file, then
+    with a new CSV via `--predict`.
+    - **Expect:** it trains on exactly the held-back split (same numbers CNNbuddy reported), saves
+      `table_model.pt`, and labels the new file with confidence/second-guess/review flags;
+      pointing it at a different-column or edited file refuses loudly instead of training on wrong rows.
+31. Open My Agent, add a small text file, then look at `backend/data/knowledge_pack.json`
+    (or the app data folder) in a text editor, and list the folder.
+    - **Expect:** the file starts with `{"format":"cnnbuddy.encrypted-local-state.v1"...` and does
+      **not** contain your document's text; a `knowledge_pack.json.key` sits beside it with
+      owner-only permissions. Deleting the `.key` and reopening makes the app refuse with
+      "key is missing" and leaves the file untouched (restore the key to continue).
+32. Relay smoke test, two processes on one machine: start `python -m app.relay --port 8899`
+    in a terminal, then (with a group created) call relay push from one store and relay
+    pull from another the way the backend does — or wait for the UI that will.
+    - **Expect:** messages sync through `http://127.0.0.1:8899`; the relay's terminal
+      prints no message text and keeps no log; a pull with a wrong token is refused;
+      stopping the relay makes pulls fail with "could not be reached" and changes
+      nothing locally. Across the real internet (public relay + TLS) is a later gate,
+      not claimed until it runs.
+33. Licence flow, all on this machine: `python -m app.licensing keygen --out k.key`,
+    then `issue --key k.key --serial TEST-001 --machine this-machine --out l.json`,
+    install `l.json`, run `status`, then edit one character of `l.json` and `verify` again.
+    - **Expect:** status shows the masked serial and "this computer"; the edited file is
+      refused with "signature does not match" and the installed licence is unchanged;
+      deleting the installed file returns the app to free mode (nothing breaks).
     - **Expect:** there isn't any. That is a known gap, not a bug.
+
+34. **Real-internet hole punch (the gate Wave 1 item 5 is not allowed to claim early).** On two
+    machines in different places (not the same Wi-Fi, ideally different ISPs), create a group on A,
+    join on B, start `python -m app.relay` where both can reach it (a public VPS with an open UDP
+    port — the STUN answer and the punch share that port number), then call `sync_real` on both.
+    - **Expect:** both report `path: "direct"` and the conversation appears on both within a
+      second or two; the relay's terminal shows only the small rendezvous publish/fetch, not the
+      messages themselves during the direct phase.
+    - If either side reports `path: "relay"`: messages must STILL arrive (the relay round-trip
+      runs either way — that is the fallback working, not a failure). Note which side refused the
+      punch; symmetric NATs are a known limit, and "direct failed, relay carried it" is the
+      honest outcome to record here, never "broken".
+    - Local-only runs (two processes on one machine, `127.0.0.1`) prove the protocol, not the
+      punch: those are already covered by tests and do **not** close this gate.
+
+35. **Username screen and message actions (Wave 1 item 6), in the app window:** with
+    `CNNBUDDY_LAN_GROUPS=1`, open the groups view on a fresh data folder — the first panel must
+    offer a username (3–24 characters) before any group exists. Pick one, create a group, post a
+    message, and check the message header shows `@yourname` rather than a machine id; a second
+    computer joining with its own username shows `@theirname` on your screen after sync.
+    - **Expect:** creating a username twice is refused with a plain message; choosing a username
+      after groups already exist is refused with "before creating or joining groups"; Block hides
+      that author's messages on this computer only (other members still see them, and the blocked
+      bar offers Unblock); Report asks for a reason and states that moderators must read it —
+      nothing disappears for anyone else because of a report.
 
 ---
 
@@ -139,7 +197,7 @@ Each of these trains, exports and predicts, but none has ever been run.
   the exporters' refusals, and LAN group crypto/limits.
 - Anything that does not exist yet and is labelled as such in the app: Inception, U-Net with skips,
   transformers, LSTM/GRU, freezing layers, distillation, pruning, ensembles, hyperparameter sweeps,
-  TFLite/CoreML export, code export for spreadsheet models, `.xlsx` reading, OCR, video.
+  TFLite/CoreML export, OCR, video.
 
 If a line fails, the interesting part is the **exact message** — most of this branch was written so
 that a refusal names the block, the reason and the way forward. A wrong answer with no message is

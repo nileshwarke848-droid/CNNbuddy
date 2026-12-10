@@ -23,7 +23,7 @@ HEIC_EXTS = (".heic", ".heif")
 # Formats that only look like pictures but are not supported at all. Saying this
 # out loud beats a generic "could not read this picture".
 NOT_PICTURES = {
-    ".xlsx": "Excel workbooks (.xlsx) are not pictures. Save the sheet as .csv and train a spreadsheet model instead.",
+    ".xlsx": "Excel workbooks (.xlsx) are not pictures — upload them as a spreadsheet instead (CNNbuddy reads the first sheet).",
     ".xls": "Old Excel files (.xls) are not pictures. Save the sheet as .csv and train a spreadsheet model instead.",
     ".pdf": "PDFs are not pictures here. Save the page as .png or .jpg, or use My Agent for document questions.",
     ".svg": "SVG is vector art, which this reader cannot open. Export it as .png first.",

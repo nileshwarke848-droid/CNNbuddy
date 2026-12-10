@@ -53,7 +53,7 @@ def test_looks_like_heic_does_not_depend_on_the_plugin(no_heif):
 
 
 def test_non_pictures_get_a_useful_answer_instead_of_a_shrug(no_heif):
-    assert "csv" in image_formats.refusal_for("sales.xlsx").lower()
+    assert "spreadsheet instead" in image_formats.refusal_for("sales.xlsx").lower()
     assert "csv" in image_formats.refusal_for("sales.xls").lower()
     assert "PDF" in image_formats.refusal_for("report.pdf")
     assert "png" in image_formats.refusal_for("logo.svg")

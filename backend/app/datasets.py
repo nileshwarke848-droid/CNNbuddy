@@ -408,7 +408,8 @@ def _csv_health(name: str) -> dict:
 
 
 def safe_slug(name: str) -> str:
-    slug = re.sub(r"[^A-Za-z0-9_-]+", "_", (name or "").strip()).strip("_")
+    from .tables import slugify  # one set of slug rules for the whole app
+    slug = slugify(name)
     if not slug:
         raise ValueError("Dataset name is required.")
     return slug[:64]

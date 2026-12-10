@@ -13,8 +13,10 @@
 
 **What is left to build:**
 
+0. **[MASTER_PLAN.md](./MASTER_PLAN.md)** — the wave map and product development vision: north star (P2P groups, username-only chats, collective data, shared compute, specialised models), Waves 0–5 in build order, the tamper-proof rules, honest walls, and the decisions log. Read this first if you want the whole picture.
+
 6. **[ROADMAP_2_AUDIT.md](./ROADMAP_2_AUDIT.md)** — the CNNbuddy 2.0 roadmap checked item by item against the code: what is already built, what simply has not been written yet, and what should **not** be built (with the reason and the file that proves it). Read this before planning any new feature.
-7. **[ADVISORY_TEXT_AND_LEXICONS.md](./ADVISORY_TEXT_AND_LEXICONS.md)** — “should CNNbuddy learn language?” asked of a scripted panel of six advisors: LLM-style layers and bundled lexicons are **not** approved, a character-level “sort my text” model is, and three real language bugs (Devanagari tokenising, ASCII-only names, English-only stopwords) should be fixed either way.
+7. **[ADVISORY_TEXT_AND_LEXICONS.md](./ADVISORY_TEXT_AND_LEXICONS.md)** — “should CNNbuddy learn language?” asked of a scripted panel of six advisors: LLM-style layers and bundled lexicons are **not** approved, a character-level “sort my text” model is, and three real language bugs (Devanagari tokenising, ASCII-only names, English-only stopwords) — all three fixed on 2026-12-08.
 
 **How it works underneath:**
 

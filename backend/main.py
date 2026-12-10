@@ -21,6 +21,8 @@ from app.predict import STORE as PREDICT_STORE, MAX_PREVIEW_ROWS as PREDICT_PREV
 from app.datasets import dataset_health, list_custom, list_csv, safe_slug, safe_join, normalize_custom_root, scan_user_folder, CUSTOM_ROOT, CSV_ROOT, IMG_EXTS
 from app import image_formats
 from app.export import export_pytorch_code, export_keras_code, export_onnx_model, KerasUnsupportedError
+from app.export_tables import export_table_code, TableExportError
+from app.xlsx import convert_xlsx_to_csv, XlsxError
 from app.content import GUIDE, FAQ, ABOUT
 from app.shapes import simulate_shapes, dataset_meta
 from app.model import build_model, build_table_model
@@ -124,6 +126,19 @@ class LanExchangeRequest(BaseModel):
 
 class LanFileSyncRequest(BaseModel):
     peerUrl: str
+
+
+class IdentityCreateRequest(BaseModel):
+    username: str
+
+
+class LanBlockRequest(BaseModel):
+    peerId: str
+
+
+class LanReportRequest(BaseModel):
+    peerId: str
+    reason: str = ""
 
 
 class LanRetentionRequest(BaseModel):
@@ -353,7 +368,28 @@ async def upload_csv(file: UploadFile = File(...), name: str = Form(...)):
     MAX_CSV_BYTES = 64 * 1024 * 1024  # 64 MB — plenty for tabular data, refuses abuse
     raw = await file.read()
     if len(raw) > MAX_CSV_BYTES:
-        raise HTTPException(413, "CSV is larger than 64 MB — please trim it first.")
+        raise HTTPException(413, "Spreadsheet is larger than 64 MB — please trim it first.")
+    filename = (file.filename or "").lower()
+    if filename.endswith(".xls") and not filename.endswith(".xlsx"):
+        raise HTTPException(400, "Old-style .xls files cannot be read — open the file and use Save As → 'Excel Workbook (.xlsx)' or 'CSV (comma delimited)'.")
+    if filename.endswith(".xlsx") or raw[:4] == b"PK\x03\x04":
+        # .xlsx: convert the first sheet to CSV (stdlib reader), then the
+        # normal spreadsheet pipeline takes over unchanged.
+        dest = os.path.join(CSV_ROOT, f"{slug}.csv")
+        tmp = os.path.join(CSV_ROOT, f".{slug}.upload.xlsx")
+        try:
+            with open(tmp, "wb") as fh:
+                fh.write(raw)
+            try:
+                convert_xlsx_to_csv(tmp, dest)
+            except XlsxError as exc:
+                if os.path.exists(dest):
+                    os.remove(dest)
+                raise HTTPException(400, str(exc)) from exc
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        return next((d for d in list_csv() if d["name"] == slug), {"id": f"csv:{slug}", "name": slug})
     text = raw.decode("utf-8", errors="ignore")
     lines = [l for l in text.splitlines() if l.strip()]
     if len(lines) < 3:
@@ -393,7 +429,25 @@ def train(req: TrainRequest):
 @app.post("/api/export")
 def export(req: ExportRequest, request: Request):
     if str(req.dataset).lower().startswith("csv:"):
-        raise HTTPException(400, "Code export covers picture models only so far — a spreadsheet model does train from your canvas blocks, but there is no export for it yet. Use an image dataset (mnist / fashion / cifar10 / your own image folder).")
+        # Spreadsheet models export as one standalone PyTorch script (stage 2c).
+        if req.kind == "onnx":
+            raise HTTPException(400, "ONNX export covers picture models — a spreadsheet model is a small dense network, so export it as a PyTorch script instead.")
+        if req.kind != "pytorch":
+            raise HTTPException(400, "Spreadsheet models export as a standalone PyTorch script — use Export PyTorch.")
+        name = req.dataset.split(":", 1)[1]
+        spec = None
+        if table_specs.spec_exists(name):
+            try:
+                spec = table_specs.load_spec(name)
+            except table_specs.TableError:
+                spec = None
+        if spec is None:
+            spec = _table_spec_for(name)  # raises 404/400 with a beginner-readable sentence
+        try:
+            code = export_table_code(spec, req.layers)
+        except TableExportError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {"filename": "table_model.py", "code": code}
     try:
         if req.kind == "keras":
             return {"filename": "model_keras.py", "code": export_keras_code(req.layers, req.dataset)}
@@ -1032,6 +1086,34 @@ def game_export(fmt: str):
 
 # ===== Opt-in LAN groups =====
 
+@app.get("/api/identity")
+def identity_status(request: Request):
+    _require_lan_groups(request, local_ui=True)
+    return LAN_GROUPS.identity_status()
+
+
+@app.post("/api/identity")
+def identity_create(req: IdentityCreateRequest, request: Request):
+    """Choose this computer's username (first run only).
+
+    The identity becomes the group account key, so it must exist before any
+    group does — existing groups refuse the adoption rather than half-apply it.
+    """
+    _require_lan_groups(request, local_ui=True)
+    try:
+        if LAN_GROUPS.list_groups():
+            raise ValueError(
+                "This computer already has groups signed with its current key. "
+                "Choose a username before creating or joining groups.")
+        from app.identity import DEFAULT_PATH as identity_path
+        from app.identity import Identity
+        Identity.create(identity_path, req.username)
+        result = LAN_GROUPS.adopt_identity()
+        return {**result, "created": True}
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 @app.get("/api/lan-groups/status")
 def lan_group_status():
     enabled = os.environ.get("CNNBUDDY_LAN_GROUPS") == "1"
@@ -1127,6 +1209,54 @@ def lan_group_post(group_id: str, req: LanMessageRequest, request: Request):
         return {"message": message}
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/lan-groups/{group_id}/block")
+def lan_group_block(group_id: str, req: LanBlockRequest, request: Request):
+    _require_lan_groups(request, local_ui=True)
+    try:
+        return LAN_GROUPS.block_member(group_id, req.peerId)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/lan-groups/{group_id}/unblock")
+def lan_group_unblock(group_id: str, req: LanBlockRequest, request: Request):
+    _require_lan_groups(request, local_ui=True)
+    try:
+        return LAN_GROUPS.unblock_member(group_id, req.peerId)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.get("/api/lan-groups/{group_id}/blocked")
+def lan_group_blocked(group_id: str, request: Request):
+    _require_lan_groups(request, local_ui=True)
+    try:
+        return {"blocked": LAN_GROUPS.list_blocked(group_id)}
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@app.post("/api/lan-groups/{group_id}/report")
+def lan_group_report(group_id: str, req: LanReportRequest, request: Request):
+    _require_lan_groups(request, local_ui=True)
+    try:
+        return LAN_GROUPS.report_member(group_id, req.peerId, req.reason)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.get("/api/lan-groups/{group_id}/reports")
+def lan_group_reports(group_id: str, request: Request):
+    _require_lan_groups(request, local_ui=True)
+    try:
+        return {"reports": LAN_GROUPS.reports(group_id)}
+    except ValueError as exc:
+        message = str(exc)
+        if "moderator" in message:
+            raise HTTPException(403, message) from exc
+        raise HTTPException(404, message) from exc
 
 
 @app.get("/api/lan-files/{group_id}")

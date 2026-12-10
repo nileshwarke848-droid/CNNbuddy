@@ -471,8 +471,8 @@ export default function App() {
     if (tool.kind === 'action') {
       switch (tool.action) {
         case 'gamelab': setView('game'); break
-        case 'export_pytorch': setExportAsk('pytorch'); break
-        case 'export_keras': setExportAsk('keras'); break
+        case 'export_pytorch': openExport('pytorch'); break
+        case 'export_keras': openExport('keras'); break
         case 'export_onnx': exportOnnx(); break
         case 'enable_augmentation':
           setSettings((current) => ({ ...current, augment: true }))
@@ -709,8 +709,8 @@ export default function App() {
 
   const exportCode = async (kind: 'pytorch' | 'keras', mode: 'backend' | 'quick') => {
     const ds = String(settings.dataset).toLowerCase()
-    if (ds.startsWith('csv:')) {
-      showToast('Code export covers picture models only so far — a spreadsheet model does train from your canvas blocks, but there is no export for it yet.')
+    if (ds.startsWith('csv:') && mode === 'quick') {
+      showToast('Spreadsheet models export through the local backend — the offline quick exporter covers picture models only.')
       return
     }
     if (mode === 'backend') {
@@ -749,6 +749,18 @@ export default function App() {
     } catch (err: any) {
       showToast(`Can't export: ${err?.message ?? err}`)
     }
+  }
+
+  const openExport = (kind: 'pytorch' | 'keras') => {
+    if (String(settings.dataset).toLowerCase().startsWith('csv:')) {
+      if (kind === 'keras') {
+        showToast('Spreadsheet models export as a standalone PyTorch script — Keras does not cover them yet.')
+        return
+      }
+      void exportCode('pytorch', 'backend')
+      return
+    }
+    setExportAsk(kind)
   }
 
   const exportOnnx = async () => {
@@ -896,8 +908,8 @@ export default function App() {
                 Load
                 <input type="file" accept=".json" onChange={loadProject} hidden />
               </label>
-              <button onClick={() => setExportAsk('pytorch')}>Export PyTorch</button>
-              <button onClick={() => setExportAsk('keras')}>Export Keras</button>
+              <button onClick={() => openExport('pytorch')}>Export PyTorch</button>
+              <button onClick={() => openExport('keras')}>Export Keras</button>
               <button onClick={exportOnnx} disabled={!backendOnline} title="Requires trained weights and the local backend">Export ONNX</button>
               <button onClick={exportScript} title="Runnable training script with your layers and Train-panel settings baked in">Train Script</button>
               <button onClick={exportDdpScript} title="Multi-PC training over your LAN — torchrun + DistributedDataParallel. Honest speeds, data never leaves each node">🌐 DDP Script</button>
@@ -1105,7 +1117,7 @@ export default function App() {
           onClose={() => setPaletteOpen(false)}
           onTool={(tool) => { handleTool(tool); setPaletteOpen(false) }}
           onNavigate={(v) => setView(v)}
-          onExport={(kind) => { setView('maker'); kind === 'script' ? exportScript() : kind === 'ddp' ? exportDdpScript() : kind === 'pipe' ? exportPipeScript() : setExportAsk(kind) }}
+          onExport={(kind) => { setView('maker'); kind === 'script' ? exportScript() : kind === 'ddp' ? exportDdpScript() : kind === 'pipe' ? exportPipeScript() : openExport(kind) }}
           onSave={saveProject}
           onTrain={() => { setView('maker'); train() }}
           onNewProject={newProject}
