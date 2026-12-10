@@ -172,13 +172,35 @@ declared gates** in MANUAL_TEST_CHECKLIST, never claimed before they run.
 
 ## Wave 2 — groups at scale (reference code → live proof)
 
-- **Honesty ladder:** 2 real PCs → 10 → 100s. Each step measures what the docs
-  actually promise: setup pain, failure recovery, privacy, whether the combined
-  result is genuinely better. Nothing is called "at scale" until a rung passes.
-- **Large-group transport:** `group_scale.py`'s broadcast-style design (a 4,000-
-  member group is not 4,000 simultaneous connections) becomes the real transport.
-- **Capability gossip:** members signed-announce "I have GPU / I need compute /
-  I can label" — the matchmaking layer that Waves 3–4 consume.
+Build order (each item unit-tested in-sandbox; the honesty ladder closes the wave):
+
+1. **Tail-only sync — O(delta), not O(feed)** — today every exchange ships the
+   whole feed both ways. Make the digest do its job: remember each peer's last
+   confirmed digest, send only what they lack (full feed on first contact),
+   reply with only what the requester lacks. Same signatures, same
+   verification, compatible with old peers (over-sending stays safe because
+   feed apply is idempotent). This is the precondition for everything else —
+   at 2,000 entries × N members the current protocol is the bottleneck.
+2. **Post-triggered bounded fanout** — when a member posts (or receives new
+   entries), forward immediately to up to F (default 8, the
+   `group_scale.fanout_tree` bound) saved reachable peers instead of waiting
+   for the auto-sync interval; those peers forward onward (epidemic).
+   Termination is free: a node that applies zero new entries does not
+   re-forward. Honest shape: a *single global tree* would need an address for
+   every member, and private groups deliberately have none — so the reference
+   tree becomes bounded-degree forwarding over the peers you can actually
+   reach, with idempotent feed apply making loops impossible.
+3. **Capability gossip** — members signed-announce "I have GPU / I need
+   compute / I can label" as feed records (latest per author wins, banned
+   authors' announcements hidden), queryable per group — the matchmaking layer
+   Waves 3–4 consume. Store API + route + a small panel in the group screen.
+4. **Honesty ladder + docs in step** — `scripts/scale_ladder.py` runs N
+   (10/50/100) in-process stores over a wired graph and measures delivery
+   rate, hops, wall time and bytes — **labelled simulation, never a rung**.
+   The real rungs stay manual gates: 2 real PCs → 10 → 100s, each recording
+   setup pain, failure recovery and privacy (checklist 36–38). Nothing is
+   called "at scale" until a rung passes; GROUPS_AT_SCALE §6 and
+   WHATS_MISSING close with the measured numbers.
 
 ---
 
@@ -307,6 +329,7 @@ professionals at Rung 3; labs at Rung 4.
 | 2026-12-08 | Scope: 2c remainder + honesty fixes ("2c_b"); **no printable report**; docs updated as code lands |
 | 2026-12-08 | North star restated: P2P groups + compute sharing, local-first, username-only chats, collective data, specialised models (4B rocket-science flagship), learner→lab progression, tamper-proof |
 | 2026-12-08 | **Pricing deferred from the docs** (owner: "do not add pricing yet") — no price numbers in the repo until the owner sets them for real |
+| 2026-12-10 | Wave 2 transport shape | One global fanout tree would require an address per member — private groups deliberately have none. The reference tree becomes bounded-degree (F=8) epidemic forwarding over reachable peers; feed apply is idempotent so loops are impossible; simulation numbers are labelled simulation, and the real rungs (checklist 36–38) are the only things called "at scale" |
 | 2026-12-08 | NAT punch claims | `sync_real` reports `path: "direct"` only when the peer's authenticated probe actually arrived, otherwise `"relay"`; the real-internet run is checklist 34 — until it passes on two real networks the docs say "hole-punching, tested on local sockets", never "works across the internet" |
 | 2026-12-08 | Wave 1 items 1–2 shipped: `app/identity.py` (Ed25519 identity, signed username claims, first-seen registry with deterministic renames) + claims riding the signed group feed with `messages()` display names; identity key becomes the group account key at store open; 367 backend tests green |
 | 2026-12-08 | Wave 1 items 3–4 shipped: `app/moderation.py` + store APIs (signed ban/unban records in the feed, forged bans inert, bans hide messages everywhere and release squatted names) and `app/relay.py` (ciphertext-only store-and-forward, capability mailboxes, HMAC-gated pulls that never register, `python -m app.relay`); 382 backend tests green |
