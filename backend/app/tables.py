@@ -53,7 +53,7 @@ MIN_ROWS = 2                          # hard floor (matches the previous behavio
 REVIEW_ROWS = 50                      # below this, warn that scores will be noisy
 MAX_PREDICT_ROWS = 200_000            # rows labelled in one prediction job
 
-_SLUG = re.compile(r"[^A-Za-z0-9_-]+")
+_SLUG = re.compile(r"[^\w\u0300-\u036F\u0900-\u097F-]+", re.UNICODE)  # any script's letters/digits/marks
 _CURRENCY = "$€£₹¥₽₩"
 _THOUSANDS = re.compile(r"^[+-]?\d{1,3}(,\d{3})+(\.\d+)?$")
 
@@ -68,12 +68,24 @@ class TableError(ValueError):
 
 def safe_name(name: str) -> str:
     """Filesystem-safe dataset name (same rules as datasets.safe_slug)."""
-    slug = _SLUG.sub("_", str(name or "").strip()).strip("_")
+    slug = slugify(name)
     if not slug:
         raise TableError("That spreadsheet name has no usable letters or numbers in it.")
     if len(slug) > 80:
         slug = slug[:80].rstrip("_")
     return slug
+
+
+def slugify(name: str) -> str:
+    """NFC-normalised filesystem-safe slug ("" when nothing usable remains).
+
+    One definition shared with datasets.safe_slug, so a name means the same
+    thing wherever it is used. Keeps letters, digits and combining marks of
+    any script (Devanagari matras are marks, not word characters).
+    """
+    import unicodedata
+    slug = _SLUG.sub("_", unicodedata.normalize("NFC", str(name or "")).strip()).strip("_")
+    return slug if any(ch.isalnum() for ch in slug) else ""
 
 
 def to_number(text: Any) -> Optional[float]:

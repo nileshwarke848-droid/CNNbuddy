@@ -12,7 +12,7 @@ def validate_onnx_config(layers, dataset: str = "mnist") -> dict:
     normalized_dataset = raw_dataset.casefold()
     if normalized_dataset.startswith("custom:"):
         slug = raw_dataset.split(":", 1)[1]
-        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", slug):
+        if not re.fullmatch(r"[\w\u0300-\u036F\u0900-\u097F-]{1,64}", slug, re.UNICODE):
             raise ValueError("Choose a valid custom image-folder dataset before exporting ONNX.")
         clean_layers, parameters = _clean_layer_list(layers, "custom")
         return {"dataset": f"custom:{slug}", "layers": clean_layers, "estimatedParameters": parameters}

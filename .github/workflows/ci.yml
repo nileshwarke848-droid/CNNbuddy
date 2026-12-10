@@ -33,7 +33,7 @@ jobs:
       - run: python -m compileall -q backend scripts
 
   parity:
-    name: TS ↔ Python shape-simulator parity
+    name: TS ↔ Python ↔ C++ shape-simulator parity
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -43,11 +43,39 @@ jobs:
         with: { python-version: '3.11' }
       - run: npm ci --no-audit --no-fund
         working-directory: frontend
-      - run: python scripts/check_simulators.py
+      - run: make -C native/core all
+      - run: python3 scripts/check_simulators.py
+
+  native:
+    name: Native app (C++ core + window + web)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - name: Build core engine + unit tests
+        run: make -C native/core all
+      - name: Run engine tests (62 checks)
+        run: ./native/build/cnnbuddy-test
+      - name: Build native window (X11 link probe)
+        run: make -C native/window all
+      - name: Headless window screenshot (selftest PNG)
+        run: ./native/build/cnnbuddy-window --selftest --out native/build/selftest.png
+      - name: Engine protocol smoke (datasets op)
+        run: echo '{"op":"datasets"}' | ./native/build/cnnbuddy
+      - name: Web server smoke
+        run: |
+          node native/web/server.js --port 8787 &
+          sleep 1
+          curl -sf localhost:8787/api/health
+          curl -sf -X POST localhost:8787/api/engine -H 'Content-Type: application/json' \
+            -d '{"op":"presets"}' | grep starter_cnn
+      - name: Shell scripts parse
+        run: bash -n native/install.sh native/start.sh
 
   shell:
     name: Shell scripts parse
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: bash -n install.sh start.sh CNNbuddy.app/Contents/MacOS/cnnbuddy
+      - run: bash -n install.sh start.sh CNNbuddy.app/Contents/MacOS/cnnbuddy native/install.sh native/start.sh

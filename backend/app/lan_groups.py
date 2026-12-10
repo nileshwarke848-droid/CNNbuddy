@@ -35,6 +35,25 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from .p2p import FeedEntry, FeedStore, generate_node_keypair, node_id
 
 from .paths import data_path
+from .identity import DEFAULT_PATH as IDENTITY_DEFAULT_PATH
+from .moderation import (REPORT_TYPE, ban_body, build_ban_state, is_hex_key,
+                         parse_moderation_body, report_body, unban_body)
+from .relay import (
+    MAX_BLOBS_PER_PUSH,
+    RelayClient,
+    decrypt_blob,
+    encrypt_blob,
+    mailbox_id,
+    relay_auth,
+)
+from .transport import (
+    ENTRY,
+    build_datagram,
+    discover_and_publish,
+    exchange_direct,
+    punch_target_from_relay,
+)
+from .identity import ClaimRegistry, Identity, claim_body, parse_claim_body
 from .local_storage_crypto import load_json as load_encrypted_json, load_or_create_key, save_json as save_encrypted_json
 
 DATA_PATH = data_path("lan_groups.json")
@@ -192,8 +211,11 @@ def _invite_code(group_id: str, name: str, key_hex: str, generation: int,
 
 class LanGroupStore:
     """Persistent local identity and signed message feeds for joined LAN groups."""
-    def __init__(self, path: str = DATA_PATH, discovery_port: int = DISCOVERY_PORT):
+    def __init__(self, path: str = DATA_PATH, discovery_port: int = DISCOVERY_PORT,
+                 identity_loader=None):
         self.path = os.path.abspath(path)
+        self._identity_loader = identity_loader
+        self._identity_cache: Identity | None = None
         self.discovery_port = int(discovery_port)
         self._lock = threading.RLock()
         self._seen_nonces: dict[tuple[str, str], float] = {}
@@ -209,6 +231,14 @@ class LanGroupStore:
         self._groups: dict[str, dict[str, Any]] = {}
         self._storage_key = load_or_create_key(self.path)
         self._load()
+        adopted = self._identity()
+        if adopted is not None:
+            # The username identity IS the account key: messages, invites and
+            # username claims are all signed by it, so a displayed name always
+            # speaks for the very key that writes. Choose a username before
+            # joining groups — an identity created later takes effect the next
+            # time the group store opens.
+            self._private_key = adopted.private_key
 
     @property
     def peer_id(self) -> str:
@@ -350,7 +380,13 @@ class LanGroupStore:
                     "auto_sync_peers": [str(url) for url in item.get("auto_sync_peers", [])[:MAX_AUTO_SYNC_PEERS] if isinstance(url, str)],
                     "auto_sync_interval_seconds": min(MAX_AUTO_SYNC_INTERVAL_SECONDS, max(MIN_AUTO_SYNC_INTERVAL_SECONDS, int(item.get("auto_sync_interval_seconds", 300)))),
                     "owner_key": Ed25519PrivateKey.from_private_bytes(owner_raw) if owner_raw else None,
-                    "owner_pub": item.get("owner_pub"), "revoked_peers": list(item.get("revoked_peers", [])), "feed": feed,
+                    "owner_pub": item.get("owner_pub"), "revoked_peers": list(item.get("revoked_peers", [])),
+                    "mod_keys": [key for key in item.get("mod_keys", [])
+                                 if is_hex_key(key)] or ([item["owner_pub"]]
+                                 if is_hex_key(item.get("owner_pub")) else []),
+                    "blocked": [str(value) for value in item.get("blocked", [])
+                                if isinstance(value, str)][:200],
+                    "feed": feed,
                 }
             except (ValueError, KeyError, TypeError):
                 continue
@@ -370,6 +406,7 @@ class LanGroupStore:
                            "auto_sync_interval_seconds": group.get("auto_sync_interval_seconds", 300),
                            "owner_private_key": owner_raw, "owner_pub": group.get("owner_pub"),
                            "revoked_peers": list(group.get("revoked_peers", [])),
+                           "blocked": list(group.get("blocked", [])),
                            "entries": [_entry_dict(entry) for chain in group["feed"].chains.values() for entry in chain]}
         value = {"private_key": self._private_key.private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw, serialization.NoEncryption()).hex(), "groups": groups}
         save_encrypted_json(self.path, value, self._storage_key, purpose="lan-groups")
@@ -524,7 +561,8 @@ class LanGroupStore:
                 raise ValueError("This computer can join up to 20 LAN groups.")
             gid = str(uuid.uuid4()); key_hex = secrets.token_hex(32); owner_key = self._private_key
             group = {"id": gid, "name": name, "key": key_hex, "generation": 1, "retention_seconds": 0, "owner_key": owner_key,
-                     "owner_pub": self._public_key_hex(), "revoked_peers": [], "feed": FeedStore()}
+                     "owner_pub": self._public_key_hex(), "revoked_peers": [],
+                     "mod_keys": [self._public_key_hex()], "blocked": [], "feed": FeedStore()}
             self._groups[gid] = group; self._save()
             return {"id": gid, "name": name, "inviteCode": _invite_code(gid, name, key_hex, 1, owner_key), "peerId": self.peer_id, "ownerSupported": True}
 
@@ -566,6 +604,51 @@ class LanGroupStore:
             self._save()
             code = self._new_group_invite(group)
             return {"id": group_id, "name": group["name"], "inviteCode": code, "generation": group["generation"]}
+
+    def ban_member(self, group_id: str, peer_id: str, reason: str = "") -> dict[str, Any]:
+        """Write a signed ban record into this moderator's feed chain."""
+        with self._lock:
+            group = self._get_group(group_id)
+            self._require_moderator(group)
+            if peer_id in (self.peer_id, self._public_key_hex()):
+                raise ValueError("You cannot ban yourself.")
+            known = {node_id(author): author for author in group["feed"].chains}
+            values = set(known.values())
+            subject = known.get(peer_id) or (peer_id if peer_id in values else None)
+            if subject is None:
+                raise ValueError("Choose a valid known group member.")
+            if subject in set(self._moderator_keys(group)):
+                raise ValueError("Moderators cannot be banned here — the owner must remove them instead.")
+            self._check_rate(group_id, self.peer_id, "ban", 30)
+            group["feed"].append(self._public_key_hex(), self._private_key,
+                                 ban_body(subject, reason))
+            self._save()
+            return {"banned": True, "subject": subject, "peerId": peer_id,
+                    "reason": str(reason or "")[:200]}
+
+    def unban_member(self, group_id: str, peer_id: str) -> dict[str, Any]:
+        with self._lock:
+            group = self._get_group(group_id)
+            self._require_moderator(group)
+            known = {node_id(author): author for author in group["feed"].chains}
+            values = set(known.values())
+            subject = known.get(peer_id) or (peer_id if peer_id in values else None)
+            if subject is None:
+                raise ValueError("Choose a valid known group member.")
+            group["feed"].append(self._public_key_hex(), self._private_key,
+                                 unban_body(subject))
+            self._save()
+            return {"banned": False, "subject": subject, "peerId": peer_id}
+
+    def list_bans(self, group_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            group = self._get_group(group_id)
+            return [
+                {"subject": subject, "peerId": node_id(subject),
+                 "reason": info.get("reason", ""), "by": info.get("by"),
+                 "at": info.get("at")}
+                for subject, info in sorted(self._ban_state(group).items())
+            ]
 
     def remove_member(self, group_id: str, peer_id: str) -> dict[str, Any]:
         with self._lock:
@@ -636,20 +719,59 @@ class LanGroupStore:
             if self._prune_expired(group):
                 self._save()
             revoked = set(group.get("revoked_peers", []))
+            banned = set(self._ban_state(group))
+            blocked = set(group.get("blocked", []))
+            registry = self._claim_registry(group, banned)
             from .lan_files import parse_manifest_body
             for chain in group["feed"].chains.values():
                 for entry in chain:
                     author = entry.author_id()
-                    if author not in revoked and entry.body is not None:
-                        attachment = parse_manifest_body(entry.body)
-                        text = (f"Shared file: {attachment['name']} ({attachment['size']:,} bytes)"
-                                if attachment else entry.body)
-                        message = {"author": author, "mine": author == self.peer_id,
-                                   "text": text, "timestamp": entry.timestamp, "seq": entry.seq}
-                        if attachment:
-                            message["attachment"] = attachment
-                        messages.append(message)
+                    if author in revoked or entry.body is None:
+                        continue
+                    if author in blocked:
+                        continue  # hidden on THIS computer only — a local block, not a ban
+                    if entry.author_pub in banned:
+                        continue  # hidden by an active moderator ban
+                    if parse_claim_body(entry.body) is not None:
+                        continue  # identity claim, not chat
+                    if parse_moderation_body(entry.body) is not None:
+                        continue  # moderation record, not chat
+                    attachment = parse_manifest_body(entry.body)
+                    text = (f"Shared file: {attachment['name']} ({attachment['size']:,} bytes)"
+                            if attachment else entry.body)
+                    message = {"author": author,
+                               "username": registry.display(entry.author_pub) or author,
+                               "mine": author == self.peer_id,
+                               "text": text, "timestamp": entry.timestamp, "seq": entry.seq}
+                    if attachment:
+                        message["attachment"] = attachment
+                    messages.append(message)
             return sorted(messages, key=lambda item: (item["timestamp"], item["author"], item["seq"]))
+
+    @staticmethod
+    def _claim_registry(group: dict[str, Any], banned: set[str] | None = None) -> ClaimRegistry:
+        """Rebuild username bindings from every claim in the group, applied in
+        the global order (timestamp, author, seq) so all members agree. Claims
+        from banned keys are skipped, so a ban releases the name too."""
+        banned = banned or set()
+        pending = []
+        for author_pub, chain in group["feed"].chains.items():
+            if author_pub in banned:
+                continue
+            for entry in chain:
+                if entry.body is None:
+                    continue
+                claim = parse_claim_body(entry.body)
+                if claim is None:
+                    continue
+                if str(claim.get("pub", "")) != author_pub:
+                    continue  # a claim only speaks for the key whose chain carries it
+                pending.append(((entry.timestamp, entry.author_pub, entry.seq), claim))
+        pending.sort(key=lambda item: item[0])
+        registry = ClaimRegistry()
+        for _, claim in pending:
+            registry.apply(claim)
+        return registry
 
     def post_message(self, group_id: str, text: str) -> dict[str, Any]:
         text = str(text)
@@ -659,10 +781,179 @@ class LanGroupStore:
             group = self._get_group(group_id)
             if self.peer_id in group.get("revoked_peers", []):
                 raise ValueError("This computer was removed from the group and cannot post messages.")
+            if self._public_key_hex() in self._ban_state(group):
+                raise ValueError("This computer was banned from the group and cannot post messages.")
             self._check_rate(group_id, self.peer_id, "message", 60)
+            self._ensure_own_claim(group)
             entry = group["feed"].append(self._public_key_hex(), self._private_key, text)
             self._save()
             return {"author": self.peer_id, "mine": True, "text": entry.body, "timestamp": entry.timestamp, "seq": entry.seq}
+
+    def _moderator_keys(self, group: dict[str, Any]) -> list[str]:
+        keys = [key for key in group.get("mod_keys", []) if is_hex_key(key)]
+        if not keys and is_hex_key(group.get("owner_pub")):
+            keys = [group["owner_pub"]]  # groups predating mod_keys
+        return keys
+
+    def _ban_state(self, group: dict[str, Any]) -> dict[str, dict]:
+        """Active bans rebuilt from moderator chains only, in global order."""
+        moderators = set(self._moderator_keys(group))
+        records = []
+        for author_pub, chain in group["feed"].chains.items():
+            if author_pub not in moderators:
+                continue
+            for entry in chain:
+                if entry.body is None:
+                    continue
+                record = parse_moderation_body(entry.body)
+                if record is not None:
+                    records.append(((entry.timestamp, entry.author_pub, entry.seq),
+                                    author_pub, record))
+        return build_ban_state(records, moderators)
+
+    def _require_moderator(self, group: dict[str, Any]) -> None:
+        if self._public_key_hex() not in set(self._moderator_keys(group)):
+            raise ValueError("Only a group moderator can do that.")
+
+    def identity_status(self) -> dict[str, Any]:
+        """What the username setup screen needs: does this computer have a
+        name yet, and which key speaks for it."""
+        with self._lock:
+            ident = self._identity()
+            return {"exists": ident is not None,
+                    "username": ident.username if ident else None,
+                    "peerId": self.peer_id}
+
+    def adopt_identity(self) -> dict[str, Any]:
+        """Make the username identity this store's account key.
+
+        Safe only while the store has no groups: every invite, ban and message
+        already signed with the old key would otherwise stop matching this
+        computer's identity. Callers get a plain refusal, never a silent
+        half-adoption.
+        """
+        with self._lock:
+            ident = self._identity()
+            if ident is None:
+                raise ValueError("There is no identity on this computer yet. Choose a username first.")
+            if self._groups:
+                raise ValueError(
+                    "This computer already has groups signed with its current key. "
+                    "Choose a username before creating or joining groups — an "
+                    "existing group's key cannot be changed safely.")
+            self._private_key = ident.private_key
+            self._save()
+            return {"adopted": True, "username": ident.username, "peerId": self.peer_id}
+
+    def block_member(self, group_id: str, peer_id: str) -> dict[str, Any]:
+        """Hide one author's messages on THIS computer only.
+
+        A local block never enters the feed: other members keep seeing what
+        they see, nothing is revoked, and the blocked computer is not told.
+        """
+        with self._lock:
+            group = self._get_group(group_id)
+            peer_id = str(peer_id)
+            if not peer_id or peer_id in (self.peer_id, self._public_key_hex()):
+                raise ValueError("You cannot block yourself.")
+            blocked = group.setdefault("blocked", [])
+            if peer_id in blocked:
+                return {"blocked": peer_id, "count": len(blocked), "already": True}
+            if len(blocked) >= 100:
+                raise ValueError("This computer blocks up to 100 authors at once. Unblock one first.")
+            blocked.append(peer_id)
+            self._save()
+            return {"blocked": peer_id, "count": len(blocked), "already": False}
+
+    def unblock_member(self, group_id: str, peer_id: str) -> dict[str, Any]:
+        with self._lock:
+            group = self._get_group(group_id)
+            peer_id = str(peer_id)
+            blocked = group.setdefault("blocked", [])
+            if peer_id not in blocked:
+                raise ValueError("That author is not blocked on this computer.")
+            blocked.remove(peer_id)
+            self._save()
+            return {"unblocked": peer_id, "count": len(blocked)}
+
+    def list_blocked(self, group_id: str) -> list[str]:
+        with self._lock:
+            return list(self._get_group(group_id).get("blocked", []))
+
+    def report_member(self, group_id: str, peer_id: str, reason: str = "") -> dict[str, Any]:
+        """Write a signed report into this member's feed chain.
+
+        Reports carry no power — they are ordinary signed entries any member
+        may write; only moderators read them through `reports()`.
+        """
+        with self._lock:
+            group = self._get_group(group_id)
+            if peer_id in (self.peer_id, self._public_key_hex()):
+                raise ValueError("You cannot report yourself.")
+            known = {node_id(author): author for author in group["feed"].chains}
+            values = set(known.values())
+            subject = known.get(peer_id) or (peer_id if peer_id in values else None)
+            if subject is None:
+                raise ValueError("Choose a valid known group member.")
+            self._check_rate(group_id, self.peer_id, "report", 30)
+            group["feed"].append(self._public_key_hex(), self._private_key,
+                                 report_body(subject, reason))
+            self._save()
+            return {"reported": True, "subject": subject, "peerId": peer_id,
+                    "reason": str(reason or "")[:500]}
+
+    def reports(self, group_id: str) -> list[dict[str, Any]]:
+        """Signed reports for moderators, in global order. Moderator-only."""
+        with self._lock:
+            group = self._get_group(group_id)
+            self._require_moderator(group)
+            found = []
+            for author_pub, chain in group["feed"].chains.items():
+                for entry in chain:
+                    if entry.body is None:
+                        continue
+                    record = parse_moderation_body(entry.body)
+                    if record is None or record.get("type") != REPORT_TYPE:
+                        continue
+                    found.append(((entry.timestamp, entry.author_pub, entry.seq),
+                                  {"subject": record["subject"],
+                                   "reason": str(record.get("reason", ""))[:500],
+                                   "at": record.get("issued_at"),
+                                   "by": node_id(author_pub),
+                                   "seq": entry.seq}))
+            found.sort(key=lambda item: item[0])
+            return [item[1] for item in found]
+
+    def _identity(self) -> Identity | None:
+        """This computer's identity, or None when no username has been chosen.
+
+        The default reads the standard local identity file (fast miss when it
+        does not exist); tests inject their own loader. A found identity is
+        cached for the store's lifetime — creating an identity is an explicit
+        user action, not something that changes under a running store.
+        """
+        if self._identity_cache is not None:
+            return self._identity_cache
+        if self._identity_loader is not None:
+            found = self._identity_loader()
+        else:
+            found = Identity.load_or_none(IDENTITY_DEFAULT_PATH)
+        if found is not None:
+            self._identity_cache = found
+        return found
+
+    def _ensure_own_claim(self, group: dict[str, Any]) -> None:
+        """Append the signed username claim once per chain, before the first
+        message, so every member — now or after syncing later — can show names."""
+        ident = self._identity()
+        if ident is None:
+            return
+        account_pub = self._public_key_hex()
+        for entry in group["feed"].chains.get(account_pub, []):
+            if entry.body is not None and parse_claim_body(entry.body) is not None:
+                return
+        claim = ident.make_claim(subject_pub=account_pub)
+        group["feed"].append(account_pub, self._private_key, claim_body(claim))
 
     def _public_key_hex(self) -> str:
         return self._private_key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw).hex()
@@ -762,6 +1053,140 @@ class LanGroupStore:
                 raise ValueError("Some messages failed their safety checks, so they were not added.")
             group["feed"] = candidate; self._save()
             return {"received": result["applied"], "alreadyHad": result["skipped"], "peer": base}
+
+    def relay_push(self, group_id: str, relay_url: str) -> dict[str, Any]:
+        """Send this group's signed feed to the relay as one encrypted blob.
+
+        The relay learns the mailbox id and opaque ciphertext — never the
+        group key, never an entry, never a word of any message.
+        """
+        with self._lock:
+            group = self._get_group(group_id)
+            key = group["key"]
+            entries = [_entry_dict(entry)
+                       for chain in group["feed"].chains.values()
+                       for entry in chain]
+            if not entries:
+                raise ValueError("There is nothing to send to the relay yet.")
+            blob = encrypt_blob(key, {"entries": entries})
+            RelayClient(relay_url).push(mailbox_id(key), relay_auth(key), [blob])
+            return {"pushed": len(entries), "blobs": 1}
+
+    def relay_pull(self, group_id: str, relay_url: str) -> dict[str, Any]:
+        """Fetch the relay's blobs for this group, decrypt, verify and apply.
+
+        Blobs that are not encrypted with this group's key are counted and
+        dropped; every entry that survives still has to pass the feed's own
+        signature and hash-chain checks before it becomes a message.
+        """
+        with self._lock:
+            group = self._get_group(group_id)
+            key = group["key"]
+            items = RelayClient(relay_url).pull(mailbox_id(key), relay_auth(key))
+            applied = skipped = rejected = undecryptable = 0
+            for item in items:
+                blob = item.get("blob") if isinstance(item, dict) else None
+                try:
+                    payload = decrypt_blob(key, blob)
+                except ValueError:
+                    undecryptable += 1
+                    continue
+                raw_entries = payload.get("entries") if isinstance(payload, dict) else None
+                if not isinstance(raw_entries, list):
+                    rejected += 1
+                    continue
+                parsed = []
+                for value in raw_entries:
+                    try:
+                        parsed.append(_entry_from(value))
+                    except (ValueError, KeyError, TypeError):
+                        rejected += 1
+                if parsed:
+                    summary = group["feed"].apply(parsed)
+                    applied += summary["applied"]
+                    skipped += summary["skipped"]
+                    rejected += summary["rejected"]
+            if applied:
+                self._save()
+            return {"applied": applied, "skipped": skipped, "rejected": rejected,
+                    "undecryptable": undecryptable, "blobs": len(items)}
+
+    def sync_real(self, group_id: str, relay_url: str, *, timeout: float = 4.0,
+                  punch_timeout: float = 2.5) -> dict[str, Any]:
+        """Real-internet sync: hole-punch first, relay round-trip always after.
+
+        Discovery (STUN on our own punching socket) and rendezvous (fresh
+        hints at the relay) decide whether a direct path is even attempted;
+        the exchange is best-effort, and the relay push/pull that follows
+        guarantees nothing was lost. `path` reports which path actually
+        carried the conversation — "direct" only when the peer answered.
+        """
+        with self._lock:
+            group = self._get_group(group_id)
+            key = group["key"]
+            box = mailbox_id(key)
+            auth = relay_auth(key)
+            node = self._public_key_hex()
+            entries = [_entry_dict(entry)
+                       for chain in group["feed"].chains.values()
+                       for entry in chain]
+            small = [entry for entry in entries
+                     if len(build_datagram(ENTRY, box, key, entry)) <= 1_100]
+            deferred = len(entries) - len(small)
+
+            result: dict[str, Any] = {"path": "relay", "direct": None,
+                                      "relay": None, "deferredToRelay": deferred,
+                                      "discovered": False}
+            counts = {"applied": 0, "rejected": 0}
+
+            def on_entry(body: dict) -> None:
+                try:
+                    parsed = _entry_from(body)
+                except (ValueError, KeyError, TypeError):
+                    counts["rejected"] += 1
+                    return
+                summary = group["feed"].apply([parsed])
+                counts["applied"] += summary["applied"]
+                counts["rejected"] += summary["rejected"]
+
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                sock.bind(("", 0))
+                try:
+                    discover_and_publish(sock, relay_url, box, auth, node,
+                                         timeout=min(2.0, timeout))
+                    result["discovered"] = True
+                except ValueError as exc:
+                    result["discoveryError"] = str(exc)
+                if result["discovered"]:
+                    hint = punch_target_from_relay(
+                        sock, relay_url, box, auth, node,
+                        wait=min(2.0, max(0.5, timeout / 2)))
+                    if hint is not None:
+                        exchange = exchange_direct(
+                            sock, (str(hint["ip"]), int(hint["udpPort"])),
+                            key, box, small, on_entry, timeout=punch_timeout)
+                        result["direct"] = {**exchange, **counts}
+                        if exchange["peerSeen"]:
+                            result["path"] = "direct"
+            finally:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+
+            if counts["applied"]:
+                self._save()
+            try:
+                result["relay"] = {
+                    "push": self.relay_push(group_id, relay_url),
+                    "pull": self.relay_pull(group_id, relay_url),
+                }
+            except ValueError as exc:
+                result["relay"] = {"error": str(exc)}
+                if result["path"] != "direct":
+                    raise  # nowhere to fall back to: fail loudly, not silently
+            return result
 
     @staticmethod
     def _validate_peer_url(peer_url: str) -> str:

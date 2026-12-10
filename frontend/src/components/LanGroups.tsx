@@ -44,11 +44,17 @@ interface SharedFile extends Attachment {
 }
 interface Message {
   author: string
+  username?: string
   mine: boolean
   text: string
   timestamp: number
   seq: number
   attachment?: Attachment
+}
+interface IdentityStatus {
+  exists: boolean
+  username: string | null
+  peerId: string
 }
 interface NearbyPeer {
   peerId: string
@@ -127,6 +133,9 @@ export default function LanGroups() {
   const [savedPeers, setSavedPeers] = useState<string[]>([])
   const [newPeer, setNewPeer] = useState('')
   const [search, setSearch] = useState('')
+  const [identity, setIdentity] = useState<IdentityStatus | null>(null)
+  const [newUsername, setNewUsername] = useState('')
+  const [blocked, setBlocked] = useState<string[]>([])
   const [unread, setUnread] = useState<Record<string, number>>({})
   const [alertsOn, setAlertsOn] = useState(false)
   const [alertsBlocked, setAlertsBlocked] = useState(false)
@@ -182,20 +191,35 @@ export default function LanGroups() {
     setSharedFiles(data.files || [])
   }, [])
 
+  const refreshIdentity = useCallback(async () => {
+    const data = await request('/api/identity')
+    setIdentity(data as IdentityStatus)
+  }, [])
+
+  const refreshBlocked = useCallback(async (id: string) => {
+    if (!id) { setBlocked([]); return }
+    const data = await request(`/api/lan-groups/${id}/blocked`)
+    setBlocked(data.blocked || [])
+  }, [])
+
   useEffect(() => {
     request('/api/lan-groups/status')
       .then(async (data) => {
         setEnabled(Boolean(data.enabled))
-        if (data.enabled) await refreshGroups()
+        if (data.enabled) {
+          await refreshGroups()
+          refreshIdentity().catch(() => setIdentity(null))
+        }
       })
       .catch((error) => { setEnabled(false); setStatusUnavailable(true); setNotice(error.message) })
-  }, [refreshGroups])
+  }, [refreshGroups, refreshIdentity])
 
   useEffect(() => {
     if (!enabled || !activeId) return
     const refresh = () => {
       refreshMessages(activeId).catch((error) => setNotice(error.message))
       refreshFiles(activeId).catch((error) => setNotice(error.message))
+      refreshBlocked(activeId).catch(() => setBlocked([]))
       refreshGroups().catch((error) => setNotice(error.message))
     }
     refresh()
@@ -441,11 +465,60 @@ export default function LanGroups() {
     } catch { setNotice('Select and copy the invite code below. Keep it private; it lets someone join this group.') }
   }
 
+  const senderLabel = (message: Message) =>
+    message.mine ? 'You'
+      : message.username && message.username !== message.author ? `@${message.username}`
+        : `Computer ${message.author.slice(0, 8)}`
+
+  const chooseUsername = () => run(async () => {
+    const data = await request('/api/identity', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: newUsername.trim() }),
+    })
+    await refreshIdentity()
+    setNewUsername('')
+    setNotice(`You now speak as @${data.username} in every group on this computer.`)
+  })
+
+  const blockAuthor = (message: Message) => {
+    const label = senderLabel(message)
+    if (!window.confirm(`Hide all messages from ${label} on THIS computer only? Other members will still see them; ${label} is not told.`)) return
+    void run(async () => {
+      await request(`/api/lan-groups/${activeId}/block`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ peerId: message.author }),
+      })
+      await Promise.all([refreshBlocked(activeId), refreshMessages(activeId)])
+      setNotice(`${label} is blocked on this computer. Undo it from the blocked bar above the messages.`)
+    })
+  }
+
+  const unblockAuthor = (peerId: string) => run(async () => {
+    await request(`/api/lan-groups/${activeId}/unblock`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ peerId }),
+    })
+    await Promise.all([refreshBlocked(activeId), refreshMessages(activeId)])
+    setNotice(`Unblocked ${peerId.slice(0, 8)}… on this computer.`)
+  })
+
+  const reportAuthor = (message: Message) => {
+    const reason = window.prompt(`Report ${senderLabel(message)} to this group's moderators. Why? (optional)`)
+    if (reason === null) return
+    void run(async () => {
+      await request(`/api/lan-groups/${activeId}/report`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ peerId: message.author, reason: reason.trim() }),
+      })
+      setNotice("Report sent. It's a signed note only moderators can read — it hides nothing by itself.")
+    })
+  }
+
   const query = search.trim().toLowerCase()
   const visibleMessages = useMemo(() => {
     if (!query) return messages
     return messages.filter((message) => {
-      const who = message.mine ? 'you' : `computer ${message.author.slice(0, 8)}`
+      const who = senderLabel(message).toLowerCase()
       return (message.text || '').toLowerCase().includes(query) || who.includes(query)
     })
   }, [messages, query])
@@ -479,6 +552,21 @@ export default function LanGroups() {
         {enabled && (
           <div className="lan-columns">
             <div className="lan-left">
+              <section className="panel">
+                <h2>Your username</h2>
+                {identity?.exists ? (
+                  <p className="hint">You speak as <strong>@{identity.username}</strong> — a name signed by this computer's own key. Every group on this computer shows it instead of a machine id. There is no phone number and no email.</p>
+                ) : (
+                  <>
+                    <p className="hint">Pick a username (3–24 letters or numbers, with _ - . allowed). It becomes this computer's account: messages are signed by the same key, so the name can never be faked. Choose it before creating or joining groups.</p>
+                    <div className="lan-form-row">
+                      <input aria-label="Username" value={newUsername} maxLength={24} onChange={(event) => setNewUsername(event.target.value)} placeholder="username" />
+                      <button className="home-cta primary" disabled={busy || newUsername.trim().length < 3} onClick={chooseUsername}>Use this name</button>
+                    </div>
+                  </>
+                )}
+              </section>
+
               <section className="panel">
                 <h2>Make a group</h2>
                 <p className="hint">Create a group on one computer, then use its invite code on the others.</p>
@@ -637,13 +725,28 @@ export default function LanGroups() {
                     ? `${visibleMessages.length} of ${messages.length} message${messages.length === 1 ? '' : 's'} stored on this computer match “${search.trim()}”.`
                     : `Searches the ${messages.length} message${messages.length === 1 ? '' : 's'} stored on this computer. Messages already redacted by 24-hour mode have no text left to find.`}</small>
                 </div>
+                {blocked.length > 0 && (
+                  <div className="lan-blocked-bar">
+                    <strong>{blocked.length} author{blocked.length === 1 ? '' : 's'} blocked on this computer</strong>
+                    <span className="hint">Hidden here only — other members still see their messages, and they are not told.</span>
+                    {blocked.map((peerId) => (
+                      <button key={peerId} className="home-cta" onClick={() => unblockAuthor(peerId)}>Unblock {peerId.slice(0, 8)}…</button>
+                    ))}
+                  </div>
+                )}
                 <div className="lan-messages" aria-live="polite">
                   {messages.length === 0 ? <p className="hint">No messages yet. Send one, then sync with another computer.</p>
                     : visibleMessages.length === 0 ? <p className="hint">No stored message matches that search.</p>
                     : visibleMessages.map((message) => (
                     <div key={`${message.author}-${message.seq}`} className={`lan-message ${message.mine ? 'mine' : ''}`}>
-                      <small>{message.mine ? 'You' : `Computer ${message.author.slice(0, 8)}`} · {new Date(message.timestamp * 1000).toLocaleString()}</small>
+                      <small>{senderLabel(message)} · {new Date(message.timestamp * 1000).toLocaleString()}</small>
                       <p>{message.text}</p>
+                      {!message.mine && (
+                        <small className="lan-message-actions">
+                          <button className="home-cta" onClick={() => blockAuthor(message)}>Block</button>
+                          <button className="home-cta" onClick={() => reportAuthor(message)}>Report</button>
+                        </small>
+                      )}
                     </div>
                   ))}
                 </div>

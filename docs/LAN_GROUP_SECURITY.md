@@ -12,7 +12,7 @@
 
 ## Internet setup is direct peer connectivity, not a hosted service
 
-The app can address a publicly reachable HTTPS peer, but CNNbuddy does not operate a server, relay, account directory, or push-delivery service. For a PC behind a home router, an owner would need to configure public DNS, a valid TLS certificate, a reverse proxy or equivalent, firewall/router forwarding, and safe backend exposure. Many consumer networks use carrier-grade NAT and cannot accept inbound connections at all. Do not expose the development backend directly to the public Internet. No relay or real cross-Internet peer deployment has been tested in this repository.
+The app can address a publicly reachable HTTPS peer, but CNNbuddy does not operate a server, relay, account directory, or push-delivery service. For a PC behind a home router, an owner would need to configure public DNS, a valid TLS certificate, a reverse proxy or equivalent, firewall/router forwarding, and safe backend exposure. Many consumer networks use carrier-grade NAT and cannot accept inbound connections at all. Do not expose the development backend directly to the public Internet. The optional relay is unit-tested against a local instance in this repository (Wave 1), but no operated relay and no real cross-Internet peer deployment has been tested.
 
 Both peers need the same current group invite/key and must be online and reachable during direct sync. HTTPS protects the transport, and the payload is group-key encrypted as well. IP addresses, connection timing, and approximate transfer sizes remain visible. Anyone holding the group invite can join; rotate it if it is disclosed, then promptly update the trusted peers.
 

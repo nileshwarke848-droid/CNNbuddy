@@ -188,33 +188,42 @@ def test_sequence_blocks_are_still_placeholders(panel, measurements):
 # The language findings are the point of the panel — pin them down
 # ---------------------------------------------------------------------------
 
-def test_devanagari_is_mangled_by_the_current_tokeniser(panel, measurements):
+def test_devanagari_tokeniser_keeps_words_whole(panel, measurements):
+    """Fixed 2026-12-08: the shipped tokeniser must match real word counts."""
     sanskrit = measurements.tokeniser["sanskrit"]
-    assert sanskrit["tokens"] > sanskrit["real_words"], (
-        "the Knowledge Pack tokeniser was fixed — update the panel's Linguist evidence")
+    assert sanskrit["tokens"] == sanskrit["real_words"], (
+        "the Knowledge Pack tokeniser fix regressed — update the panel's Linguist evidence")
+    assert measurements.tokeniser["sanskrit-2"]["tokens"] == \
+        measurements.tokeniser["sanskrit-2"]["real_words"]
     assert measurements.tokeniser["english"]["tokens"] == measurements.tokeniser["english"]["real_words"]
 
 
-def test_the_proposed_regex_actually_fixes_it(panel, measurements):
+def test_the_shipped_regex_is_the_verified_fix(panel, measurements):
+    """The live pattern must equal the verified fix, with pre-fix kept on record."""
     for label, row in measurements.regex_comparison.items():
+        assert row["current"] == row["fixed"] == row["real_words"], label
         if label.startswith("sanskrit"):
-            assert row["fixed"] == row["real_words"], label
-            assert row["current"] > row["real_words"], label
-        else:
-            assert row["fixed"] == row["current"], f"the fix must not change {label}"
+            assert row["pre_fix"] > row["real_words"], (
+                f"keep the pre-fix chopping record for {label}")
 
 
-def test_non_ascii_names_are_refused_or_mangled_today(panel, measurements):
-    assert "REFUSED" in measurements.names["संस्कृत शब्द"]
-    assert measurements.names["Español"].endswith("'Espa_ol'")
+def test_non_ascii_names_are_accepted_as_is(panel, measurements):
+    """Fixed 2026-12-08: names keep every script, marks included."""
+    assert "REFUSED" not in measurements.names["संस्कृत शब्द"]
+    assert measurements.names["संस्कृत शब्द"].endswith("'संस्कृत_शब्द'")
+    assert measurements.names["Español"].endswith("'Español'")
+    assert measurements.names["lemas-sánscrito"].endswith("'lemas-sánscrito'")
 
 
-def test_stopwords_are_english_only(panel, measurements):
+def test_stopwords_cover_all_three_languages(panel, measurements):
+    """Fixed 2026-12-08: English, Spanish and Hindi/Sanskrit function words."""
     from app.knowledge_pack import _STOP_WORDS
-    assert all(word.isascii() for word in _STOP_WORDS)
+    assert not all(word.isascii() for word in _STOP_WORDS), "Spanish/Hindi lists are missing"
     assert measurements.tokeniser["english"]["stopwords_dropped"] > 0
-    assert measurements.tokeniser["spanish"]["stopwords_dropped"] == 0
-    assert measurements.tokeniser["sanskrit"]["stopwords_dropped"] == 0
+    assert measurements.tokeniser["spanish"]["stopwords_dropped"] > 0
+    # The Sanskrit sample sentences contain no function words; the list itself
+    # must still carry Hindi/Sanskrit ones for queries that do.
+    assert {"की", "को", "में", "और"} <= _STOP_WORDS
 
 
 def test_embedding_arithmetic_is_right(panel, measurements):

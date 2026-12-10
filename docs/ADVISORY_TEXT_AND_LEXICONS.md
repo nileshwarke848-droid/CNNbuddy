@@ -5,8 +5,8 @@ LLMs use, plus lexicons for Sanskrit, English and Spanish only for now — and h
 scripted bots reason about the idea and say whether to add it.
 
 **The answer: not as described. A smaller version is worth building later. And
-three language bugs need fixing whatever you decide — two of them already break
-Sanskrit and Spanish today.**
+three language bugs needed fixing whatever the decision — all three were fixed
+on 2026-12-08 (measurements below are kept as the pre-fix record).**
 
 ---
 
@@ -17,7 +17,7 @@ Sanskrit and Spanish today.**
 | "Layers used by LLMs" (embedding + sequence blocks) | **Don't add.** The app is not allowed to claim an LLM; the block is affordable in parameters but not in data, verification or licence |
 | Bundled lexicons for three languages | **Don't add.** Offline promise + MIT licence + size, and Sanskrit needs a morphological analyser, not a word list |
 | Sorting text into topics the user labelled | **Add later, smaller** — this is already stage 4 of the paid path, and it is the honest version of the same idea |
-| Three language bugs found while checking | **Fix now**, whatever else happens |
+| Three language bugs found while checking | **Fixed 2026-12-08** (kept on the record below) |
 
 ---
 
@@ -113,10 +113,13 @@ would work the day it is built.
 
 ## Three bugs this idea exposed — fix these whatever you decide
 
-All three are measured, in this repository, today.
+All three were measured in this repository, and **all three were fixed on
+2026-12-08** as part of Wave 0 (docs/MASTER_PLAN.md). The measurements below
+describe the state *before* the fix and stay as the record; each fix is now
+pinned by tests so it cannot quietly come back.
 
 **1. The app's only tokeniser chops Devanagari into fragments.**
-`backend/app/knowledge_pack.py:33` uses `[\w]+`, and `\w` does not include Unicode
+`backend/app/knowledge_pack.py:38` uses `[\w]+`, and `\w` does not include Unicode
 combining marks — so every Devanagari word breaks at each vowel sign:
 
 | Sentence | Real words | Tokens today | Tokens with the fix |
@@ -131,6 +134,10 @@ one-line fix is verified in this sandbox: `[\w\u0300-\u036F\u0900-\u097F]+` — 
 English and Spanish results, digits still tokenise, Devanagari whole (it also
 fixes Greek and Japanese as a side effect).
 
+**Fixed 2026-12-08:** line 33 ships exactly that pattern; the pre-fix fragment
+counts stay measured in the advisor panel, and
+`test_tokens_keep_devanagari_words_whole` pins the behaviour.
+
 **2. Names have to be ASCII.** `safe_name` (`backend/app/tables.py:69`) refuses
 `संस्कृत शब्द` outright — *"That spreadsheet name has no usable letters or numbers
 in it"* — and quietly mangles `Español` into `Espa_ol`. ONNX export refuses any
@@ -140,11 +147,21 @@ already includes `₹`. The app accepts Sanskrit numerals and rejects Sanskrit
 names. Windows filenames allow Devanagari, so this is over-strict, not a safety
 requirement.
 
+**Fixed 2026-12-08:** one shared `slugify()` (`backend/app/tables.py:79`)
+keeps letters, digits and combining marks of any script, NFC-normalised; it
+feeds `safe_name`, dataset folder names and the ONNX custom-name check, and
+`test_safe_name_keeps_every_scripts_letters` plus
+`test_onnx_accepts_unicode_custom_dataset_names` pin it.
+
 **3. The stopword list is 41 English words and nothing else**
-(`backend/app/knowledge_pack.py:34`). An English sentence loses 3 of its 6 tokens;
+(`backend/app/knowledge_pack.py:39`). An English sentence loses 3 of its 6 tokens;
 a Spanish sentence loses none; a Sanskrit sentence loses none. Knowledge Pack
 ranking is therefore silently English-biased. Fix: add per-language lists (small,
 and their source recorded), or drop stopword filtering and say so.
+
+**Fixed 2026-12-08:** the list now holds English (41), Spanish (33) and
+Hindi/Sanskrit (30) hand-picked function words with their source recorded in
+the file; `test_stopwords_include_spanish_and_hindi_function_words` pins it.
 
 ---
 

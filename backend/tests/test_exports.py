@@ -39,6 +39,14 @@ def test_onnx_export_config_normalizes_and_bounds_layers():
 def test_onnx_export_config_supports_custom_image_folders():
     config = export.validate_onnx_config(STARTER, "custom:flowers")
     assert config["dataset"] == "custom:flowers"
+
+
+def test_onnx_accepts_unicode_custom_dataset_names():
+    """Fixed 2026-12-08: custom slugs follow the same Unicode rules as uploads."""
+    config = export.validate_onnx_config(STARTER, "custom:संस्कृत_शब्द")
+    assert config["dataset"] == "custom:संस्कृत_शब्द"
+    config = export.validate_onnx_config(STARTER, "custom:Español_2026")
+    assert config["dataset"] == "custom:Español_2026"
     assert config["estimatedParameters"] > 0
     with pytest.raises(ValueError, match="valid custom"):
         export.validate_onnx_config(STARTER, "custom:../outside")

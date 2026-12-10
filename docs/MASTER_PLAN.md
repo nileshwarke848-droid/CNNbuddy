@@ -1,0 +1,330 @@
+# CNNbuddy master plan — waves & product development vision
+
+**Status:** living plan, written 2026-12-08. This is a proposal and roadmap, not a
+claim that these features exist. What is true today lives in
+[WHAT_IT_CAN_DO.md](./WHAT_IT_CAN_DO.md) and [WHATS_MISSING.md](./WHATS_MISSING.md).
+The pricing/gates detail lives in [PRODUCT_VISION.md](./PRODUCT_VISION.md); this file
+is the wave map that ties the north star to the build order.
+
+---
+
+## The north star (the main objective)
+
+CNNbuddy becomes a **local-first platform for groups of people who build AI
+together**:
+
+- **Groups are WhatsApp-like and username-only** — no phone numbers, no central user
+  database; identity is a keypair, chats are end-to-end encrypted, history is signed
+  and tamper-evident.
+- **A group is a small AI lab.** Members pool **data collectively** (consented,
+  signed, hash-pinned) and share **compute collectively** (their own GPUs, no cloud
+  required) to train **specialised AI models** — starting from a learner's first
+  fine-tune and progressing to professionals building domain specialists.
+- **Flagship example:** a **4B-parameter model that only does rocket science**,
+  trained on real data its group collected — the template for "specialised small AI
+  that grows into big specialised intelligence".
+- **User progression:** learner → professional → small AI lab → bigger specialised lab.
+- **Tamper-proof by construction** — the standing requirement (see the cross-cutting
+  section below).
+
+Honest framing, kept from the existing docs: 10,000 members is not 10,000 computers
+of power ([GROUPS_AT_SCALE.md](./GROUPS_AT_SCALE.md)), constant-update training over
+ordinary internet is the hard wall, and NAT + moderation are the two walls of any P2P
+system ([P2P_GOSSIP_MESSAGES.md](./P2P_GOSSIP_MESSAGES.md)). This plan climbs those
+walls in rungs — each rung proven before the next is promised.
+
+---
+
+## Product development vision (what CNNbuddy grows into)
+
+1. **Local-first, always.** Everything runs on the member's machine by default;
+   nothing leaves without an explicit choice. The only hosted piece is a tiny
+   optional relay for offline message delivery — that is what the paid tier funds,
+   together with the app, updates and support.
+2. **Two starting areas** (from [PRODUCT_VISION.md](./PRODUCT_VISION.md)):
+   **Small–Mid Models** (build and train practical models on your own computer —
+   pictures today, tables done in code, text/audio later) and **LLMs & Agents**
+   (future; always split honestly into "use an existing model" vs "train from the
+   beginning").
+3. **A guided journey, not a feature dump:** pick what you want the AI to do →
+   bring your examples → CNNbuddy guides you to the model and training method.
+4. **Groups as the multiplier:** chats to gather people, collective data to fuel
+   models, shared compute to train them, provenance so anyone can verify what was
+   trained on what.
+5. **Three audience tiers** served by the same ladder:
+   - **Learners** — guided templates, first training runs, first group jobs.
+   - **Professionals** — real fine-tunes, real datasets, reports and exports they
+     can hand to a boss/client/examiner.
+   - **Small AI labs** — the Wave-4 rungs: curated group data + shared GPUs +
+     specialised model training (rocket science is the worked example).
+6. **The sellable claim** (unchanged from PRODUCT_VISION): *"point it at your own
+   files and get answers, on your own computer, without uploading anything"* — plus
+   the group version: *"pool your data and your GPUs with people you trust and train
+   a model none of you could train alone."*
+7. **Before anyone pays** — the stage-3 gates stay mandatory: installer proven on a
+   real Windows PC, code signing, automatic updates, licence clarity, merchant-of-
+   record payments, live website. Pricing is deliberately not written into the
+   docs yet (owner, 2026-12-08: add pricing when it is set for real).
+
+---
+
+## Wave overview
+
+| Wave | Name | Depends on | Status |
+|---|---|---|---|
+| 0 | Close-outs (2c remainder + honesty fixes) | — | **built 2026-12-08 — all five items in code + docs (real-machine passes = checklist 29/30/31)** |
+| 1 | Identity & username-only chats | — | **built 2026-12-08 — all seven items in code + docs (414 backend tests; open manual gates = checklist 34/35)** |
+| 2 | Groups at scale (reference → live) | Wave 1 | planned |
+| 3 | Collective data | Wave 1 | planned |
+| 4 | Compute-sharing ladder (4 rungs) | Waves 2–3 | planned |
+| 5 | Product & packaging | Waves 1–4 | planned |
+
+Order decision (2026-12-08): **chats first, then data, then compute.**
+
+---
+
+## Wave 0 — close-outs (approved scope)
+
+Small, fully testable in this sandbox, no torch/Windows needed:
+
+1. **Spreadsheet code export** ✅ *built 2026-12-08 (contract-tested; real-torch run = checklist item 30)* — a trained table model becomes one runnable Python
+   (PyTorch) file: CSV recipe baked in (answer column, category-vs-number, word
+   lists ≤40, training-row scaling factors), canvas Dense-stack as real code, train
+   + label-new-rows modes. Same honesty contract as picture exports: refuse loudly,
+   never emit silently-wrong code. Contract tests in the style of
+   `frontend/scripts/quick-export-check.ts`.
+2. **.xlsx reader** ✅ *built 2026-12-08 (stdlib first-sheet converter,14 tests; real-Excel pass = checklist item 29)* — stdlib-only (`zipfile` + `xml.etree`), first sheet, shared
+   strings, number/text cells; same caps as CSV (64 MB / 100k rows); honest
+   refusals for encrypted/macro workbooks; tests build their own fixture.
+   *(Removes the ".xlsx is not read" line from the FAQ.)*
+3. **Three language bugs** ✅ *fixed 2026-12-08, pinned by tests*
+   ([ADVISORY_TEXT_AND_LEXICONS.md](./ADVISORY_TEXT_AND_LEXICONS.md)): Unicode-aware
+   tokenizer for Knowledge Pack (Devanagari whole), one shared Unicode `slugify()`
+   for spreadsheet/dataset/ONNX names, stopword lists for English + Spanish +
+   Hindi/Sanskrit with sources recorded in the file.
+4. **Knowledge-Pack encryption at rest** ✅ *built 2026-12-08* — `knowledge_pack.json`
+   is encrypted (AES-GCM via `backend/app/local_storage_crypto.py`, key in an
+   owner-only `.key` beside it); plaintext packs migrate on first open;
+   wrong-key/tamper/missing-key tests refuse without rewriting the file
+   ([WHATS_MISSING.md](./WHATS_MISSING.md) #15 updated).
+5. **Docs in step** ✅ *done with each item: PRODUCT_VISION 2c row, FAQ strings
+   (export/xlsx/encryption), WHATS_MISSING #15/#16b/#20 + verification table,
+   MANUAL_TEST_CHECKLIST items 29–31, ADVISORY fix notes, docs/README index.*
+
+**Explicitly removed:** the printable one-page report (decision 2026-12-08 — user
+answer "do not make report").
+
+---
+
+## Wave 1 — identity & username-only chats (the social layer)
+
+Everything later rides on this. Build style: protocol logic unit-tested in-sandbox
+exactly like `p2p.py`/`lan_groups.py` are today; **live multi-machine tests are
+declared gates** in MANUAL_TEST_CHECKLIST, never claimed before they run.
+
+1. **Identity core** ✅ *built 2026-12-08 (23 tests)* (`backend/app/identity.py`) — account = Ed25519 keypair stored
+   encrypted at rest (same `local_storage_crypto` machinery); a username is a
+   **signed claim** on that key (portable, verifiable standalone). First-seen wins:
+   a name claimed by two keys keeps its first owner and the second gets a
+   deterministic rename (`name#xxxx` from the key). No phone, no email, no central
+   user database.
+2. **Usernames in group messages** ✅ *built 2026-12-08 (5 tests; the identity key becomes the group account key at store open)* — claim entries ride the existing signed,
+   hash-chained feed (they sync for free and are covered by the chain's
+   signatures); `messages()` resolves authors to verified display names; a claim
+   that fails verification or conflicts with the chain author is ignored, not
+   trusted. Groups predating claims fall back to short ids.
+3. **Moderation keys + blocklists** ✅ *built 2026-12-08 (7 tests)* — owner/mod-signed ban records inside the feed
+   (tamper-evident like everything else); clients hide blocked authors; composes
+   with the existing remove-member + invite-rotation flow. Second wall of P2P,
+   designed in from day one.
+4. **Offline relay** ✅ *built 2026-12-08 (8 tests; `python -m app.relay`)* — signed append-only feeds + a **tiny optional encrypted
+   relay** (store-and-forward of ciphertext only; cannot read messages) — the only
+   hosted component; this is what the paid tier funds. Client + server both built
+   here, unit-tested against a local instance.
+5. **Real-internet transport** ✅ *built 2026-12-08 (11 tests; real-network punch = checklist 34 — not claimed)* —
+   `backend/app/transport.py` + STUN/rendezvous in `relay.py`: each side discovers its public UDP
+   endpoint on the **same port the relay serves HTTP** (STUN listener), publishes a fresh
+   HMAC-gated hint, punches with authenticated probes, exchanges signed entries directly (one per
+   datagram, ≤1100 bytes, oversized attachments deferred to the relay), and **always** finishes
+   with a relay push/pull so loss can't hide anything. `sync_real()` reports `path: "direct"` only
+   when the peer's authenticated probe actually arrived — otherwise `"relay"`, no exceptions.
+   Unit-tested end-to-end on local sockets; **the run across two real home networks is checklist
+   item 34 and stays open until someone performs it.**
+6. **Frontend** ✅ *built 2026-12-08 (9 tests + a 16-check live route smoke)* —
+   a **username setup screen** in the groups view (create-only, first run; the
+   identity becomes the group account key, and stores that already have groups
+   refuse adoption with a plain explanation instead of half-applying it),
+   **verified display names** in the message list and search (`@name` comes
+   from the signed claim registry; a bare machine id appears only when no
+   verified claim exists), and per-message **Block** (local view filter — hides
+   the author on this computer only, never enters the feed, survives restart,
+   undoable from a blocked bar) plus **Report** (a signed `mod_report` entry
+   any member may write; only moderators read the inbox through `reports()`;
+   reports never render as chat).
+7. **Docs in step** ✅ *done 2026-12-08* — FAQ gained a "How do usernames work?"
+   entry and its data/Groups answers now name the signed username, local Block,
+   moderator-only Report, the optional in-repo relay (nobody operates it), and
+   the hole-punch claim boundary; README groups sections match; WHATS_MISSING
+   tracked every item as it landed; MANUAL_TEST_CHECKLIST carries the open
+   gates (34 = real-network punch, 35 = username screen + message actions).
+
+---
+
+## Wave 2 — groups at scale (reference code → live proof)
+
+- **Honesty ladder:** 2 real PCs → 10 → 100s. Each step measures what the docs
+  actually promise: setup pain, failure recovery, privacy, whether the combined
+  result is genuinely better. Nothing is called "at scale" until a rung passes.
+- **Large-group transport:** `group_scale.py`'s broadcast-style design (a 4,000-
+  member group is not 4,000 simultaneous connections) becomes the real transport.
+- **Capability gossip:** members signed-announce "I have GPU / I need compute /
+  I can label" — the matchmaking layer that Waves 3–4 consume.
+
+---
+
+## Wave 3 — collective data (the fuel)
+
+- **Group datasets with consent and provenance:** every contribution is a signed
+  hash receipt (file-receipt machinery exists in the LAN groups code), aggregated
+  into a **content-addressed, hash-pinned dataset** — the same SHA-256 discipline
+  as `data/native/` — so *nobody, including the group owner, can silently alter
+  the training data.*
+- **Labeling at group scale:** annotation tasks gossiped to volunteers, results
+  signed, aggregation verifiable; an append-only signed provenance ledger makes the
+  dataset tamper-evident end to end.
+- **License + consent recorded per contribution** — training a flagship model on
+  unconsented data is a lawsuit, not a lab.
+- **Quality controls:** reputation/scoring for contributions, review queues for
+  disputed items, dataset health checks reused from the existing 🩺 tooling.
+
+---
+
+## Wave 4 — compute-sharing ladder (each rung proven before the next)
+
+| Rung | What | Exists today | New work |
+|---|---|---|---|
+| 1 | **Independent jobs** — experiments, evals, inference, data processing; no gradient sync, stragglers harmless | `group_compute.py` scheduler + 1,000-PC simulation (`group_compute_sim.py`) | Live workers, real job dispatch, payout-of-effort accounting |
+| 2 | **WAN training jobs** — internet-scale version of the existing Pipe/DDP exports (2–5 LAN PCs, auto-benchmarked layer slices) | `train_ddp.py`, `train_pipe.py` + socket test harness | Straggler tolerance, checkpoint/resume, **signed checkpoints + spot-check re-evaluation before accepting any worker's update** (anti-poisoning = tamper-proof training) |
+| 3 | **Large-group fine-tuning** — LoRA/adapters as signed artifacts gossiped between members, low-frequency sync (the documented answer to the WAN wall) | design notes in GROUPS_AT_SCALE / group-compute simulation | Extend the simulator with these patterns, publish honest capacity math, then live small-cohort tests |
+| 4 | **Specialised labs** — the flagship path: group data (Wave 3) → **from-scratch small models first** as end-to-end proof → scale up honestly → **fine-tune a 4B open base model** as the realistic flagship (rocket-science template) | none | Data curation pipeline, fine-tune recipes, evaluation harness, provenance report |
+
+**Flagship decision (2026-12-08): both paths, sequenced.** Small from-scratch models
+prove the pipeline end-to-end; the 4B rocket-science specialist is delivered as a
+fine-tune of an open base model; from-scratch scales upward only as fast as the
+published capacity math allows. A *from-scratch* 4B on hobby hardware is not
+promised — the docs say so plainly.
+
+**Audience mapping:** learners enter at Rungs 1–2 with guided templates;
+professionals at Rung 3; labs at Rung 4.
+
+---
+
+## Wave 5 — product & packaging
+
+- **Packaging:** group creation (username only) → chat → contribute data → share my
+  GPU → train with my group, each screen stating honestly what runs locally, what
+  leaves the machine, and what it costs in compute.
+- **Local-first economics:** the app + optional relay/bootstrap + updates (pricing set later, not in the docs yet).
+  Near-zero hosting because members' machines do the work.
+- **Stage-3 gates before charging** (from PRODUCT_VISION): installer proven on a
+  real Windows PC, code signing, automatic updates with a repair path that never
+  touches user projects, licence clarity (MIT repackaging reality — decide
+  deliberately, protect the name), feature-gating keys (honest, not a fortress),
+  merchant-of-record payments (Paddle/Lemon Squeezy class), live website with a
+  download and a buy button.
+- **Progression UX:** the same app visibly advances a user from learner →
+  professional → lab (templates → real exports → group training runs).
+- **Offline licence module** ✅ *pulled forward and built 2026-12-08 (12 tests)* —
+  `backend/app/licensing.py`: seller-side `keygen/issue/verify/status` CLI, Ed25519
+  signatures, machine-bound or portable licences, expiry, feature flags, watermarked
+  serials; free mode with no key and no licence. Feature gates get wired to the UI
+  when the product picks which features are paid.
+
+---
+
+## Cross-cutting: tamper-proof (the standing requirement)
+
+1. **One language per component** — each part written in the language fastest and
+   safest at that part (C++ engine, C++ window, Node server, Python authoring
+   tools), so no single script can rewrite what another layer guarantees. See
+   [NATIVE_ARCHITECTURE.md](./NATIVE_ARCHITECTURE.md).
+1b. **Performance-critical paths go in fast languages (standing rule,
+   2026-12-08):** every new component whose hot path is compute- or
+   throughput-bound — protocol transport, gossip/anti-entropy, schedulers,
+   hashing/signature verification, dataset assembly, training loops — is written
+   in **C++** (or **Rust** where a Rust toolchain is available; it is not in the
+   current build environment, so C++ is the default). Scripting languages are
+   reserved for glue, authoring tools and integration code that must live inside
+   an existing runtime (e.g. export generators feeding the Python trainer).
+2. **Sign everything that travels:** messages, feeds, data receipts, datasets,
+   checkpoints, releases. **Verify before accepting** — locally and in the protocol.
+3. **Reproducible builds + signed manifests** — `native/build/MANIFEST.sha256`
+   exists; signed tags/releases follow with Wave 5.
+4. **Three-way parity as a lie-detector** — the shape simulators (TS/Python/C++)
+   must agree case-by-case in CI; the same discipline extends to any protocol code
+   shared across components.
+5. **Open protocol docs** so a third party can verify our claims without trusting us.
+6. **Fail-safe, never fail-silent** — wrong key → refuse, tampered hash → stop,
+   unknown state → say so (the repo's honesty rule, promoted to protocol rule).
+7. **No hidden telemetry.** Local-first means the default is silence.
+
+---
+
+## Honest walls (do not cross without evidence)
+
+- 10,000 members ≠ 10,000 computers of usable power — offline, heterogeneous,
+  slow, and private-by-default members ([GROUPS_AT_SCALE.md](./GROUPS_AT_SCALE.md)).
+- Constant-gradient WAN training is impractical on ordinary internet → low-frequency
+  sync, adapter gossip, and job-based compute are the designed answers.
+- NAT traversal and moderation are the two structural walls of P2P
+  ([P2P_GOSSIP_MESSAGES.md](./P2P_GOSSIP_MESSAGES.md) — relay + blocklists are the
+  designed answers, not compromises).
+- A from-scratch 4B model needs far more than 4K hobby GPUs → fine-tune is the
+  flagship; from-scratch scales only with published measurements.
+- No claim of beating a named commercial model based on member count — ever.
+- Correlation is not causation; confidence is the model's opinion, not accuracy.
+
+---
+
+## Verification gates (what must be proven on real hardware before claims)
+
+1. Real PyTorch runs of everything marked "done in code" — stages 1/2a/2b, Wave-0
+   spreadsheet export end-to-end, batch prediction (this sandbox has no torch).
+2. Stage 0: build + run the Windows installer on a real PC; report what breaks.
+3. Live multi-machine tests: LAN groups on separate real computers; multi-PC
+   training exports on a real 2–5 PC LAN; then the Wave-2 ladder.
+4. Wave-1 protocol: real-internet hole-punch/relay test between two real networks.
+5. Every gate gets its exact steps in [MANUAL_TEST_CHECKLIST.md](./MANUAL_TEST_CHECKLIST.md)
+   **before** the feature is called ready.
+
+---
+
+## Decisions log
+
+| Date | Decision |
+|---|---|
+| 2026-12-02 | Delivery order table agreed (PRODUCT_VISION): 2c next; stage-3 gates before charging |
+| 2026-12-08 | Scope: 2c remainder + honesty fixes ("2c_b"); **no printable report**; docs updated as code lands |
+| 2026-12-08 | North star restated: P2P groups + compute sharing, local-first, username-only chats, collective data, specialised models (4B rocket-science flagship), learner→lab progression, tamper-proof |
+| 2026-12-08 | **Pricing deferred from the docs** (owner: "do not add pricing yet") — no price numbers in the repo until the owner sets them for real |
+| 2026-12-08 | NAT punch claims | `sync_real` reports `path: "direct"` only when the peer's authenticated probe actually arrived, otherwise `"relay"`; the real-internet run is checklist 34 — until it passes on two real networks the docs say "hole-punching, tested on local sockets", never "works across the internet" |
+| 2026-12-08 | Wave 1 items 1–2 shipped: `app/identity.py` (Ed25519 identity, signed username claims, first-seen registry with deterministic renames) + claims riding the signed group feed with `messages()` display names; identity key becomes the group account key at store open; 367 backend tests green |
+| 2026-12-08 | Wave 1 items 3–4 shipped: `app/moderation.py` + store APIs (signed ban/unban records in the feed, forged bans inert, bans hide messages everywhere and release squatted names) and `app/relay.py` (ciphertext-only store-and-forward, capability mailboxes, HMAC-gated pulls that never register, `python -m app.relay`); 382 backend tests green |
+| 2026-12-08 | Licence module pulled forward per owner ("build licenses"): `app/licensing.py` + seller CLI, machine binding, watermark serials, free-mode default, WHATS_MISSING #17 and checklist item 33 updated; 394 backend tests green |
+| 2026-12-08 | Wave order: **chats first, then data, then compute** |
+| 2026-12-08 | Flagship: **both paths sequenced** — small from-scratch proof first, then 4B fine-tune |
+| 2026-12-08 | Wave 0 close-outs kept first; this master plan file added |
+| 2026-12-08 | **Fast-language standing rule:** performance-critical components in C++ (Rust where installable); start Wave 0 |
+| 2026-12-08 | Wave 0 items 1–2 shipped: spreadsheet code export (`app/export_tables.py` → `table_model.py`), stdlib `.xlsx` reader (`app/xlsx.py`) wired into upload; FAQ/WHATS_MISSING/PRODUCT_VISION/checklist updated; 330 backend tests green |
+| 2026-12-08 | Wave 0 items 3–5 shipped: three language bugs fixed (Unicode tokenizer, shared Unicode `slugify`, EN/ES/hi stopword lists — pre-fix record kept in the advisor panel), knowledge-pack AES-GCM encryption at rest with plaintext migration + wrong-key/tamper/missing-key refusal tests, docs updated in step; Wave 0 complete |
+
+---
+
+## Related documents
+
+- [PRODUCT_VISION.md](./PRODUCT_VISION.md) — pricing, gates, stage table (the money detail)
+- [ROADMAP_2_AUDIT.md](./ROADMAP_2_AUDIT.md) — CNNbuddy 2.0 wishlist checked against code
+- [GROUPS_AT_SCALE.md](./GROUPS_AT_SCALE.md) / [P2P_GOSSIP_MESSAGES.md](./P2P_GOSSIP_MESSAGES.md) / [LAN_GROUP_SECURITY.md](./LAN_GROUP_SECURITY.md) — the group/P2P machinery and its walls
+- [NATIVE_ARCHITECTURE.md](./NATIVE_ARCHITECTURE.md) — one-language-per-part tamper layering
+- [WHATS_MISSING.md](./WHATS_MISSING.md) — what has never been claimed
+- [MANUAL_TEST_CHECKLIST.md](./MANUAL_TEST_CHECKLIST.md) — what a sandbox cannot prove

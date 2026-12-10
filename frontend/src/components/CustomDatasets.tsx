@@ -41,7 +41,7 @@ export default function CustomDatasets({ datasets, selected, onSelect, onUploade
     if (!dsName) {
       dsName = kind === 'folder'
         ? (fileList[0].webkitRelativePath || 'dataset').split('/')[0]
-        : fileList[0].name.replace(/\.(zip|csv)$/i, '')
+        : fileList[0].name.replace(/\.(zip|csv|xlsx)$/i, '')
     }
     const form = new FormData()
     form.append('name', dsName)
@@ -108,12 +108,12 @@ export default function CustomDatasets({ datasets, selected, onSelect, onUploade
                  onChange={(e) => doUpload('folder', e.target.files)} />
         </label>
         <label className="ds-btn">
-          📄 CSV file
-          <input type="file" accept=".csv,text/csv" hidden disabled={busy}
+          📄 CSV / Excel file
+          <input type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden disabled={busy}
                  onChange={(e) => doUpload('csv', e.target.files)} />
         </label>
       </div>
-      <p className="ds-hint">Images: one subfolder per class (cats/, dogs/…). ZIP or folder imports are limited to 512 MB per dataset. Accepted pictures: JPG, PNG, BMP, WEBP, TIFF and GIF (an animated GIF is read as its first frame), plus iPhone HEIC when the free pillow-heif plugin is installed — CNNbuddy names the plugin if it is missing. CSV: header row, and you pick the answer column in the Train panel (the last column is the default guess). Files are imported locally, not sent to a cloud service.</p>
+      <p className="ds-hint">Images: one subfolder per class (cats/, dogs/…). ZIP or folder imports are limited to 512 MB per dataset. Accepted pictures: JPG, PNG, BMP, WEBP, TIFF and GIF (an animated GIF is read as its first frame), plus iPhone HEIC when the free pillow-heif plugin is installed — CNNbuddy names the plugin if it is missing. Spreadsheets: .csv or .xlsx (the first sheet is read; dates stay text, formulas use their last saved value; old .xls: Save As → .csv). Header row required, and you pick the answer column in the Train panel (the last column is the default guess). Files are imported locally, not sent to a cloud service.</p>
       {busy && <p className="ds-hint">⏳ Uploading…</p>}
       {error && <p className="ds-error">{error}</p>}
 

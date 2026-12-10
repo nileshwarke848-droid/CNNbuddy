@@ -80,10 +80,15 @@ def load_or_create_key(state_path: str) -> bytes:
         except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             existing = None
         if isinstance(existing, dict) and existing.get("format") == _MAGIC:
-            raise ValueError("CNNbuddy's encrypted local-state key is missing. The app will not overwrite your saved chats.")
+            raise ValueError("CNNbuddy's encrypted local-state key is missing. The app will not overwrite this file.")
     key = secrets.token_bytes(32)
     _atomic_write(key_path, _dpapi(key, decrypt=False) if os.name == "nt" else key)
     return key
+
+
+def is_envelope(value: Any) -> bool:
+    """True when a parsed JSON object is an envelope written by save_json."""
+    return isinstance(value, dict) and value.get("format") == _MAGIC
 
 
 def save_json(path: str, value: Any, key: bytes, *, purpose: str) -> None:
@@ -108,4 +113,4 @@ def load_json(path: str, key: bytes, *, purpose: str) -> dict[str, Any]:
             raise ValueError("CNNbuddy's local encrypted state is not a valid object.")
         return result
     except InvalidTag as exc:
-        raise ValueError("CNNbuddy could not decrypt its saved local chats. The state file may be damaged or the key may not match; it was left unchanged.") from exc
+        raise ValueError("CNNbuddy could not decrypt this saved local state. The file may be damaged or the key may not match; it was left unchanged.") from exc
