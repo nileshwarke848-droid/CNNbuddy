@@ -12,9 +12,10 @@ import pytest
 from app.identity import Identity
 from app.lan_groups import LanGroupStore, _entry_from
 from app.wan_training import (GENESIS, chain_state, checkpoint_body,
-                              checkpoint_id_for, parse_checkpoint_body,
-                              parse_run_body, post_checkpoint, runs,
-                              run_body, run_id_for, spot_check, start_run,
+                              checkpoint_id_for, close_round,
+                              parse_checkpoint_body, parse_run_body,
+                              post_checkpoint, round_closes, runs, run_body,
+                              run_id_for, spot_check, start_run,
                               verdict_body, verdicts, verify_chain)
 
 WEIGHTS = "a" * 64
@@ -280,6 +281,92 @@ def test_incomplete_measurement_refuses_and_pre_refusal_is_inert(tmp_path):
     state = chain_state(a, gid, run2["runId"])
     assert state["head"] == next_id and state["refused"] == [], \
         "a refusal cannot pre-date its checkpoint"
+
+
+def test_round_close_skips_stragglers_and_late_arrivals_are_stale(tmp_path):
+    a, b, gid = _pair(tmp_path)
+    run = start_run(a, gid, "Digits", {"dataset": "mnist"})
+    zero = post_checkpoint(a, gid, run["runId"], 0, WEIGHTS, METRICS)
+    _merge(b, a, gid)
+    spot_check(b, gid, run["runId"], zero["checkpointId"],
+               measured=dict(METRICS))
+    _merge(a, b, gid)
+
+    # B seals round 1: A submitted round 0 but nothing for round 1
+    closed = close_round(b, gid, run["runId"], 1)
+    assert closed["stragglerCount"] == 1
+    assert closed["stragglers"] == [a.peer_id], "the slow member is named"
+
+    # only the next open round can be closed — never a future one
+    with pytest.raises(ValueError, match="next open round"):
+        close_round(b, gid, run["runId"], 5)
+    with pytest.raises(ValueError, match="already closed"):
+        close_round(b, gid, run["runId"], 1)
+
+    # A skips the sealed gap and links round 2 straight onto round 0
+    _merge(a, b, gid)
+    post_checkpoint(a, gid, run["runId"], 2, "c" * 64, {"loss": 0.2})
+    state = chain_state(a, gid, run["runId"])
+    assert state["headRound"] == 2 and state["ok"] is True
+    assert state["closedRounds"] == [1]
+
+    # the sealed round refuses late submissions — at the door and in history
+    with pytest.raises(ValueError, match="closed with no accepted"):
+        post_checkpoint(a, gid, run["runId"], 1, "b" * 64, {"loss": 0.9})
+    late = checkpoint_body(run["runId"], 1, "b" * 64, zero["checkpointId"],
+                           {"loss": 0.9})
+    a._get_group(gid)["feed"].append(a._public_key_hex(), a._private_key, late)
+    _merge(b, a, gid)
+    for store in (a, b):
+        state = chain_state(store, gid, run["runId"])
+        assert state["headRound"] == 2 and state["ok"] is True, \
+            "a skipped round never corrupts the chain"
+        assert any("late straggler" in row["reason"]
+                   for row in state["orphans"])
+    closes = round_closes(a, gid, run["runId"])
+    assert closes[0]["round"] == 1 and closes[0]["username"] == "bobby"
+    assert closes[0]["stragglers"] == [a._public_key_hex()]
+    texts = [message["text"] for message in a.messages(gid)]
+    assert texts == [], "round closes never render as chat"
+
+
+def test_restart_resumes_the_exact_chain(tmp_path):
+    a, b, gid = _pair(tmp_path)
+    run = start_run(a, gid, "Digits", {"dataset": "mnist"})
+    zero = post_checkpoint(a, gid, run["runId"], 0, WEIGHTS, METRICS)
+    _merge(b, a, gid)
+    spot_check(b, gid, run["runId"], zero["checkpointId"],
+               measured=dict(METRICS))
+    _merge(a, b, gid)
+    close_round(a, gid, run["runId"], 1)
+    _merge(b, a, gid)
+    two = post_checkpoint(a, gid, run["runId"], 2, "c" * 64, {"loss": 0.2})
+    _merge(b, a, gid)
+    spot_check(b, gid, run["runId"], two["checkpointId"],
+               measured={"loss": 0.2})
+    _merge(a, b, gid)
+
+    a._save()   # product merges persist; the test helper works in memory
+    before_state = chain_state(a, gid, run["runId"])
+    before_verdicts = verdicts(a, gid, run["runId"])
+    before_closes = round_closes(a, gid, run["runId"])
+    before_runs = runs(a, gid)
+
+    # "restart": a brand-new store instance over the same files — all
+    # run state lives in the signed feed, nothing else to reload
+    reopened = LanGroupStore(str(tmp_path / "a.json"),
+                             identity_loader=lambda: a._identity())
+    assert chain_state(reopened, gid, run["runId"]) == before_state
+    assert verdicts(reopened, gid, run["runId"]) == before_verdicts
+    assert round_closes(reopened, gid, run["runId"]) == before_closes
+    assert runs(reopened, gid) == before_runs
+
+    # and it keeps working: the reopened store continues the chain
+    three = post_checkpoint(reopened, gid, run["runId"], 3, "d" * 64,
+                            {"loss": 0.1})
+    _merge(a, reopened, gid)
+    state = chain_state(a, gid, run["runId"])
+    assert state["head"] == three["checkpointId"] and state["headRound"] == 3
 
 
 def test_run_and_checkpoint_records_never_render_as_chat(tmp_path):

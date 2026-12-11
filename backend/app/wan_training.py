@@ -46,6 +46,8 @@ RUN_TYPE = "train_run_v1"
 CHECKPOINT_TYPE = "train_checkpoint_v1"
 VERDICT_TYPE = "train_verdict_v1"
 VERDICTS = ("accept", "refuse")
+CLOSE_TYPE = "train_round_close_v1"
+MAX_STRAGGLERS = 50
 GENESIS = "0" * 64
 MAX_ROUNDS = 9999
 MAX_TITLE_CHARS = 120
@@ -238,6 +240,47 @@ def parse_verdict_body(body: Any) -> Optional[dict]:
             "issued_at": value.get("issued_at")}
 
 
+def close_body(run_id: str, round_index: int, stragglers: list[str],
+               issued_at: Optional[float] = None) -> str:
+    payload = {
+        "type": CLOSE_TYPE,
+        "runId": str(run_id),
+        "round": int(round_index),
+        "stragglers": list(stragglers),
+        "issued_at": time.time() if issued_at is None else float(issued_at),
+    }
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"),
+                      ensure_ascii=False)
+
+
+def parse_close_body(body: Any) -> Optional[dict]:
+    if not isinstance(body, str) or not body.strip().startswith("{"):
+        return None
+    try:
+        value = json.loads(body)
+    except ValueError:
+        return None
+    if not isinstance(value, dict) or value.get("type") != CLOSE_TYPE:
+        return None
+    run_id = value.get("runId")
+    round_index = value.get("round")
+    stragglers = value.get("stragglers")
+    if not _hex64(run_id):
+        return None
+    if not isinstance(round_index, int) or isinstance(round_index, bool) \
+            or not 0 <= round_index <= MAX_ROUNDS:
+        return None
+    if not isinstance(stragglers, list) \
+            or len(stragglers) > MAX_STRAGGLERS:
+        return None
+    if any(not _hex64(author) for author in stragglers) \
+            or len(set(stragglers)) != len(stragglers):
+        return None
+    return {"runId": run_id, "round": round_index,
+            "stragglers": stragglers,
+            "issued_at": value.get("issued_at")}
+
+
 # ------------------------------------------------------------- feed access
 
 def _scan_runs(group) -> dict[str, tuple[tuple[float, str, int], dict]]:
@@ -283,6 +326,21 @@ def _verdict_records(group, run_id: str):
                 continue
             records.append(((entry.timestamp, author_pub, entry.seq),
                             author_pub, verdict, entry.seq))
+    records.sort(key=lambda item: item[0])
+    return records
+
+
+def _close_records(group, run_id: str):
+    records = []
+    for author_pub, chain in group["feed"].chains.items():
+        for entry in chain:
+            if entry.body is None:
+                continue
+            close = parse_close_body(entry.body)
+            if close is None or close["runId"] != run_id:
+                continue
+            records.append(((entry.timestamp, author_pub, entry.seq),
+                            author_pub, close, entry.seq))
     records.sort(key=lambda item: item[0])
     return records
 
@@ -365,6 +423,14 @@ def chain_state(groups, group_id: str, run_id: str) -> dict[str, Any]:
         orders_by_id: dict[str, tuple] = {}
         for order, author, checkpoint, seq in records:
             orders_by_id.setdefault(checkpoint["checkpointId"], order)
+        # Pre-pass: round closes (first non-banned per round) — a sealed
+        # round never takes a late checkpoint, and sealed gaps are the
+        # only way the chain skips a round.
+        close_orders: dict[int, tuple] = {}
+        for order, author, close, _ in _close_records(group, run_id):
+            if author in banned:
+                continue
+            close_orders.setdefault(close["round"], order)
         # Pre-pass: signed refusals that post-date their checkpoint exclude
         # it from the chain — it never occupies its round. A refusal cannot
         # be written before the checkpoint exists (ids are predictable).
@@ -393,8 +459,21 @@ def chain_state(groups, group_id: str, run_id: str) -> dict[str, Any]:
                     f"refused by {info['username']} ({info['check']}): "
                     f"{info['detail']}"))
                 continue
-            if checkpoint["round"] == head_round + 1 \
-                    and checkpoint["prevCheckpointId"] == head_id:
+            own_close = close_orders.get(checkpoint["round"])
+            if own_close is not None and own_close < order:
+                orphans.append(describe(
+                    author, checkpoint, seq,
+                    "this round was closed with no checkpoint before this "
+                    "one arrived — a late straggler's submission is stale, "
+                    "never the chain"))
+                continue
+            links_head = checkpoint["prevCheckpointId"] == head_id
+            step = checkpoint["round"] == head_round + 1
+            gap = (checkpoint["round"] > head_round + 1
+                   and all(r in close_orders and close_orders[r] < order
+                           for r in range(head_round + 1,
+                                          checkpoint["round"])))
+            if links_head and (step or gap):
                 canonical.append(describe(author, checkpoint, seq))
                 head_id = checkpoint["checkpointId"]
                 head_round = checkpoint["round"]
@@ -431,6 +510,7 @@ def chain_state(groups, group_id: str, run_id: str) -> dict[str, Any]:
             "orphans": orphans,
             "broken": broken,
             "refused": refused,
+            "closedRounds": sorted(close_orders),
             "ok": not broken,
             "reasons": reasons,
         }
@@ -472,12 +552,27 @@ def post_checkpoint(groups, group_id: str, run_id: str, round_index: int,
         state = chain_state(groups, group_id, run_id)
         expected_round = (state["headRound"] + 1) if state["head"] else 0
         expected_prev = state["head"] or GENESIS
-        if state["head"] is not None and state["headRound"] is not None \
-                and round_index <= state["headRound"]:
+        canonical_rounds_now = {row["round"] for row in state["canonical"]}
+        if round_index in canonical_rounds_now:
             raise ValueError(
                 f"Round {round_index} already has a canonical checkpoint on "
                 f"this chain (head is round {state['headRound']}).")
-        if round_index != expected_round:
+        closed_rounds = set(state["closedRounds"])
+        if round_index in closed_rounds:
+            raise ValueError(
+                f"Round {round_index} was closed with no accepted "
+                "checkpoint — a late submission becomes a stale orphan, "
+                "not the chain. Submit the next open round instead.")
+        if round_index > expected_round:
+            missing = [r for r in range(expected_round, round_index)
+                       if r not in closed_rounds]
+            if missing:
+                raise ValueError(
+                    f"The next checkpoint must be round {expected_round} — "
+                    f"round(s) {', '.join(str(r) for r in missing)} are "
+                    "neither checkpointed nor closed. Close each empty "
+                    f"round before skipping ahead; got round {round_index}.")
+        elif round_index != expected_round:
             raise ValueError(
                 f"The next checkpoint must be round {expected_round}, "
                 f"linked to {expected_prev[:12]}… — got round {round_index}. "
@@ -509,6 +604,79 @@ def post_checkpoint(groups, group_id: str, run_id: str, round_index: int,
         return {"checkpointId": checkpoint_id, "runId": run_id,
                 "round": round_index, "prevCheckpointId": expected_prev,
                 "head": checkpoint_id}
+
+
+def close_round(groups, group_id: str, run_id: str,
+                round_index: int) -> dict[str, Any]:
+    """Seal the next open round when no checkpoint arrived: names the
+    stragglers (members who submitted earlier rounds but not this one)
+    and makes the gap skippable — the chain never waits forever on one
+    slow computer. Closes are signed claims with names on them; only the
+    next open round can be closed, never a future one."""
+    if not isinstance(round_index, int) or isinstance(round_index, bool) \
+            or not 0 <= round_index <= MAX_ROUNDS:
+        raise ValueError(
+            f"Round must be a whole number between 0 and {MAX_ROUNDS}.")
+    with groups._lock:
+        group = groups._get_group(group_id)
+        if groups.peer_id in group.get("revoked_peers", []):
+            raise ValueError(
+                "This computer was removed from the group and cannot close rounds.")
+        if groups._public_key_hex() in groups._ban_state(group):
+            raise ValueError(
+                "This computer was banned from the group and cannot close rounds.")
+        if run_id not in _scan_runs(group):
+            raise ValueError("That training run does not exist in this group.")
+        state = chain_state(groups, group_id, run_id)
+        expected_round = (state["headRound"] + 1) if state["head"] else 0
+        if state["headRound"] is not None and round_index <= state["headRound"]:
+            raise ValueError(
+                f"Round {round_index} already has a canonical checkpoint — "
+                "nothing to close.")
+        if round_index in set(state["closedRounds"]):
+            raise ValueError(f"Round {round_index} was already closed.")
+        if round_index > expected_round:
+            raise ValueError(
+                f"Only the next open round can be closed (round "
+                f"{expected_round}) — never a future one.")
+        banned = set(groups._ban_state(group))
+        prior: set[str] = set()
+        present: set[str] = set()
+        for _, author, checkpoint, _ in _checkpoint_records(group, run_id):
+            if author in banned:
+                continue
+            if checkpoint["round"] < round_index:
+                prior.add(author)
+            elif checkpoint["round"] == round_index:
+                present.add(author)
+        stragglers = sorted(prior - present)[:MAX_STRAGGLERS]
+        groups._ensure_own_claim(group)   # the name rides with the close
+        groups._check_rate(group_id, groups.peer_id, "train-close", 50)
+        group["feed"].append(groups._public_key_hex(), groups._private_key,
+                             close_body(run_id, round_index, stragglers))
+        groups._save()
+        return {"runId": run_id, "round": round_index,
+                "stragglers": [node_id(author) for author in stragglers],
+                "stragglerCount": len(stragglers)}
+
+
+def round_closes(groups, group_id: str, run_id: str) -> list[dict[str, Any]]:
+    """Every round close on a run, in feed order, with names."""
+    with groups._lock:
+        group = groups._get_group(group_id)
+        if run_id not in _scan_runs(group):
+            raise ValueError("That training run does not exist in this group.")
+        banned = set(groups._ban_state(group))
+        registry = groups._claim_registry(group, banned)
+        out = []
+        for order, author, close, seq in _close_records(group, run_id):
+            username = None if author in banned else registry.display(author)
+            out.append({"round": close["round"],
+                        "stragglers": close["stragglers"],
+                        "author": author,
+                        "username": username or node_id(author),
+                        "seq": seq, "at": close["issued_at"]})
+        return out
 
 
 def spot_check(groups, group_id: str, run_id: str, checkpoint_id: str,
