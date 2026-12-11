@@ -141,6 +141,20 @@ class LanReportRequest(BaseModel):
     reason: str = ""
 
 
+class LanJobRequest(BaseModel):
+    fileId: str
+    taskCount: int
+
+
+class LanClaimRequest(BaseModel):
+    consent: bool = False
+    maxTasks: int = 8
+
+
+class LanExecuteRequest(BaseModel):
+    tasks: List[Dict[str, Any]]
+
+
 class LanDatasetFlagRequest(BaseModel):
     fileId: str
     reason: str
@@ -1435,6 +1449,78 @@ def lan_group_dataset_materialize(group_id: str, request: Request):
         message = str(exc)
         if "does not exist" in message:
             raise HTTPException(404, message) from exc
+        raise HTTPException(400, message) from exc
+
+
+@app.post("/api/lan-groups/{group_id}/compute/jobs")
+def lan_group_job_submit(group_id: str, req: LanJobRequest, request: Request):
+    """Post a signed compute job over a file this group has shared."""
+    _require_lan_groups(request, local_ui=True)
+    from app.group_jobs import submit_job
+    try:
+        return {"job": submit_job(LAN_GROUPS, group_id, req.fileId,
+                                  req.taskCount)}
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.get("/api/lan-groups/{group_id}/compute/jobs")
+def lan_group_jobs(group_id: str, request: Request):
+    """Every job with claim counts plus the effort table — both recomputed
+    from the chain on every fetch."""
+    _require_lan_groups(request, local_ui=True)
+    from app.group_jobs import effort, jobs as list_jobs
+    try:
+        return {"jobs": list_jobs(LAN_GROUPS, group_id),
+                "effort": effort(LAN_GROUPS, group_id)}
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@app.get("/api/lan-groups/{group_id}/compute/jobs/{job_id}")
+def lan_group_job_status(group_id: str, job_id: str, request: Request):
+    _require_lan_groups(request, local_ui=True)
+    from app.group_jobs import job_status
+    try:
+        return {"job": job_status(LAN_GROUPS, group_id, job_id)}
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@app.post("/api/lan-groups/{group_id}/compute/claim")
+def lan_group_compute_claim(group_id: str, req: LanClaimRequest,
+                            request: Request):
+    """Ask for work: consent + idle gate, then only tasks over files this
+    computer holds a complete verified copy of."""
+    _require_lan_groups(request, local_ui=True)
+    from app.group_jobs import claim_tasks
+    try:
+        return {"claim": claim_tasks(LAN_GROUPS, LAN_FILES, group_id,
+                                     consent=req.consent,
+                                     max_tasks=req.maxTasks)}
+    except ValueError as exc:
+        message = str(exc)
+        if "banned" in message or "removed" in message:
+            raise HTTPException(403, message) from exc
+        raise HTTPException(400, message) from exc
+
+
+@app.post("/api/lan-groups/{group_id}/compute/execute")
+def lan_group_compute_execute(group_id: str, req: LanExecuteRequest,
+                              request: Request):
+    """Hash the claimed byte-ranges against this computer's verified copy
+    and post the signed result batches."""
+    _require_lan_groups(request, local_ui=True)
+    from app.group_jobs import execute_tasks
+    try:
+        return {"result": execute_tasks(LAN_GROUPS, LAN_FILES, group_id,
+                                        req.tasks)}
+    except ValueError as exc:
+        message = str(exc)
+        if "banned" in message or "removed" in message:
+            raise HTTPException(403, message) from exc
+        if "does not have a complete verified copy" in message:
+            raise HTTPException(409, message) from exc
         raise HTTPException(400, message) from exc
 
 
