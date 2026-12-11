@@ -42,6 +42,29 @@ install.bat         :: Windows (double-click, or run in Command Prompt)
 start.bat           :: Windows
 ```
 
+### No Node.js or build tools needed — release bundle 📦
+
+Every release ships **`cnnbuddy-<version>.tar.gz`** (build your own any
+time with `./scripts/make_release.sh`) containing the **prebuilt web
+app** and **offline Python wheels**, so nothing has to be installed by
+hand except Python itself:
+
+```bash
+tar xzf cnnbuddy-<version>.tar.gz
+cd cnnbuddy-<version>
+./install.sh     # uses the bundled wheels (offline first); Node.js is skipped entirely
+./start.sh
+```
+
+Honest detail: the bundle's wheels cover the light backend packages;
+PyTorch (CPU-only, ~200 MB) is the one piece `install.sh` still
+downloads automatically on first run — no manual steps, just a network
+connection once. Every file in the bundle is checksummed in
+`MANIFEST.sha256`, and the tarball itself has a `.sha256` next to it on
+the Releases page. A git clone works the same way: the prebuilt
+`frontend/dist/` is committed, so `./install.sh` never needs Node
+unless you change `frontend/src` yourself.
+
 ### macOS — one click 🖱️
 Double-click **`CNNbuddy.app`** in the cloned folder. First click offers to install everything (a Terminal window shows the progress), then opens your browser automatically; later clicks just start CNNbuddy. The Terminal window doubles as the server log — Ctrl+C there stops it.
 > Downloaded the repo as a ZIP via a browser (instead of `git clone`)? macOS may say it "cannot check" the app: right-click it → **Open** → **Open**, once. That's Gatekeeper, not a problem with the app. `git clone` avoids the warning entirely.

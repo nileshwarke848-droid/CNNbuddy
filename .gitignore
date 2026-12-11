@@ -1,5 +1,9 @@
 node_modules/
 dist/
+# …except the PREBUILT web app: releases and fresh clones run without
+# Node — frontend/dist is committed on purpose (rebuild only if you
+# change frontend/src: cd frontend && npm run build).
+!frontend/dist/
 *.tsbuildinfo
 __pycache__/
 *.pyc
@@ -7,6 +11,9 @@ __pycache__/
 data/
 *.egg-info/
 .DS_Store
+
+# Release bundles (produced by scripts/make_release.sh)
+release/
 
 # Windows standalone app build outputs (generated locally/CI)
 desktop/runtime/

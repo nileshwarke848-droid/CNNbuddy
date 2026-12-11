@@ -405,6 +405,15 @@ open — never claimed early.
   download and a buy button.
 - **Progression UX:** the same app visibly advances a user from learner →
   professional → lab (templates → real exports → group training runs).
+- **No-toolchain release bundle** ✅ *built 2026-12-11*: the prebuilt
+  web app (`frontend/dist`) is committed and every release tarball
+  (`scripts/make_release.sh`) ships it plus offline pip wheels and a
+  `MANIFEST.sha256`, so a fresh machine needs only Python 3.9+ —
+  `./install.sh` skips Node entirely, installs from the bundled wheels
+  first, and fetches CPU-only PyTorch as its single automatic download.
+  Stage-3 gates (Windows installer proof, code signing, merchant of
+  record, live website) remain open by design — they need the real
+  world, not this sandbox.
 - **Offline licence module** ✅ *pulled forward and built 2026-12-08 (12 tests)* —
   `backend/app/licensing.py`: seller-side `keygen/issue/verify/status` CLI, Ed25519
   signatures, machine-bound or portable licences, expiry, feature flags, watermarked
