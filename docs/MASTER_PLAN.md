@@ -76,7 +76,7 @@ walls in rungs — each rung proven before the next is promised.
 | 1 | Identity & username-only chats | — | **built 2026-12-08 — all seven items in code + docs (414 backend tests; open manual gates = checklist 34/35)** |
 | 2 | Groups at scale (reference → live) | Wave 1 | **built 2026-12-10 — all four items in code + docs (434 tests; ladder simulation recorded); open manual gates = checklist 34/35/36/37/38** |
 | 3 | Collective data | Wave 1 | **built 2026-12-10 — all four items in code + docs (460 tests; dataset route smoke 17/17); open manual gate = checklist 39 (earlier waves keep 34/35/36–38)** |
-| 4 | Compute-sharing ladder (4 rungs) | Waves 2–3 | **rung 1 built 2026-12-10 (472 tests; compute route smoke 12/12); open manual gate = checklist 40 (earlier waves keep 34/35/36–39); rungs 2–4 planned** |
+| 4 | Compute-sharing ladder (4 rungs) | Waves 2–3 | **rungs 1–2 built 2026-12-10 (482 tests); open manual gates = checklists 40/41 (earlier waves keep 34/35/36–39); rungs 3–4 planned** |
 | 5 | Product & packaging | Waves 1–4 | planned |
 
 Order decision (2026-12-08): **chats first, then data, then compute.**
@@ -294,6 +294,10 @@ Rung 1 (independent jobs) builds in four items:
    README + WHATS_MISSING + checklist item 40 (real two-machine job run).
 
 ### Wave 4 build order — Rung 2 (WAN training jobs) (written 2026-12-10)
+
+**All four items built 2026-12-10** (482 backend tests; open manual gate =
+checklist 41; the torch-side measurement hook into `lan_training` is the
+documented remaining wiring, policy and records are built and tested).
 
 Built on the existing coordinated-LAN training (`lan_training.py` +
 `lan_train_worker.py`, invite/approve, bundle import with metadata/shape

@@ -1447,3 +1447,10 @@ ul.table-columns li.tcol-skipped strong { color: #8F887C; text-decoration: line-
   margin-right: 0.3rem;
   opacity: 0.85;
 }
+
+/* Training runs panel (Wave 4 rung 2) */
+.lan-run-detail {
+  border-top: 1px solid rgba(127, 127, 127, 0.3);
+  margin-top: 0.5rem;
+  padding-top: 0.5rem;
+}

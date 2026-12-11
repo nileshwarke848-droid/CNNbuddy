@@ -155,6 +155,26 @@ class LanExecuteRequest(BaseModel):
     tasks: List[Dict[str, Any]]
 
 
+class LanRunRequest(BaseModel):
+    title: str
+    spec: Dict[str, Any] = {}
+
+
+class LanCheckpointRequest(BaseModel):
+    round: int
+    weightsHash: str
+    metrics: Dict[str, float] = {}
+
+
+class LanSpotCheckRequest(BaseModel):
+    checkpointId: str
+    measured: Dict[str, float] = {}
+
+
+class LanCloseRequest(BaseModel):
+    round: int
+
+
 class LanDatasetFlagRequest(BaseModel):
     fileId: str
     reason: str
@@ -1450,6 +1470,89 @@ def lan_group_dataset_materialize(group_id: str, request: Request):
         if "does not exist" in message:
             raise HTTPException(404, message) from exc
         raise HTTPException(400, message) from exc
+
+
+def _training_error(exc: ValueError) -> HTTPException:
+    message = str(exc)
+    if "banned" in message or "removed" in message:
+        return HTTPException(403, message)
+    if "does not exist" in message:
+        return HTTPException(404, message)
+    return HTTPException(400, message)
+
+
+@app.post("/api/lan-groups/{group_id}/training-runs")
+def lan_group_run_start(group_id: str, req: LanRunRequest, request: Request):
+    _require_lan_groups(request, local_ui=True)
+    from app.wan_training import start_run
+    try:
+        return {"run": start_run(LAN_GROUPS, group_id, req.title, req.spec)}
+    except ValueError as exc:
+        raise _training_error(exc) from exc
+
+
+@app.get("/api/lan-groups/{group_id}/training-runs")
+def lan_group_run_list(group_id: str, request: Request):
+    _require_lan_groups(request, local_ui=True)
+    from app.wan_training import runs
+    try:
+        return {"runs": runs(LAN_GROUPS, group_id)}
+    except ValueError as exc:
+        raise _training_error(exc) from exc
+
+
+@app.get("/api/lan-groups/{group_id}/training-runs/{run_id}")
+def lan_group_run_detail(group_id: str, run_id: str, request: Request):
+    """Chain state + verdicts + closes for one run — recomputed from the
+    signed feed on every fetch."""
+    _require_lan_groups(request, local_ui=True)
+    from app.wan_training import chain_state, round_closes, verdicts
+    try:
+        return {"state": chain_state(LAN_GROUPS, group_id, run_id),
+                "verdicts": verdicts(LAN_GROUPS, group_id, run_id),
+                "closes": round_closes(LAN_GROUPS, group_id, run_id)}
+    except ValueError as exc:
+        raise _training_error(exc) from exc
+
+
+@app.post("/api/lan-groups/{group_id}/training-runs/{run_id}/checkpoint")
+def lan_group_run_checkpoint(group_id: str, run_id: str,
+                             req: LanCheckpointRequest, request: Request):
+    _require_lan_groups(request, local_ui=True)
+    from app.wan_training import post_checkpoint
+    try:
+        return {"checkpoint": post_checkpoint(
+            LAN_GROUPS, group_id, run_id, req.round, req.weightsHash,
+            req.metrics)}
+    except ValueError as exc:
+        raise _training_error(exc) from exc
+
+
+@app.post("/api/lan-groups/{group_id}/training-runs/{run_id}/spot-check")
+def lan_group_run_spot_check(group_id: str, run_id: str,
+                             req: LanSpotCheckRequest, request: Request):
+    """Re-evaluate the checkpoint's declared metrics against your held-out
+    measurement and post the signed verdict."""
+    _require_lan_groups(request, local_ui=True)
+    from app.wan_training import spot_check
+    try:
+        return {"verdict": spot_check(LAN_GROUPS, group_id, run_id,
+                                      req.checkpointId,
+                                      measured=req.measured)}
+    except ValueError as exc:
+        raise _training_error(exc) from exc
+
+
+@app.post("/api/lan-groups/{group_id}/training-runs/{run_id}/close")
+def lan_group_run_close(group_id: str, run_id: str,
+                        req: LanCloseRequest, request: Request):
+    _require_lan_groups(request, local_ui=True)
+    from app.wan_training import close_round
+    try:
+        return {"closed": close_round(LAN_GROUPS, group_id, run_id,
+                                      req.round)}
+    except ValueError as exc:
+        raise _training_error(exc) from exc
 
 
 @app.post("/api/lan-groups/{group_id}/compute/jobs")

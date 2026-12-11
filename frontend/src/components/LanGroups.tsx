@@ -74,6 +74,29 @@ interface EffortRow {
   peerId: string; username?: string | null
   jobs: number; tasksWon: number; claims: number; banned?: boolean
 }
+interface TrainingRun {
+  runId: string; title: string
+  head: string | null; headRound: number | null
+  ok: boolean; reasons: string[]; refused: number
+  by: string; seq: number
+}
+interface ChainRow {
+  round: number; checkpointId: string; weightsHash: string
+  metrics: Record<string, number>; author: string
+  username?: string; reason?: string
+}
+interface VerdictRow {
+  checkpointId: string; verdict: string; check: string
+  detail: string; username?: string
+}
+interface CloseRow { round: number; stragglers: string[]; username?: string }
+interface RunDetail {
+  runId: string; head: string | null; headRound: number | null
+  canonical: ChainRow[]; orphans: ChainRow[]; broken: ChainRow[]
+  refused: ChainRow[]; ok: boolean; reasons: string[]
+  closedRounds: number[]
+  verdicts: VerdictRow[]; closes: CloseRow[]
+}
 interface DatasetHealth {
   pin?: { ok?: boolean; reason?: string }
   files?: number
@@ -197,6 +220,13 @@ export default function LanGroups() {
   const [jobTaskCount, setJobTaskCount] = useState('4')
   const [workerConsent, setWorkerConsent] = useState(false)
   const [taskDetail, setTaskDetail] = useState<Record<string, JobDetail>>({})
+  const [trainingRuns, setTrainingRuns] = useState<TrainingRun[]>([])
+  const [runDetail, setRunDetail] = useState<Record<string, RunDetail>>({})
+  const [activeRunId, setActiveRunId] = useState('')
+  const [runTitle, setRunTitle] = useState('')
+  const [runDataset, setRunDataset] = useState('')
+  const [ckptForm, setCkptForm] = useState({ round: '0', weightsHash: '', loss: '', accuracy: '' })
+  const [spotForm, setSpotForm] = useState({ checkpointId: '', loss: '', accuracy: '' })
   const [unread, setUnread] = useState<Record<string, number>>({})
   const [alertsOn, setAlertsOn] = useState(false)
   const [alertsBlocked, setAlertsBlocked] = useState(false)
@@ -284,6 +314,12 @@ export default function LanGroups() {
     setComputeEffort(data.effort || [])
   }, [])
 
+  const refreshTrainingRuns = useCallback(async (id: string) => {
+    if (!id) { setTrainingRuns([]); return }
+    const data = await request(`/api/lan-groups/${id}/training-runs`)
+    setTrainingRuns(data.runs || [])
+  }, [])
+
   useEffect(() => {
     request('/api/lan-groups/status')
       .then(async (data) => {
@@ -305,6 +341,7 @@ export default function LanGroups() {
       refreshCapabilities(activeId).catch(() => setAnnouncements([]))
       refreshDataset(activeId).catch(() => setDataset(null))
       refreshCompute(activeId).catch(() => setComputeJobs([]))
+      refreshTrainingRuns(activeId).catch(() => setTrainingRuns([]))
       refreshGroups().catch((error) => setNotice(error.message))
     }
     refresh()
@@ -699,6 +736,86 @@ export default function LanGroups() {
     await refreshCompute(activeId)
   })
 
+  const loadRunDetail = async (runId: string) => {
+    const data = await request(`/api/lan-groups/${activeId}/training-runs/${runId}`)
+    setRunDetail((previous) => ({
+      ...previous,
+      [runId]: { ...(data.state as Omit<RunDetail, 'runId' | 'verdicts' | 'closes'>), runId,
+                 verdicts: data.verdicts || [], closes: data.closes || [] },
+    }))
+  }
+
+  const startTrainingRun = () => run(async () => {
+    const spec: Record<string, string> = {}
+    if (runDataset.trim()) spec.dataset = runDataset.trim()
+    const data = await request(`/api/lan-groups/${activeId}/training-runs`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: runTitle.trim(), spec }),
+    })
+    setNotice(`Run “${data.run.title}” posted. Round 0 waits for a spot-check from someone other than its submitter before the next round can build on it.`)
+    setRunTitle(''); setRunDataset('')
+    await refreshTrainingRuns(activeId)
+  })
+
+  const toggleRunDetail = (runId: string) => run(async () => {
+    if (runDetail[runId]) {
+      setRunDetail((previous) => { const next = { ...previous }; delete next[runId]; return next })
+      if (activeRunId === runId) setActiveRunId('')
+      return
+    }
+    await loadRunDetail(runId)
+    setActiveRunId(runId)
+    setCkptForm((previous) => ({ ...previous, round: String((runDetail[runId]?.headRound ?? -1) + 1) }))
+    setSpotForm({ checkpointId: '', loss: '', accuracy: '' })
+  })
+
+  const postCheckpointNow = () => run(async () => {
+    if (!activeRunId) return
+    const metrics: Record<string, number> = {}
+    if (ckptForm.loss.trim()) metrics.loss = Number(ckptForm.loss)
+    if (ckptForm.accuracy.trim()) metrics.accuracy = Number(ckptForm.accuracy)
+    if (Object.keys(metrics).length === 0 || Object.values(metrics).some((value) => !Number.isFinite(value))) {
+      setNotice('Declare at least one finite metric — loss and/or accuracy.')
+      return
+    }
+    const data = await request(`/api/lan-groups/${activeId}/training-runs/${activeRunId}/checkpoint`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ round: Number(ckptForm.round) || 0, weightsHash: ckptForm.weightsHash.trim(), metrics }),
+    })
+    setNotice(`Checkpoint round ${data.checkpoint.round} linked onto the chain (${data.checkpoint.checkpointId.slice(0, 12)}…). Another member must spot-check it before the next round can build on it.`)
+    await refreshTrainingRuns(activeId)
+    await loadRunDetail(activeRunId)
+  })
+
+  const runSpotCheck = () => run(async () => {
+    if (!activeRunId || !spotForm.checkpointId) { setNotice('Choose a checkpoint to spot-check.'); return }
+    const measured: Record<string, number> = {}
+    if (spotForm.loss.trim()) measured.loss = Number(spotForm.loss)
+    if (spotForm.accuracy.trim()) measured.accuracy = Number(spotForm.accuracy)
+    const data = await request(`/api/lan-groups/${activeId}/training-runs/${activeRunId}/spot-check`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ checkpointId: spotForm.checkpointId, measured }),
+    })
+    setNotice(data.verdict.verdict === 'accept'
+      ? `Accepted — ${data.verdict.detail}`
+      : `Refused (${data.verdict.check}): ${data.verdict.detail}`)
+    await refreshTrainingRuns(activeId)
+    await loadRunDetail(activeRunId)
+  })
+
+  const closeNextRound = () => run(async () => {
+    const detail = activeRunId ? runDetail[activeRunId] : null
+    if (!detail) return
+    const next = (detail.headRound ?? -1) + 1
+    const data = await request(`/api/lan-groups/${activeId}/training-runs/${activeRunId}/close`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ round: next }),
+    })
+    setNotice(`Round ${data.closed.round} closed with ${data.closed.stragglerCount} straggler(s) named — the chain may skip it. Late arrivals become stale orphans, never the chain.`)
+    await refreshTrainingRuns(activeId)
+    await loadRunDetail(activeRunId)
+  })
+
   const flagLabels: Record<keyof CapabilityCaps, string> = {
     gpu: 'I have a GPU',
     compute: 'I need compute',
@@ -1056,6 +1173,99 @@ export default function LanGroups() {
                         </tr>
                       ))}</tbody>
                     </table>
+                  )}
+                </section>
+                <section className="lan-sync-box">
+                  <h3>Training runs (tamper-proof history)</h3>
+                  <p className="hint">Every run is a signed, append-only checkpoint chain: each round links to the one before it by hash, so skipped, reordered or edited history fails verification by arithmetic. Before round N+1 can build on round N, a member other than the submitter must spot-check the weights against held-out data and post a signed verdict; a signed refusal excludes that checkpoint entirely — the round stays open for an honest re-submission. When a round simply never happens, a signed close names the stragglers and lets the chain skip it. This is a record of what happened, not payment.</p>
+                  <div className="lan-member-row">
+                    <input aria-label="Run title" value={runTitle} maxLength={120}
+                      onChange={(event) => setRunTitle(event.target.value)} placeholder="Run title…" />
+                    <input aria-label="Run dataset note" value={runDataset} maxLength={80}
+                      onChange={(event) => setRunDataset(event.target.value)} placeholder="dataset note (optional)" />
+                    <button className="home-cta" disabled={busy || !runTitle.trim()} onClick={startTrainingRun}>Start run</button>
+                  </div>
+                  {trainingRuns.length === 0 ? <p className="hint">No training runs in this group yet.</p> : trainingRuns.map((runRow) => (
+                    <div className="lan-member-row" key={runRow.runId}>
+                      <span>
+                        {runRow.ok ? '✅' : '⛔'} {runRow.title} · {runRow.headRound === null ? 'no checkpoints yet' : `round ${runRow.headRound}`}
+                        {runRow.refused > 0 ? ` · ${runRow.refused} refused` : ''}
+                        {!runRow.ok && runRow.reasons.length > 0 ? ` · ${runRow.reasons[0]}` : ''}
+                      </span>
+                      <button className="home-cta" disabled={busy} onClick={() => toggleRunDetail(runRow.runId)}>
+                        {runDetail[runRow.runId] ? 'Hide' : 'Open'}
+                      </button>
+                    </div>
+                  ))}
+                  {activeRunId && runDetail[activeRunId] && (
+                    <div className="lan-run-detail">
+                      <p className="hint">
+                        {runDetail[activeRunId].head
+                          ? `Head: round ${runDetail[activeRunId].headRound} · ${runDetail[activeRunId].head.slice(0, 12)}…`
+                          : 'No canonical checkpoint yet.'}
+                        {runDetail[activeRunId].closedRounds.length > 0 && ` · closed rounds: ${runDetail[activeRunId].closedRounds.join(', ')}`}
+                        {!runDetail[activeRunId].ok && ` · verification FAILED: ${runDetail[activeRunId].reasons.join('; ')}`}
+                      </p>
+                      {runDetail[activeRunId].canonical.map((row) => (
+                        <div className="lan-member-row" key={row.checkpointId}>
+                          <span>✔ round {row.round} · {row.username || row.author.slice(0, 8)}… · {JSON.stringify(row.metrics)} · {row.checkpointId.slice(0, 12)}…</span>
+                        </div>
+                      ))}
+                      {runDetail[activeRunId].verdicts.map((row, index) => (
+                        <div className="lan-member-row" key={`${row.checkpointId}-${index}`}>
+                          <span>{row.verdict === 'accept' ? '👍' : '👎'} {row.verdict} · {row.check} · {row.username || 'unknown'} — {row.detail} <small>({row.checkpointId.slice(0, 10)}…)</small></span>
+                        </div>
+                      ))}
+                      {runDetail[activeRunId].closes.map((row) => (
+                        <div className="lan-member-row" key={`close-${row.round}`}>
+                          <span>🔒 round {row.round} closed by {row.username || 'unknown'} · stragglers: {row.stragglers.length > 0 ? row.stragglers.map((id) => id.slice(0, 8) + '…').join(', ') : 'none named'}</span>
+                        </div>
+                      ))}
+                      {runDetail[activeRunId].refused.map((row) => (
+                        <p className="hint" key={`ref-${row.checkpointId}`}>⛔ round {row.round} refused: {row.reason}</p>
+                      ))}
+                      {runDetail[activeRunId].orphans.map((row) => (
+                        <p className="hint" key={`or-${row.checkpointId}`}>↩ round {row.round} orphaned: {row.reason}</p>
+                      ))}
+                      {runDetail[activeRunId].broken.map((row) => (
+                        <p className="hint" key={`br-${row.checkpointId}`}>⚠ round {row.round} broken: {row.reason}</p>
+                      ))}
+                      <div className="lan-member-row">
+                        <input aria-label="Checkpoint round" type="number" min={0} max={9999} value={ckptForm.round}
+                          onChange={(event) => setCkptForm({ ...ckptForm, round: event.target.value })} style={{ width: '5.5rem' }} />
+                        <input aria-label="Weights hash" value={ckptForm.weightsHash}
+                          onChange={(event) => setCkptForm({ ...ckptForm, weightsHash: event.target.value })}
+                          placeholder="sha256 of the weights (64 hex)" style={{ minWidth: '17rem' }} />
+                        <input aria-label="Declared loss" type="number" step="any" value={ckptForm.loss}
+                          onChange={(event) => setCkptForm({ ...ckptForm, loss: event.target.value })}
+                          placeholder="loss" style={{ width: '5.5rem' }} />
+                        <input aria-label="Declared accuracy" type="number" step="any" value={ckptForm.accuracy}
+                          onChange={(event) => setCkptForm({ ...ckptForm, accuracy: event.target.value })}
+                          placeholder="accuracy" style={{ width: '5.5rem' }} />
+                        <button className="home-cta" disabled={busy || ckptForm.weightsHash.trim().length !== 64}
+                          onClick={postCheckpointNow}>Post checkpoint</button>
+                      </div>
+                      <div className="lan-member-row">
+                        <select aria-label="Checkpoint to spot-check" value={spotForm.checkpointId}
+                          onChange={(event) => setSpotForm({ ...spotForm, checkpointId: event.target.value })}>
+                          <option value="">Spot-check checkpoint…</option>
+                          {runDetail[activeRunId].canonical.map((row) => (
+                            <option key={row.checkpointId} value={row.checkpointId}>round {row.round} · {row.checkpointId.slice(0, 10)}…</option>
+                          ))}
+                        </select>
+                        <input aria-label="Measured loss" type="number" step="any" value={spotForm.loss}
+                          onChange={(event) => setSpotForm({ ...spotForm, loss: event.target.value })}
+                          placeholder="measured loss" style={{ width: '6.5rem' }} />
+                        <input aria-label="Measured accuracy" type="number" step="any" value={spotForm.accuracy}
+                          onChange={(event) => setSpotForm({ ...spotForm, accuracy: event.target.value })}
+                          placeholder="measured accuracy" style={{ width: '7.5rem' }} />
+                        <button className="home-cta" disabled={busy || !spotForm.checkpointId}
+                          onClick={runSpotCheck}>Post my verdict</button>
+                        <button className="home-cta" disabled={busy} onClick={closeNextRound}>
+                          Close round {(runDetail[activeRunId].headRound ?? -1) + 1} (names stragglers)
+                        </button>
+                      </div>
+                    </div>
                   )}
                 </section>
                 <div className="lan-search">
