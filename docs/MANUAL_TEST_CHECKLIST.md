@@ -255,3 +255,75 @@ Each of these trains, exports and predicts, but none has ever been run.
 If a line fails, the interesting part is the **exact message** — most of this branch was written so
 that a refusal names the block, the reason and the way forward. A wrong answer with no message is
 the serious kind of failure; please report that first.
+
+## 42. Large-group adapter gossip (manual, 3-5 machines) — OPEN
+
+Real fine-tuning in a large group, not the simulation: small signed
+adapter artifacts gossip over the feed and merges stay low-frequency
+(the capacity arithmetic and its honest limits live in
+GROUPS_AT_SCALE section 7, labelled simulation — this checklist is the
+real rung).
+
+- [ ] 3-5 machines join one group; at least two members post adapter
+      artifacts (genesis parents), each with a rank, alpha, steps and a
+      64-hex weights hash the others can actually verify.
+- [ ] Every member's adapter list and pending merge plan match — byte
+      identical — after the artifacts have gossiped (tail-sync delivery).
+- [ ] One member pins a merge over the plan; every other member sees the
+      same sorted inputs and the same merged output hash, and can re-run
+      the merge over the same artifacts and get that same hash.
+- [ ] The merged artifact becomes the new genesis for a follow-up adapter
+      on at least two members (lineage over two rounds).
+- [ ] The recorded bytes match GROUPS_AT_SCALE section 7 for the actual
+      sizes used, or the section's assumptions are corrected to match
+      reality.
+- [ ] No price, wallet, currency or leaderboard appears anywhere in the
+      adapters panel, the FAQ or this section.
+
+## 43. From-scratch session into the chain (manual, 2 machines) — OPEN
+
+The flagship end-to-end proof: train small, land tamper-proof.
+
+- [ ] Two computers coordinate a shared-training session with a group id
+      bound into the invite; the invite shows the same target group on
+      both computers, and stripping the group from a copied invite breaks
+      its signature.
+- [ ] The session finishes; the coordinator's status shows the posted
+      checkpoint (run created, round 0, weights hash + held-out
+      accuracy) — or a named refusal, never a silent skip.
+- [ ] On the OTHER computer: fetch the weights (model route), run the
+      measure endpoint — the numbers come from a real held-out pass — and
+      spot-check; the verdict lands and round 1 becomes postable.
+- [ ] Attempt round 1 before the verdict: refused by the accept gate,
+      with the gate's wording on the session.
+- [ ] Restart the coordinator: chain, verdicts and bridge state reload
+      exactly (all state lives in the signed feed).
+
+## 44. Measurement hook (manual, real weights) — OPEN
+
+- [ ] On a computer WITH PyTorch and the dataset: the measure endpoint
+      returns {accuracy, loss} from an actual held-out pass over the
+      saved weights, and a spot-check using those numbers accepts within
+      the declared bands.
+- [ ] On a computer WITHOUT PyTorch (or without the weights file): the
+      endpoint refuses BY NAME, and the spot-check can only become
+      "spot-check incomplete" — no invented number anywhere.
+- [ ] Hand-edited or foreign weights file: named refusal (not a
+      rebuildable CNNbuddy bundle), nothing posted.
+
+## 45. 4B open-base fine-tune (manual, GPU required) — OPEN
+
+Recipe 3 of docs/LAB_RECIPES.md — documentation of the intended run,
+never claimed by the app:
+
+- [ ] On hardware this repository does not provide (GPU + a downloaded
+      open-weights ~4B base model + the group's curated dataset): train
+      LoRA adapters, post them as signed artifacts with parent lineage,
+      spot-check rounds into the chain, merge low-frequency, and verify
+      the merged output hash by re-running the merge on a second
+      machine.
+- [ ] Record the held-out numbers per accepted round and confirm a big
+      regression is refused by the bands.
+- [ ] If any step cannot run, the recipe's honest status stays as
+      written — do not edit the docs to claim a run that did not
+      happen.

@@ -13,6 +13,7 @@ import copy
 import hmac
 import ipaddress
 import json
+import math
 import os
 import secrets
 import socket
@@ -306,6 +307,70 @@ def _clean_layer_list(layers: Any, dataset: str) -> tuple[list[dict[str, Any]], 
     return cleaned, estimated
 
 
+def measure_weights(path: str) -> dict[str, float]:
+    """Re-evaluate a saved training bundle on its held-out split.
+
+    Returns {"accuracy", "loss"} from actually loading the weights and
+    running the test split — the `measured` dict a spot-check compares
+    against the declared metrics. Requires PyTorch and the dataset on
+    this machine; each missing piece raises a named refusal instead of
+    an invented number, so an unmeasurable checkpoint can only ever
+    become "spot-check incomplete" on the chain.
+    """
+    try:
+        import torch
+    except ImportError as exc:
+        raise ValueError("PyTorch is not installed on this computer, so the "
+                         "weights cannot be re-measured here — the spot-check "
+                         "must wait for a computer that can measure them.") from exc
+    try:
+        bundle = torch.load(path, map_location="cpu", weights_only=True)
+    except TypeError:
+        bundle = torch.load(path, map_location="cpu")
+    except Exception as exc:
+        raise ValueError("The weights file could not be read for "
+                         "measurement.") from exc
+    if not isinstance(bundle, dict) or "model_state_dict" not in bundle:
+        raise ValueError("That file is not a CNNbuddy training bundle, so "
+                         "there is nothing to measure.")
+    spec = bundle.get("model_spec") or {}
+    dataset = str(bundle.get("dataset", ""))
+    try:
+        from .model import build_model
+        model = build_model(bundle.get("layers") or [],
+                            num_classes=int(spec.get("numClasses", 10)),
+                            in_channels=int(spec.get("inputChannels", 1)),
+                            input_size=int(spec.get("inputSize", 28)))
+        model.load_state_dict(bundle["model_state_dict"])
+        model.eval()
+    except Exception as exc:
+        raise ValueError("The saved weights do not match a model this "
+                         "version can rebuild, so they cannot be measured.") from exc
+    from .lan_train_worker import _datasets
+    from .paths import data_path
+    try:
+        _train, test_set, _channels, _size = _datasets(dataset,
+                                                        data_path("lan-training"))
+    except ValueError as exc:
+        raise ValueError(str(exc)) from exc
+    import torch.nn as nn
+    from torch.utils.data import DataLoader
+    criterion = nn.CrossEntropyLoss(reduction="sum")
+    loader = DataLoader(test_set, batch_size=256, shuffle=False, num_workers=0)
+    loss_total, correct, seen = 0.0, 0, 0
+    with torch.no_grad():
+        for images, labels in loader:
+            outputs = model(images)
+            loss_total += float(criterion(outputs, labels))
+            correct += int((outputs.argmax(dim=1) == labels).sum())
+            seen += int(labels.size(0))
+    if seen == 0:
+        raise ValueError("The held-out split is empty on this computer, so "
+                         "there is nothing to measure.")
+    return {"accuracy": round(correct / seen, 5),
+            "loss": round(loss_total / seen, 5)}
+
+
 def validate_job_config(value: Any) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ValueError("The shared-training setup is not in the expected format.")
@@ -408,6 +473,8 @@ class LanTrainingManager:
             "participants": [self._participant_status(p) for p in session["participants"].values()],
             "progress": session.get("progress"), "logs": list(session["logs"]),
             "error": session.get("error", ""), "modelReady": bool(session.get("model_path") and os.path.isfile(session["model_path"])),
+            "groupId": session.get("group_id", ""), "bridge": session.get("bridge"),
+            "bridgeError": session.get("bridgeError", ""),
         }
 
     @staticmethod
@@ -426,7 +493,8 @@ class LanTrainingManager:
                 "coordinator": w["coordinator_url"], "progress": w.get("progress"),
                 "logs": list(w["logs"]), "error": w.get("error", "")}
 
-    def create_session(self, coordinator_url: str, job: dict[str, Any], world_size: int = 2) -> dict[str, Any]:
+    def create_session(self, coordinator_url: str, job: dict[str, Any],
+                       world_size: int = 2, group_id: str = "") -> dict[str, Any]:
         if self._torch_version() == "unknown":
             raise ValueError("PyTorch is not installed for this CNNbuddy backend. Install the backend requirements before coordinating training.")
         config = validate_job_config(job)
@@ -453,6 +521,11 @@ class LanTrainingManager:
                 "secret": secret.hex(), "owner_pub": _public_hex(self.identity._private_key),
                 "world_size": world_size, "config": config, "expires": expires,
             }
+            group_id = str(group_id or "").strip()[:64]
+            if group_id:
+                # Bound into the signed invite: joining computers see the
+                # same target group and cannot be handed a different one.
+                fields["group_id"] = group_id
             invite = {**fields, "signature": self.identity._private_key.sign(_canonical(fields)).hex()}
             self._owner = {
                 "id": session_id, "secret": secret, "config": config, "world_size": world_size,
@@ -460,6 +533,7 @@ class LanTrainingManager:
                 "invite_code": _b64(_canonical(invite)), "participants": {}, "phase": "waiting",
                 "logs": [], "progress": None, "error": "", "process": None,
                 "model_path": os.path.join(DATA_DIR, f"{session_id}.pt"),
+                "group_id": group_id, "bridge": None, "bridgeError": "",
             }
             return self._owner_status()
 
@@ -470,6 +544,8 @@ class LanTrainingManager:
                 raise ValueError
             invite = json.loads(_unb64(code.strip()).decode("utf-8"))
             fields = {key: invite[key] for key in ("version", "session_id", "coordinator_url", "secret", "owner_pub", "world_size", "config", "expires")}
+            if "group_id" in invite:
+                fields["group_id"] = str(invite["group_id"])[:64]
             pub = bytes.fromhex(fields["owner_pub"]); signature = bytes.fromhex(invite["signature"])
             secret = bytes.fromhex(fields["secret"])
             if fields["version"] != 1 or len(pub) != 32 or len(signature) != 64 or len(secret) != 32:
@@ -853,19 +929,82 @@ class LanTrainingManager:
             try: _TRAIN_LOCK.release()
             except RuntimeError: pass
 
-    @staticmethod
-    def _record_event(target: dict[str, Any], event: dict[str, Any]) -> None:
+    def _record_event(self, target: dict[str, Any], event: dict[str, Any]) -> None:
         kind = event.get("type")
         if kind == "epoch":
             target["progress"] = event.get("point")
         elif kind == "done":
             target["progress"] = {"epoch": target["config"]["epochs"], "accuracy": event.get("accuracy"),
                                   "valAccuracy": event.get("valAccuracy"), "loss": event.get("loss")}
+            self._bridge_to_chain(target, event)
         elif kind == "error":
             target["error"] = str(event.get("message", "Training failed."))[:400]
         elif kind == "log":
             target["logs"].append(str(event.get("message", ""))[:500])
         target["logs"] = target["logs"][-MAX_LOG_LINES:]
+
+    def measure_session(self, session_id: str) -> dict[str, float]:
+        """Re-evaluate a finished session's saved weights on the held-out
+        split — exactly the numbers a spot-check must compare against.
+
+        This is the measurement hook: it never invents a number. Without
+        PyTorch, without the dataset, or without the weights file it
+        refuses by name, so the spot-check posts "spot-check incomplete"
+        rather than guessing. Any member holding the weights file can run
+        it (the model route serves the bytes over the LAN).
+        """
+        with self._lock:
+            session = self._owner
+            if not session or session["id"] != session_id:
+                raise ValueError("That training session was not found on this computer.")
+            path = session.get("model_path") or ""
+        if not path or not os.path.isfile(path):
+            raise ValueError("This session has no saved weights file on this "
+                             "computer to measure.")
+        return measure_weights(path)
+
+    def _bridge_to_chain(self, target: dict[str, Any], event: dict[str, Any]) -> None:
+        """Post the finished session's weights into the group's
+        tamper-proof checkpoint chain (when the session named a group).
+
+        The held-out accuracy is the declared metric — spot-checks
+        compare it against a fresh measurement of the same weights, so
+        only valAccuracy bridges. Any refusal (accept gate, banned, no
+        group) is recorded on the session and never crashes ingestion.
+        """
+        group_id = str(target.get("group_id") or "")
+        target["bridge"] = None
+        target["bridgeError"] = ""
+        if not group_id:
+            return
+        weights_hash = str(event.get("weightsHash") or "")
+        val = event.get("valAccuracy")
+        if len(weights_hash) != 64 or not all(c in "0123456789abcdef" for c in weights_hash):
+            target["bridgeError"] = ("The finished session did not produce a "
+                                     "hash-pinned weights file, so nothing was "
+                                     "written to the chain.")
+            return
+        if not isinstance(val, (int, float)) or not math.isfinite(float(val)):
+            target["bridgeError"] = ("No held-out accuracy in the finished "
+                                     "session, so nothing was written to the "
+                                     "chain — a declared metric a spot-check "
+                                     "cannot re-measure would be dishonest.")
+            return
+        from .wan_training import checkpoint_from_session
+        config = target["config"]
+        title = f"Shared training — {config['dataset']}"
+        try:
+            bridged = checkpoint_from_session(
+                self.identity, group_id, title=title, spec=config,
+                weights_hash=weights_hash,
+                metrics={"accuracy": round(float(val), 5)})
+            target["bridge"] = {"runId": bridged["runId"],
+                                "round": bridged["checkpoint"]["round"],
+                                "created": bridged["created"]}
+            target["bridgeError"] = ""
+        except ValueError as exc:
+            target["bridge"] = None
+            target["bridgeError"] = str(exc)
 
     def _report_worker_event(self, worker: dict[str, Any], event: dict[str, Any]) -> None:
         proof = {"session_id": worker["id"], "peer_id": self.identity.peer_id, "event": event}

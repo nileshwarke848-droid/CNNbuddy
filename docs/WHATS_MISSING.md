@@ -37,6 +37,29 @@ No fluff here. If you read one file before believing anything about this app, re
 25. **Wave 4 rung 1 (independent jobs) is built — its real-machine gate is still open.** (Wave 4 rung 1, built 2026-12-10.) `backend/app/group_jobs.py` ships signed content-addressed jobs over shared files (v1 kind = byte-range scan), signed result batches (≤25 claims each; first claim pays once; banned members excluded identically everywhere; duplicates recorded, never double-paid), pull-based live dispatch (consent + idle ≥20% gate through the existing `resource_offer`; claims only ever cover files the worker holds a complete verified copy of — a missing copy is named, never guessed; execution is one streaming hash pass per file, nothing posted unless every byte verified), and the effort table (unique wins, claims, jobs touched, verified @names — the FAQ states plainly that accounting is not payment: no wallet, no currency, no payout). The frontend panel adds a submit-job form, per-task status strips, a worker-consent checkbox with the idle wording, "Run tasks now", and the effort table. Tests: 472 green; compute route smoke 12/12. What does **not** exist yet: the **real two-machine job run (manual checklist 40)**, rungs 2–4 (WAN training jobs with signed checkpoints and spot-check re-evaluation, LoRA/adaptor gossip, the specialised-labs flagship), any payout mechanism (deliberately none — accounting is not payment), and the earlier waves' still-open gates (34, 35, 36–39).
 26. **Wave 4 rung 2 (WAN training jobs) is built — its real-machine gate is still open.** (Rung 2, built 2026-12-10.) `backend/app/wan_training.py` ships signed content-addressed runs and checkpoint chains (each round links by hash; skips, reorders and edits fail verification with the exact mismatch), spot-check acceptance (a member other than the submitter must re-evaluate declared metrics against held-out measurements and post a signed verdict before the next round can build; declared-vs-measured and regression bands are stated in code; refusals exclude the checkpoint, keep the round open for an honest re-submission, and cannot pre-date their checkpoint), straggler tolerance (signed round closes name the members who missed the round and are the only way the chain skips a gap; late arrivals become stale orphans), and exact resume — all run state lives in the signed feed. Frontend: run list with chain/verdict/close detail, checkpoint + spot-check + close forms. Tests: 482 green (10 in `test_wan_training.py`). What does **not** exist yet: the **real two-machine training run (manual checklist 41)**, the torch-side wiring that actually re-evaluates weights in the coordinated-LAN training flow (the policy is built and tested; the measurement hook plugs into `lan_training` when torch is present), rung 3 (LoRA/adaptor gossip), rung 4 (specialised labs), any payout mechanism (deliberately none), and the earlier open gates (34, 35, 36–40).
 
+27. **Large-group adapter gossip is wired, not proven at large scale.** The
+    simulator shows the arithmetic (875x less per cycle than the full model,
+    and honest limits — gossip-ALL is O(n^2), so the pattern suits
+    small/medium cohorts until selective gossip is designed); the live rung
+    is manual checklist 42, three to five machines, byte-identical plan and
+    merge on every member. Still open beyond that: selective gossip for
+    1,000-member groups, real LoRA training on a live member GPU, and the
+    torch-side merge that actually produces the output hash from member
+    artifacts (today the hash is submitted and pinned, not recomputed by
+    the server).
+
+28. **Specialised labs are built; the heavy runs are not.** (Rung 4,
+    built 2026-12-11.) The checkpoint bridge (finished sessions → signed
+    checkpoints behind the accept gate), the measurement hook (held-out
+    re-evaluation that refuses by name instead of guessing), the lab
+    recipes and the UI wiring all exist. What does **not** exist yet: the
+    **real two-machine from-scratch chain run (checklist 43)**, the
+    **real measurement-hook run (44)**, the **4B fine-tune (45 — needs a
+    GPU and a base model this sandbox cannot fetch or run)**, any
+    torch-side execution in CI (no torch in the test venv — the eval
+    path is guarded and tested only at its refusals), selective gossip
+    for large groups, and any payout mechanism (deliberately none).
+
 
 
 

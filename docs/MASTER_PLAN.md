@@ -253,8 +253,8 @@ Original build order (each item unit-tested in-sandbox; docs close the wave):
 |---|---|---|---|
 | 1 | **Independent jobs** — experiments, evals, inference, data processing; no gradient sync, stragglers harmless | `group_compute.py` scheduler + 1,000-PC simulation (`group_compute_sim.py`) | Live workers, real job dispatch, payout-of-effort accounting |
 | 2 | **WAN training jobs** — internet-scale version of the existing Pipe/DDP exports (2–5 LAN PCs, auto-benchmarked layer slices) | `train_ddp.py`, `train_pipe.py` + socket test harness | Straggler tolerance, checkpoint/resume, **signed checkpoints + spot-check re-evaluation before accepting any worker's update** (anti-poisoning = tamper-proof training) |
-| 3 | **Large-group fine-tuning** — LoRA/adapters as signed artifacts gossiped between members, low-frequency sync (the documented answer to the WAN wall) | design notes in GROUPS_AT_SCALE / group-compute simulation | Extend the simulator with these patterns, publish honest capacity math, then live small-cohort tests |
-| 4 | **Specialised labs** — the flagship path: group data (Wave 3) → **from-scratch small models first** as end-to-end proof → scale up honestly → **fine-tune a 4B open base model** as the realistic flagship (rocket-science template) | none | Data curation pipeline, fine-tune recipes, evaluation harness, provenance report |
+| 3 | **Large-group fine-tuning** — LoRA/adapters as signed artifacts gossiped between members, low-frequency sync (the documented answer to the WAN wall) | **built** — `lora_gossip.py` + simulator + ladder; gate 42 open | live small-cohort tests (checklist 42) |
+| 4 | **Specialised labs** — the flagship path: group data (Wave 3) → **from-scratch small models first** as end-to-end proof → scale up honestly → **fine-tune a 4B open base model** as the realistic flagship (rocket-science template) | **built** — chain bridge + measurement hook + recipes; gates 43–45 open | the heavy runs themselves (GPU, real machines) |
 
 **Flagship decision (2026-12-08): both paths, sequenced.** Small from-scratch models
 prove the pipeline end-to-end; the 4B rocket-science specialist is delivered as a
@@ -327,6 +327,67 @@ Four items, torch-free cores so the suite stays honest without torch:
    item 41 (real two-machine run, including one deliberately poisoned
    update that must be refused on both machines).
 
+### Wave 4 build order — Rung 3 (large-group fine-tuning) (written 2026-12-11)
+
+**All four items built 2026-12-11** (489 backend tests; open manual gate
+= checklist 42). The documented answer to the WAN wall for large groups:
+gossip small signed adapter artifacts, merge low-frequency.
+
+1. **Signed adapter artifacts** (`backend/app/lora_gossip.py`): parent
+   hash lineage (all-zero genesis = from base model; anything else must
+   EXIST in this group's feed or it is refused by name), rank/alpha/
+   steps bounds, weights SHA-256, content-addressed `artifactId`,
+   rate-limited posts; never rendered as chat.
+2. **Deterministic merge plan + signed merges**: latest un-merged
+   artifact per member (global order; superseded artifacts never
+   re-enter; banned excluded like labelling tallies), sorted by
+   artifactId → byte-identical on every store; a merge pins the sorted
+   input ids plus the merged output SHA-256 and refuses empty plans,
+   consumed inputs and duplicate rounds by name. The torch-side merge
+   that produces the output bytes is the documented hook.
+3. **Honest capacity math** (`simulate_adapter_gossip` +
+   `scripts/lora_ladder.py` + GROUPS_AT_SCALE §7): 875× less per cycle
+   than the full model, the WAN-wall column (~140 TB/member/day at
+   constant step sync), and the limits stated in the same breath —
+   gossip-ALL is O(n²), so the pattern suits small/medium cohorts until
+   selective gossip is designed. Labelled simulation; the real rung is
+   checklist 42.
+4. **Adapter panel + docs**: post/list/plan/merge UI in the LAN groups
+   detail, FAQ, README, WHATS_MISSING #27, checklist 42.
+
+**Rung 3 status — large-group fine-tuning: built.** Manual gate 42
+(live 3–5 machine small-cohort run) is open — never claimed early.
+
+### Wave 4 build order — Rung 4 (specialised labs, the flagship) (written 2026-12-11)
+
+**All four items built 2026-12-11** (495 backend tests; open manual
+gates = checklists 43–45). The flagship path: from-scratch small models
+as end-to-end proof, recipes for scaling, honest 4B fine-tune doc.
+
+1. **Checkpoint bridge** — a finished coordinated-LAN session posts its
+   weights hash + held-out accuracy as the next signed checkpoint
+   (run created on first use; the group id is bound into the SIGNED
+   invite so every joining computer sees the same target). Accept gate,
+   refusals and closes apply from then on; any chain refusal is
+   recorded on the session, never a silent skip.
+2. **Measurement hook** — `measure_weights` / `POST
+   /api/lan-training/measure` re-evaluates the saved bundle on its
+   held-out split for real and refuses BY NAME when PyTorch, the
+   dataset or the file is missing — an unmeasurable checkpoint can only
+   become "spot-check incomplete".
+3. **Lab recipes + scaling honesty** — `docs/LAB_RECIPES.md`: recipe 1
+   from-scratch (runs today), recipe 2 scale-up within the CPU-beta
+   limits, recipe 3 the 4B LoRA fine-tune marked MANUAL (no GPU and no
+   base-model download in this sandbox — documentation of the intended
+   run, never claimed). No report generator — the printable one-page
+   report stays cancelled; chain verification lives in `chain_state`.
+4. **Panel + docs** — training UI shows the chain binding, posted round
+   and named refusals; FAQ + README + WHATS_MISSING #28 + checklist
+   43–45.
+
+**Rung 4 status — specialised labs: built.** Manual gates 43–45 are
+open — never claimed early.
+
 ---
 
 ## Wave 5 — product & packaging
@@ -344,6 +405,15 @@ Four items, torch-free cores so the suite stays honest without torch:
   download and a buy button.
 - **Progression UX:** the same app visibly advances a user from learner →
   professional → lab (templates → real exports → group training runs).
+- **No-toolchain release bundle** ✅ *built 2026-12-11*: the prebuilt
+  web app (`frontend/dist`) is committed and every release tarball
+  (`scripts/make_release.sh`) ships it plus offline pip wheels and a
+  `MANIFEST.sha256`, so a fresh machine needs only Python 3.9+ —
+  `./install.sh` skips Node entirely, installs from the bundled wheels
+  first, and fetches CPU-only PyTorch as its single automatic download.
+  Stage-3 gates (Windows installer proof, code signing, merchant of
+  record, live website) remain open by design — they need the real
+  world, not this sandbox.
 - **Offline licence module** ✅ *pulled forward and built 2026-12-08 (12 tests)* —
   `backend/app/licensing.py`: seller-side `keygen/issue/verify/status` CLI, Ed25519
   signatures, machine-bound or portable licences, expiry, feature flags, watermarked

@@ -155,6 +155,20 @@ class LanExecuteRequest(BaseModel):
     tasks: List[Dict[str, Any]]
 
 
+class LanArtifactRequest(BaseModel):
+    parent: str
+    rank: int
+    alpha: float
+    steps: int
+    weightsHash: str
+    metrics: Dict[str, float] = {}
+
+
+class LanMergeRequest(BaseModel):
+    round: int
+    outputWeightsHash: str
+
+
 class LanRunRequest(BaseModel):
     title: str
     spec: Dict[str, Any] = {}
@@ -206,6 +220,7 @@ class LanTrainingCreateRequest(BaseModel):
     coordinatorUrl: str
     job: Dict[str, Any]
     worldSize: int = 2
+    groupId: str = ""
 
 
 class LanTrainingInviteRequest(BaseModel):
@@ -1476,7 +1491,7 @@ def _training_error(exc: ValueError) -> HTTPException:
     message = str(exc)
     if "banned" in message or "removed" in message:
         return HTTPException(403, message)
-    if "does not exist" in message:
+    if "does not exist" in message or "not found" in message:
         return HTTPException(404, message)
     return HTTPException(400, message)
 
@@ -1551,6 +1566,51 @@ def lan_group_run_close(group_id: str, run_id: str,
     try:
         return {"closed": close_round(LAN_GROUPS, group_id, run_id,
                                       req.round)}
+    except ValueError as exc:
+        raise _training_error(exc) from exc
+
+
+@app.post("/api/lan-groups/{group_id}/adapters")
+def lan_group_adapter_post(group_id: str, req: LanArtifactRequest,
+                           request: Request):
+    """Post a signed adapter artifact (parent must already be in this
+    group's feed — lineage is refused by name otherwise)."""
+    _require_lan_groups(request, local_ui=True)
+    from app.lora_gossip import post_artifact
+    try:
+        return {"artifact": post_artifact(
+            LAN_GROUPS, group_id, parent=req.parent, rank=req.rank,
+            alpha=req.alpha, steps=req.steps, weights_hash=req.weightsHash,
+            metrics=req.metrics)}
+    except ValueError as exc:
+        raise _training_error(exc) from exc
+
+
+@app.get("/api/lan-groups/{group_id}/adapters")
+def lan_group_adapter_list(group_id: str, request: Request):
+    """Artifacts in feed order, the deterministic pending merge plan, and
+    every merge — all recomputed from the chain on each fetch."""
+    _require_lan_groups(request, local_ui=True)
+    from app.lora_gossip import artifacts, merges, plan_merge
+    try:
+        return {"artifacts": artifacts(LAN_GROUPS, group_id),
+                "plan": plan_merge(LAN_GROUPS, group_id),
+                "merges": merges(LAN_GROUPS, group_id)}
+    except ValueError as exc:
+        raise _training_error(exc) from exc
+
+
+@app.post("/api/lan-groups/{group_id}/adapters/merge")
+def lan_group_adapter_merge(group_id: str, req: LanMergeRequest,
+                            request: Request):
+    """Pin a merge over the current plan (the torch-side merge produces
+    the output hash; this refuses empty plans, consumed inputs and
+    duplicate rounds by name)."""
+    _require_lan_groups(request, local_ui=True)
+    from app.lora_gossip import post_merge
+    try:
+        return {"merge": post_merge(LAN_GROUPS, group_id, req.round,
+                                    req.outputWeightsHash)}
     except ValueError as exc:
         raise _training_error(exc) from exc
 
@@ -1674,7 +1734,8 @@ def lan_training_status(request: Request):
 def lan_training_create(req: LanTrainingCreateRequest, request: Request):
     _require_lan_training(request, local_ui=True)
     try:
-        return LAN_TRAINING.create_session(req.coordinatorUrl, req.job, req.worldSize)
+        return LAN_TRAINING.create_session(req.coordinatorUrl, req.job,
+                                           req.worldSize, req.groupId)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
 
@@ -1684,6 +1745,23 @@ def lan_training_join(req: LanTrainingInviteRequest, request: Request):
     _require_lan_training(request, local_ui=True)
     try:
         return LAN_TRAINING.join_session(req.inviteCode)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+class LanTrainingMeasureRequest(BaseModel):
+    sessionId: str
+
+
+@app.post("/api/lan-training/measure")
+def lan_training_measure(req: LanTrainingMeasureRequest, request: Request):
+    """Re-evaluate a finished session's saved weights on the held-out
+    split — the numbers a spot-check must compare against. Refuses by
+    name when PyTorch, the dataset or the weights file is missing, so an
+    unmeasurable checkpoint can only become 'spot-check incomplete'."""
+    _require_lan_training(request, local_ui=True)
+    try:
+        return {"measured": LAN_TRAINING.measure_session(req.sessionId)}
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
 

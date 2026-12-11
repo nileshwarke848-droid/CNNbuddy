@@ -24,11 +24,15 @@ python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' \
   || die "Python $PY_VER is too old — CNNbuddy needs Python 3.9 or newer."
 ok "Python $PY_VER"
 
-command -v node >/dev/null 2>&1 || die "Node.js not found. Install Node 18+ LTS from https://nodejs.org/ (click the green LTS button) and re-run."
-NODE_MAJOR=$(node -v | sed 's/^v//;s/\..*//')
-[ "$NODE_MAJOR" -ge 18 ] || die "Node $(node -v) is too old — CNNbuddy needs Node 18+."
-command -v npm >/dev/null 2>&1 || die "npm not found — it ships with Node.js (https://nodejs.org/)."
-ok "Node $(node -v) + npm $(npm -v)"
+if [ -f frontend/dist/index.html ]; then
+  ok "Web app: prebuilt bundle found (frontend/dist) — Node.js NOT required"
+else
+  command -v node >/dev/null 2>&1 || die "This checkout has no prebuilt web app and Node.js is not installed. Either grab the release bundle (frontend/dist included — no Node needed) or install Node 18+ LTS from https://nodejs.org/ and re-run."
+  NODE_MAJOR=$(node -v | sed 's/^v//;s/\..*//')
+  [ "$NODE_MAJOR" -ge 18 ] || die "Node $(node -v) is too old — CNNbuddy needs Node 18+."
+  command -v npm >/dev/null 2>&1 || die "npm not found — it ships with Node.js (https://nodejs.org/)."
+  ok "Node $(node -v) + npm $(npm -v)"
+fi
 
 # ── 1) backend (Python venv, CPU-only PyTorch — the light path) ─
 say "Installing the training engine into backend/.venv (one-time)…"
@@ -44,16 +48,36 @@ say "Downloading CPU-only PyTorch (~200 MB, one-time; no CUDA bloat)…"
 ok "PyTorch (CPU)"
 
 say "Installing the rest of the backend (FastAPI, …)…"
-"$BACKEND_PIP" install --quiet -r backend/requirements.txt
-ok "Backend ready"
-
-# ── 2) frontend (build the app) ─────────────────────────────────
-say "Building the web app…"
-if ! (cd frontend && npm ci --no-audit --no-fund && npm run build) ; then
-  warn "npm ci failed, retrying with npm install…"
-  (cd frontend && npm install --no-audit --no-fund && npm run build)
+if [ -d wheels ] && [ -n "$(ls -A wheels 2>/dev/null)" ]; then
+  say "Bundled wheels found — installing offline first (no network needed)…"
+  # torch/torchvision ride their own CPU-index step above; the offline
+  # pass covers everything else the bundle vendors.
+  REQS_OFFLINE="$(mktemp)"
+  grep -vE 'torch' backend/requirements.txt > "$REQS_OFFLINE" || true
+  if "$BACKEND_PIP" install --quiet --no-index --find-links wheels -r "$REQS_OFFLINE" ; then
+    ok "Backend ready (offline, from bundled wheels)"
+  else
+    warn "Bundled wheels don't fit this machine's Python — fetching online instead…"
+    "$BACKEND_PIP" install --quiet -r backend/requirements.txt
+    ok "Backend ready (online)"
+  fi
+  rm -f "$REQS_OFFLINE"
+else
+  "$BACKEND_PIP" install --quiet -r backend/requirements.txt
+  ok "Backend ready"
 fi
-ok "Web app built"
+
+# ── 2) frontend (prebuilt bundle ships in the repo — build only if missing) ─
+if [ -f frontend/dist/index.html ]; then
+  ok "Web app ready (prebuilt — skipped the Node build entirely)"
+else
+  say "Building the web app (no prebuilt bundle in this checkout)…"
+  if ! (cd frontend && npm ci --no-audit --no-fund && npm run build) ; then
+    warn "npm ci failed, retrying with npm install…"
+    (cd frontend && npm install --no-audit --no-fund && npm run build)
+  fi
+  ok "Web app built"
+fi
 
 # ── 3) preset smoke test (optional but recommended) ──────────────
 say "Preparing the tiny synthetic demo dataset…"
