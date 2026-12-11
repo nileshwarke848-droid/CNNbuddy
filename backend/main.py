@@ -1491,7 +1491,7 @@ def _training_error(exc: ValueError) -> HTTPException:
     message = str(exc)
     if "banned" in message or "removed" in message:
         return HTTPException(403, message)
-    if "does not exist" in message:
+    if "does not exist" in message or "not found" in message:
         return HTTPException(404, message)
     return HTTPException(400, message)
 
