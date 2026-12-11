@@ -67,6 +67,41 @@ CNNbuddy is local-first and offline by design. A live group service contradicts 
 - **Millions-member design direction**: build a hosted, sharded broadcast/community service with durable membership and message storage, regional fanout workers, queues/retry, moderation/reporting, role and rate-limit enforcement, observability, incident response, and audited admin actions. Use subscriber/broadcast semantics for very large audiences, not a full mesh where every member syncs every other member. Begin with one region and explicit capacity/load tests, then shard by community/region as measured demand grows. This requires operating servers, privacy/legal review, funding, and a staffed safety/operations plan; none of it is implemented or deployed here.
 - **Still planned**: cross-computer real-world validation of auto sync, fanout and the punch path (checklist 32/34/36–38), and any hosted service. Internet-scale groups remain out of scope for the current app.
 
-## 7. Reading list for the real thing
+## 7. Adapter gossip capacity (Wave 4 rung 3 — simulation, not a rung)
+
+Large-group fine-tuning does not sync models — it gossips **small signed
+adapter artifacts** over the feed the group already syncs (tail-sync
+delivers each artifact to each member at most once; bounded fanout at
+F=8 spreads them) and merges **low-frequency**. Constant per-step
+full-model sync is the WAN wall; this is the documented answer to it.
+
+Run `python3 scripts/lora_ladder.py` to reproduce (defaults: 16 MB
+rank-16 adapter, 14,000 MB = 7B fp16 full model, 4 merges/day):
+
+| members | gossip depth | adapter MB/member/day | full-model MB/member/day | savings | constant step-sync wall MB/member/day |
+|---:|---:|---:|---:|---:|---:|
+| 10 | 2 | 576 | 504,000 | 875× | 140,000,000 |
+| 50 | 2 | 3,136 | 2,744,000 | 875× | 140,000,000 |
+| 100 | 3 | 6,336 | 5,544,000 | 875× | 140,000,000 |
+| 1,000 | 4 | 63,936 | 55,944,000 | 875× | 140,000,000 |
+
+Honest reading of the table (the simulator prints the same rows):
+
+- **875× less bandwidth per cycle** than carrying the full model, and the
+  step-sync wall column is the point: syncing a 14 GB model at every
+  optimizer step is ~140 TB/member/day — impossible, which is why
+  merges are low-frequency and adapters are small.
+- **Gossip-ALL is O(n²) network-wide**: at 1,000 members the adapter
+  path is still ~62 GB/member/day. This pattern suits **small/medium
+  cohorts**; larger groups need selective gossip (only merge-relevant
+  artifacts, ring subsets) — design notes, not something a simulation
+  can prove.
+- The numbers are **arithmetic over stated assumptions** (sizes,
+  cadence, fanout), produced by `simulate_adapter_gossip` in
+  `backend/app/group_compute_sim.py`. The real rung is **manual
+  checklist 42** — a live small-cohort run, where these bytes are
+  measured instead of assumed.
+
+## 8. Reading list for the real thing
 
 WhatsApp's design (sender keys, 1024 cap), Telegram MTProto (supergroups, channels), Signal's group protocol (sender keys, 1000 cap), Discord (guild sharding), Hivemind/Petals (volunteer distributed compute + fault tolerance), SWIM gossip for failure detection, and the CRDT OR-Set paper (Shapiro et al., 2011).

@@ -97,6 +97,20 @@ interface RunDetail {
   closedRounds: number[]
   verdicts: VerdictRow[]; closes: CloseRow[]
 }
+interface AdapterArtifact {
+  artifactId: string; parent: string; rank: number; alpha: number
+  steps: number; weightsHash: string; metrics: Record<string, number>
+  author: string; username?: string; seq: number
+}
+interface MergePlanRow {
+  artifactId: string; parent: string; rank: number; weightsHash: string
+  author: string; username?: string
+}
+interface MergeRecord {
+  mergeId: string; round: number; inputs: string[]
+  outputWeightsHash: string; username?: string
+}
+const LORA_GENESIS = '0'.repeat(64)
 interface DatasetHealth {
   pin?: { ok?: boolean; reason?: string }
   files?: number
@@ -227,6 +241,11 @@ export default function LanGroups() {
   const [runDataset, setRunDataset] = useState('')
   const [ckptForm, setCkptForm] = useState({ round: '0', weightsHash: '', loss: '', accuracy: '' })
   const [spotForm, setSpotForm] = useState({ checkpointId: '', loss: '', accuracy: '' })
+  const [adapterArtifacts, setAdapterArtifacts] = useState<AdapterArtifact[]>([])
+  const [mergePlan, setMergePlan] = useState<MergePlanRow[]>([])
+  const [mergeRecords, setMergeRecords] = useState<MergeRecord[]>([])
+  const [artForm, setArtForm] = useState({ parent: LORA_GENESIS, rank: '16', alpha: '8', steps: '500', weightsHash: '', loss: '', accuracy: '' })
+  const [mergeForm, setMergeForm] = useState({ round: '0', outputWeightsHash: '' })
   const [unread, setUnread] = useState<Record<string, number>>({})
   const [alertsOn, setAlertsOn] = useState(false)
   const [alertsBlocked, setAlertsBlocked] = useState(false)
@@ -320,6 +339,14 @@ export default function LanGroups() {
     setTrainingRuns(data.runs || [])
   }, [])
 
+  const refreshAdapters = useCallback(async (id: string) => {
+    if (!id) { setAdapterArtifacts([]); setMergePlan([]); setMergeRecords([]); return }
+    const data = await request(`/api/lan-groups/${id}/adapters`)
+    setAdapterArtifacts(data.artifacts || [])
+    setMergePlan(data.plan || [])
+    setMergeRecords(data.merges || [])
+  }, [])
+
   useEffect(() => {
     request('/api/lan-groups/status')
       .then(async (data) => {
@@ -342,6 +369,7 @@ export default function LanGroups() {
       refreshDataset(activeId).catch(() => setDataset(null))
       refreshCompute(activeId).catch(() => setComputeJobs([]))
       refreshTrainingRuns(activeId).catch(() => setTrainingRuns([]))
+      refreshAdapters(activeId).catch(() => setAdapterArtifacts([]))
       refreshGroups().catch((error) => setNotice(error.message))
     }
     refresh()
@@ -816,6 +844,33 @@ export default function LanGroups() {
     await loadRunDetail(activeRunId)
   })
 
+  const postAdapter = () => run(async () => {
+    const metrics: Record<string, number> = {}
+    if (artForm.loss.trim()) metrics.loss = Number(artForm.loss)
+    if (artForm.accuracy.trim()) metrics.accuracy = Number(artForm.accuracy)
+    const data = await request(`/api/lan-groups/${activeId}/adapters`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        parent: artForm.parent, rank: Number(artForm.rank) || 16,
+        alpha: Number(artForm.alpha) || 8, steps: Number(artForm.steps) || 1,
+        weightsHash: artForm.weightsHash.trim(), metrics,
+      }),
+    })
+    setNotice(`Adapter artifact posted (${data.artifact.artifactId.slice(0, 12)}…). It gossips with the feed — every member's latest un-merged artifact enters the same merge plan everywhere.`)
+    setArtForm({ ...artForm, weightsHash: '', loss: '', accuracy: '' })
+    await refreshAdapters(activeId)
+  })
+
+  const pinMerge = () => run(async () => {
+    const data = await request(`/api/lan-groups/${activeId}/adapters/merge`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ round: Number(mergeForm.round) || 0, outputWeightsHash: mergeForm.outputWeightsHash.trim() }),
+    })
+    setNotice(`Merge round ${data.merge.round} pinned over ${data.merge.coverage} artifact(s) — sorted inputs and the output hash are signed; every member recomputes the same plan and can re-run the merge to verify the hash.`)
+    setMergeForm({ round: String((Number(mergeForm.round) || 0) + 1), outputWeightsHash: '' })
+    await refreshAdapters(activeId)
+  })
+
   const flagLabels: Record<keyof CapabilityCaps, string> = {
     gpu: 'I have a GPU',
     compute: 'I need compute',
@@ -1267,6 +1322,91 @@ export default function LanGroups() {
                       </div>
                     </div>
                   )}
+                </section>
+                <section className="lan-sync-box">
+                    <h3>Adapters (LoRA gossip)</h3>
+                    <p className="hint">
+                      Large groups fine-tune by gossiping small signed adapter artifacts over
+                      the feed the group already syncs, merging low-frequency — constant
+                      per-step model sync is the WAN wall, so this pattern carries ~875x less
+                      per cycle than the full model (capacity math + honest limits:
+                      GROUPS_AT_SCALE §7; the table is labelled simulation, the real rung is
+                      checklist 42). Every artifact links to its parent by hash (genesis or an
+                      artifact you can see), the pending merge plan is each member's latest
+                      un-merged artifact computed identically on every store, and a merge pins
+                      sorted input ids plus the merged output hash — re-run the merge, get the
+                      same bytes. This is a record, not payment.
+                    </p>
+                    <div className="lan-member-row">
+                      <select aria-label="Adapter parent" value={artForm.parent}
+                              onChange={(event) => setArtForm({ ...artForm, parent: event.target.value })}>
+                        <option value={LORA_GENESIS}>genesis — adapter from the base model</option>
+                        {adapterArtifacts.map((artifact) => (
+                          <option key={artifact.artifactId} value={artifact.artifactId}>
+                            {artifact.username || artifact.author.slice(0, 8)} · rank {artifact.rank} · {artifact.artifactId.slice(0, 8)}…
+                          </option>
+                        ))}
+                      </select>
+                      <input aria-label="Rank" type="number" min={1} max={128} style={{ width: '4.5rem' }}
+                             value={artForm.rank}
+                             onChange={(event) => setArtForm({ ...artForm, rank: event.target.value })} />
+                      <input aria-label="Alpha" type="number" step="any" min={0} style={{ width: '4.5rem' }}
+                             value={artForm.alpha}
+                             onChange={(event) => setArtForm({ ...artForm, alpha: event.target.value })} />
+                      <input aria-label="Steps" type="number" min={1} style={{ width: '5rem' }}
+                             value={artForm.steps}
+                             onChange={(event) => setArtForm({ ...artForm, steps: event.target.value })} />
+                      <input aria-label="Adapter weights hash" placeholder="adapter sha256 (64 hex)"
+                             style={{ minWidth: '16rem', flex: '1 1 16rem' }} value={artForm.weightsHash}
+                             onChange={(event) => setArtForm({ ...artForm, weightsHash: event.target.value })} />
+                      <input aria-label="Loss" type="number" step="any" placeholder="loss" style={{ width: '5rem' }}
+                             value={artForm.loss}
+                             onChange={(event) => setArtForm({ ...artForm, loss: event.target.value })} />
+                      <input aria-label="Accuracy" type="number" step="any" placeholder="accuracy" style={{ width: '5.5rem' }}
+                             value={artForm.accuracy}
+                             onChange={(event) => setArtForm({ ...artForm, accuracy: event.target.value })} />
+                      <button disabled={busy || artForm.weightsHash.trim().length !== 64} onClick={postAdapter}>
+                        Post artifact
+                      </button>
+                    </div>
+                    {adapterArtifacts.map((artifact) => (
+                      <div className="lan-member-row" key={artifact.artifactId}>
+                        <span>🧩 {artifact.username || artifact.author.slice(0, 8)} · rank {artifact.rank} · α {artifact.alpha} · {artifact.steps} steps</span>
+                        <span className="hint">parent {artifact.parent.slice(0, 8)}… · {artifact.artifactId.slice(0, 10)}… · loss {artifact.metrics.loss ?? '—'} · acc {artifact.metrics.accuracy ?? '—'}</span>
+                      </div>
+                    ))}
+                    {mergePlan.length > 0 ? (
+                      <>
+                        <p className="hint">
+                          Pending merge plan — latest un-merged artifact per member (banned
+                          members excluded), identical on every store, in artifactId order:
+                        </p>
+                        {mergePlan.map((row) => (
+                          <div className="lan-member-row" key={row.artifactId}>
+                            <span>🧩 {row.username || row.author.slice(0, 8)} · rank {row.rank} · {row.artifactId.slice(0, 10)}…</span>
+                            <span className="hint">parent {row.parent.slice(0, 8)}… · {row.weightsHash.slice(0, 12)}…</span>
+                          </div>
+                        ))}
+                        <div className="lan-member-row">
+                          <input aria-label="Merge round" type="number" min={0} style={{ width: '5.5rem' }}
+                                 value={mergeForm.round}
+                                 onChange={(event) => setMergeForm({ ...mergeForm, round: event.target.value })} />
+                          <input aria-label="Merged adapter hash" placeholder="merged adapter sha256 (64 hex)"
+                                 style={{ minWidth: '16rem', flex: '1 1 16rem' }} value={mergeForm.outputWeightsHash}
+                                 onChange={(event) => setMergeForm({ ...mergeForm, outputWeightsHash: event.target.value })} />
+                          <button disabled={busy || mergeForm.outputWeightsHash.trim().length !== 64}
+                                  onClick={pinMerge}>Pin merge</button>
+                        </div>
+                      </>
+                    ) : (
+                      <p className="hint">No pending plan — every member's latest adapter is already merged (or none have posted one yet).</p>
+                    )}
+                    {mergeRecords.map((merge) => (
+                      <div className="lan-member-row" key={merge.mergeId}>
+                        <span>🔁 merge round {merge.round} · {merge.inputs.length} input(s) · out {merge.outputWeightsHash.slice(0, 12)}… · {merge.username || 'member'}</span>
+                        <span className="hint">{merge.inputs.map((input) => input.slice(0, 8)).join(' + ')} → {merge.outputWeightsHash.slice(0, 10)}…</span>
+                      </div>
+                    ))}
                 </section>
                 <div className="lan-search">
                   <input aria-label="Search messages in this group" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search these messages…" />

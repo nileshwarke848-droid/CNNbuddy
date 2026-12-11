@@ -253,8 +253,8 @@ Original build order (each item unit-tested in-sandbox; docs close the wave):
 |---|---|---|---|
 | 1 | **Independent jobs** — experiments, evals, inference, data processing; no gradient sync, stragglers harmless | `group_compute.py` scheduler + 1,000-PC simulation (`group_compute_sim.py`) | Live workers, real job dispatch, payout-of-effort accounting |
 | 2 | **WAN training jobs** — internet-scale version of the existing Pipe/DDP exports (2–5 LAN PCs, auto-benchmarked layer slices) | `train_ddp.py`, `train_pipe.py` + socket test harness | Straggler tolerance, checkpoint/resume, **signed checkpoints + spot-check re-evaluation before accepting any worker's update** (anti-poisoning = tamper-proof training) |
-| 3 | **Large-group fine-tuning** — LoRA/adapters as signed artifacts gossiped between members, low-frequency sync (the documented answer to the WAN wall) | design notes in GROUPS_AT_SCALE / group-compute simulation | Extend the simulator with these patterns, publish honest capacity math, then live small-cohort tests |
-| 4 | **Specialised labs** — the flagship path: group data (Wave 3) → **from-scratch small models first** as end-to-end proof → scale up honestly → **fine-tune a 4B open base model** as the realistic flagship (rocket-science template) | none | Data curation pipeline, fine-tune recipes, evaluation harness, provenance report |
+| 3 | **Large-group fine-tuning** — LoRA/adapters as signed artifacts gossiped between members, low-frequency sync (the documented answer to the WAN wall) | **built** — `lora_gossip.py` + simulator + ladder; gate 42 open | live small-cohort tests (checklist 42) |
+| 4 | **Specialised labs** — the flagship path: group data (Wave 3) → **from-scratch small models first** as end-to-end proof → scale up honestly → **fine-tune a 4B open base model** as the realistic flagship (rocket-science template) | **built** — chain bridge + measurement hook + recipes; gates 43–45 open | the heavy runs themselves (GPU, real machines) |
 
 **Flagship decision (2026-12-08): both paths, sequenced.** Small from-scratch models
 prove the pipeline end-to-end; the 4B rocket-science specialist is delivered as a
@@ -326,6 +326,37 @@ Four items, torch-free cores so the suite stays honest without torch:
    verdicts, straggler list), FAQ + README + WHATS_MISSING + checklist
    item 41 (real two-machine run, including one deliberately poisoned
    update that must be refused on both machines).
+
+### Wave 4 build order — Rung 3 (large-group fine-tuning) (written 2026-12-11)
+
+**All four items built 2026-12-11** (489 backend tests; open manual gate
+= checklist 42). The documented answer to the WAN wall for large groups:
+gossip small signed adapter artifacts, merge low-frequency.
+
+1. **Signed adapter artifacts** (`backend/app/lora_gossip.py`): parent
+   hash lineage (all-zero genesis = from base model; anything else must
+   EXIST in this group's feed or it is refused by name), rank/alpha/
+   steps bounds, weights SHA-256, content-addressed `artifactId`,
+   rate-limited posts; never rendered as chat.
+2. **Deterministic merge plan + signed merges**: latest un-merged
+   artifact per member (global order; superseded artifacts never
+   re-enter; banned excluded like labelling tallies), sorted by
+   artifactId → byte-identical on every store; a merge pins the sorted
+   input ids plus the merged output SHA-256 and refuses empty plans,
+   consumed inputs and duplicate rounds by name. The torch-side merge
+   that produces the output bytes is the documented hook.
+3. **Honest capacity math** (`simulate_adapter_gossip` +
+   `scripts/lora_ladder.py` + GROUPS_AT_SCALE §7): 875× less per cycle
+   than the full model, the WAN-wall column (~140 TB/member/day at
+   constant step sync), and the limits stated in the same breath —
+   gossip-ALL is O(n²), so the pattern suits small/medium cohorts until
+   selective gossip is designed. Labelled simulation; the real rung is
+   checklist 42.
+4. **Adapter panel + docs**: post/list/plan/merge UI in the LAN groups
+   detail, FAQ, README, WHATS_MISSING #27, checklist 42.
+
+**Rung 3 status — large-group fine-tuning: built.** Manual gate 42
+(live 3–5 machine small-cohort run) is open — never claimed early.
 
 ---
 

@@ -155,6 +155,20 @@ class LanExecuteRequest(BaseModel):
     tasks: List[Dict[str, Any]]
 
 
+class LanArtifactRequest(BaseModel):
+    parent: str
+    rank: int
+    alpha: float
+    steps: int
+    weightsHash: str
+    metrics: Dict[str, float] = {}
+
+
+class LanMergeRequest(BaseModel):
+    round: int
+    outputWeightsHash: str
+
+
 class LanRunRequest(BaseModel):
     title: str
     spec: Dict[str, Any] = {}
@@ -1551,6 +1565,51 @@ def lan_group_run_close(group_id: str, run_id: str,
     try:
         return {"closed": close_round(LAN_GROUPS, group_id, run_id,
                                       req.round)}
+    except ValueError as exc:
+        raise _training_error(exc) from exc
+
+
+@app.post("/api/lan-groups/{group_id}/adapters")
+def lan_group_adapter_post(group_id: str, req: LanArtifactRequest,
+                           request: Request):
+    """Post a signed adapter artifact (parent must already be in this
+    group's feed — lineage is refused by name otherwise)."""
+    _require_lan_groups(request, local_ui=True)
+    from app.lora_gossip import post_artifact
+    try:
+        return {"artifact": post_artifact(
+            LAN_GROUPS, group_id, parent=req.parent, rank=req.rank,
+            alpha=req.alpha, steps=req.steps, weights_hash=req.weightsHash,
+            metrics=req.metrics)}
+    except ValueError as exc:
+        raise _training_error(exc) from exc
+
+
+@app.get("/api/lan-groups/{group_id}/adapters")
+def lan_group_adapter_list(group_id: str, request: Request):
+    """Artifacts in feed order, the deterministic pending merge plan, and
+    every merge — all recomputed from the chain on each fetch."""
+    _require_lan_groups(request, local_ui=True)
+    from app.lora_gossip import artifacts, merges, plan_merge
+    try:
+        return {"artifacts": artifacts(LAN_GROUPS, group_id),
+                "plan": plan_merge(LAN_GROUPS, group_id),
+                "merges": merges(LAN_GROUPS, group_id)}
+    except ValueError as exc:
+        raise _training_error(exc) from exc
+
+
+@app.post("/api/lan-groups/{group_id}/adapters/merge")
+def lan_group_adapter_merge(group_id: str, req: LanMergeRequest,
+                            request: Request):
+    """Pin a merge over the current plan (the torch-side merge produces
+    the output hash; this refuses empty plans, consumed inputs and
+    duplicate rounds by name)."""
+    _require_lan_groups(request, local_ui=True)
+    from app.lora_gossip import post_merge
+    try:
+        return {"merge": post_merge(LAN_GROUPS, group_id, req.round,
+                                    req.outputWeightsHash)}
     except ValueError as exc:
         raise _training_error(exc) from exc
 

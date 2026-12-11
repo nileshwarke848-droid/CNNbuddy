@@ -255,3 +255,27 @@ Each of these trains, exports and predicts, but none has ever been run.
 If a line fails, the interesting part is the **exact message** — most of this branch was written so
 that a refusal names the block, the reason and the way forward. A wrong answer with no message is
 the serious kind of failure; please report that first.
+
+## 42. Large-group adapter gossip (manual, 3-5 machines) — OPEN
+
+Real fine-tuning in a large group, not the simulation: small signed
+adapter artifacts gossip over the feed and merges stay low-frequency
+(the capacity arithmetic and its honest limits live in
+GROUPS_AT_SCALE section 7, labelled simulation — this checklist is the
+real rung).
+
+- [ ] 3-5 machines join one group; at least two members post adapter
+      artifacts (genesis parents), each with a rank, alpha, steps and a
+      64-hex weights hash the others can actually verify.
+- [ ] Every member's adapter list and pending merge plan match — byte
+      identical — after the artifacts have gossiped (tail-sync delivery).
+- [ ] One member pins a merge over the plan; every other member sees the
+      same sorted inputs and the same merged output hash, and can re-run
+      the merge over the same artifacts and get that same hash.
+- [ ] The merged artifact becomes the new genesis for a follow-up adapter
+      on at least two members (lineage over two rounds).
+- [ ] The recorded bytes match GROUPS_AT_SCALE section 7 for the actual
+      sizes used, or the section's assumptions are corrected to match
+      reality.
+- [ ] No price, wallet, currency or leaderboard appears anywhere in the
+      adapters panel, the FAQ or this section.

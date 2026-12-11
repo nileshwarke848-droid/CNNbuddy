@@ -821,6 +821,10 @@ class LanGroupStore:
                                        parse_verdict_body)
             from .labeling import parse_result_body, parse_task_body
             from .lan_files import parse_manifest_body
+            from .lora_gossip import (parse_artifact_body as
+                                      parse_lora_artifact_body,
+                                      parse_merge_body as
+                                      parse_lora_merge_body)
             for chain in group["feed"].chains.values():
                 for entry in chain:
                     author = entry.author_id()
@@ -854,6 +858,10 @@ class LanGroupStore:
                         continue  # spot-check verdict, not chat
                     if parse_close_body(entry.body) is not None:
                         continue  # round close, not chat
+                    if parse_lora_artifact_body(entry.body) is not None:
+                        continue  # adapter artifact, not chat
+                    if parse_lora_merge_body(entry.body) is not None:
+                        continue  # adapter merge, not chat
                     if parse_task_body(entry.body) is not None:
                         continue  # labeling task, not chat
                     if parse_result_body(entry.body) is not None:
