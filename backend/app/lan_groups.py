@@ -815,6 +815,8 @@ class LanGroupStore:
                                      parse_resolve_body)
             from .group_jobs import (parse_job_body as parse_compute_job_body,
                                      parse_result_body as parse_compute_result_body)
+            from .wan_training import (parse_run_body as parse_train_run_body,
+                                       parse_checkpoint_body)
             from .labeling import parse_result_body, parse_task_body
             from .lan_files import parse_manifest_body
             for chain in group["feed"].chains.values():
@@ -842,6 +844,10 @@ class LanGroupStore:
                         continue  # compute job, not chat
                     if parse_compute_result_body(entry.body) is not None:
                         continue  # compute result batch, not chat
+                    if parse_train_run_body(entry.body) is not None:
+                        continue  # training run record, not chat
+                    if parse_checkpoint_body(entry.body) is not None:
+                        continue  # signed checkpoint, not chat
                     if parse_task_body(entry.body) is not None:
                         continue  # labeling task, not chat
                     if parse_result_body(entry.body) is not None:
