@@ -219,6 +219,28 @@ Each of these trains, exports and predicts, but none has ever been run.
     csv folder as `csv:group-…`. Record what each step felt like, including any step that needed the
     same key material twice (that is a real finding, not a nuisance).
 
+40. **Two machines, one job** (the Wave 4 rung 1 gate): with `CNNBUDDY_LAN_GROUPS=1` on both,
+    share a file from computer A and submit a job (say 8 tasks), then on computer B press "Sync
+    messages" and "Sync shared files". Try **Run tasks now** *before* syncing files: B must refuse
+    and name the missing file — it must never guess at bytes it does not have. After syncing, switch
+    on worker consent while B is idle and run again: B claims only unclaimed tasks over its verified
+    copy. Back on A, open the job's tasks and spot-check at least two outputs against your own
+    sha256 of that byte-range; the effort table must read identically on both computers; running the
+    tasks twice must show duplicates as "recorded, not paid"; and none of it may appear in chat.
+    Record what the consent/idle wording felt like and whether any step needed the same key material
+    twice (that is a real finding, not a nuisance).
+
+41. **Two machines, one training run — including a poisoned update** (the Wave 4 rung 2 gate): with
+    `CNNBUDDY_LAN_GROUPS=1` on both, start a run from A, post round 0's checkpoint, and confirm B
+    *cannot* advance the chain until someone other than the submitter posts a spot-check verdict.
+    Have B deliberately declare metrics that do not match a re-evaluation (e.g. accuracy 0.90 while
+    measuring 0.55): the verdict must be a signed refusal naming `declared-vs-measured` with both
+    numbers, the checkpoint must vanish from the chain on BOTH machines, and the round must accept an
+    honest re-submission. Then post an honest round, skip a round with a signed close (stragglers
+    named), confirm a late arrival for the sealed round becomes a stale orphan on both machines, and
+    restart A's app to verify the chain, verdicts and closes reload exactly. Record the wording of
+    every refusal and whether anything in the flow needed the same key material twice.
+
 ---
 
 ### What is deliberately *not* on this list

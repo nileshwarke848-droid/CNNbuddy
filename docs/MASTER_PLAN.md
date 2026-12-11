@@ -76,7 +76,7 @@ walls in rungs — each rung proven before the next is promised.
 | 1 | Identity & username-only chats | — | **built 2026-12-08 — all seven items in code + docs (414 backend tests; open manual gates = checklist 34/35)** |
 | 2 | Groups at scale (reference → live) | Wave 1 | **built 2026-12-10 — all four items in code + docs (434 tests; ladder simulation recorded); open manual gates = checklist 34/35/36/37/38** |
 | 3 | Collective data | Wave 1 | **built 2026-12-10 — all four items in code + docs (460 tests; dataset route smoke 17/17); open manual gate = checklist 39 (earlier waves keep 34/35/36–38)** |
-| 4 | Compute-sharing ladder (4 rungs) | Waves 2–3 | planned |
+| 4 | Compute-sharing ladder (4 rungs) | Waves 2–3 | **rungs 1–2 built 2026-12-10 (482 tests); open manual gates = checklists 40/41 (earlier waves keep 34/35/36–39); rungs 3–4 planned** |
 | 5 | Product & packaging | Waves 1–4 | planned |
 
 Order decision (2026-12-08): **chats first, then data, then compute.**
@@ -264,6 +264,68 @@ promised — the docs say so plainly.
 
 **Audience mapping:** learners enter at Rungs 1–2 with guided templates;
 professionals at Rung 3; labs at Rung 4.
+
+### Wave 4 build order — Rung 1 first (written 2026-12-10)
+
+**All four items built 2026-12-10** (472 backend tests; compute route smoke 12/12;
+open manual gate = checklist 40). Rungs 2–4 stay planned until that gate passes.
+
+Original build order (each rung proven before the next starts):
+Rung 1 (independent jobs) builds in four items:
+
+1. **Signed job + result records** (`backend/app/group_jobs.py`): a job is a
+   signed record — `jobId` = hash of its spec — over a group file (v1 kind =
+   byte-range scan: task *i* hashes its slice of the file, so anyone holding the
+   file can recompute any output). Results are signed batched claims
+   (≤25 tasks per record, each with its SHA-256); a task pays **once** — the
+   first claim by feed order wins, later duplicates are recorded but never
+   double-counted, and every member recomputes the same tally. Records never
+   render as chat.
+2. **Live dispatch**: submit a job → `assign_workload` (the existing consent-
+   gated scheduler) hands tasks to workers that are online, consented, idle and
+   running the worker path; a worker claims tasks, computes the real byte-range
+   hashes against its copy of the file, and posts result batches. Requests
+   refuse work the worker cannot verify (missing file copy → refuse, not guess).
+3. **Effort accounting**: per-worker task counts (unique wins), jobs touched,
+   deterministic order, verified `@names` — honest arithmetic in the feed, with
+   the docs stating plainly that accounting is not payment.
+4. **Frontend + docs in step**: submit-job form and job list with per-task
+   status, worker toggle with the consent/idle wording, effort table, FAQ +
+   README + WHATS_MISSING + checklist item 40 (real two-machine job run).
+
+### Wave 4 build order — Rung 2 (WAN training jobs) (written 2026-12-10)
+
+**All four items built 2026-12-10** (482 backend tests; open manual gate =
+checklist 41; the torch-side measurement hook into `lan_training` is the
+documented remaining wiring, policy and records are built and tested).
+
+Built on the existing coordinated-LAN training (`lan_training.py` +
+`lan_train_worker.py`, invite/approve, bundle import with metadata/shape
+validation). The new work is tamper-proof training: no worker's update is
+trusted because of who sent it — only because it survived verification.
+Four items, torch-free cores so the suite stays honest without torch:
+
+1. **Signed checkpoint chain** (`backend/app/wan_training.py`): a run is a
+   chain of signed `train_checkpoint` records — `checkpointId` =
+   hash({runId, round, weightsHash, prevCheckpointId}) — so the accepted
+   history is content-addressed and append-only; skipping, reordering or
+   rewriting a round breaks the chain by arithmetic. Rounds whose deadline
+   passes with no valid submission proceed with who arrived; late arrivals
+   are recorded as stale, never applied out of order.
+2. **Spot-check re-evaluation before any accept**: an acceptance is (a)
+   intact signature + chain, (b) the update's declared metrics re-checked
+   against a held-out spot-check by the coordinator (and optionally a
+   verifying member) within an honest band — a poisoned or lying update is
+   refused with a message naming the check that failed, and the refusal is
+   itself a signed record everyone can read.
+3. **Checkpoint/resume + straggler tolerance**: run state persists
+   (round, accepted chain head, verdicts) so a restart resumes exactly;
+   stragglers are skipped by deadline with their names on the record, and
+   skipped rounds never corrupt the chain.
+4. **Frontend + docs in step**: run panel (round, chain head, spot-check
+   verdicts, straggler list), FAQ + README + WHATS_MISSING + checklist
+   item 41 (real two-machine run, including one deliberately poisoned
+   update that must be refused on both machines).
 
 ---
 
