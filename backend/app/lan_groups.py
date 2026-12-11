@@ -813,6 +813,8 @@ class LanGroupStore:
             registry = self._claim_registry(group, banned)
             from .group_data import (parse_consent_body, parse_flag_body,
                                      parse_resolve_body)
+            from .group_jobs import (parse_job_body as parse_compute_job_body,
+                                     parse_result_body as parse_compute_result_body)
             from .labeling import parse_result_body, parse_task_body
             from .lan_files import parse_manifest_body
             for chain in group["feed"].chains.values():
@@ -836,6 +838,10 @@ class LanGroupStore:
                         continue  # dispute flag, not chat
                     if parse_resolve_body(entry.body) is not None:
                         continue  # moderator resolve, not chat
+                    if parse_compute_job_body(entry.body) is not None:
+                        continue  # compute job, not chat
+                    if parse_compute_result_body(entry.body) is not None:
+                        continue  # compute result batch, not chat
                     if parse_task_body(entry.body) is not None:
                         continue  # labeling task, not chat
                     if parse_result_body(entry.body) is not None:

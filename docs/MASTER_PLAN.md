@@ -265,6 +265,31 @@ promised — the docs say so plainly.
 **Audience mapping:** learners enter at Rungs 1–2 with guided templates;
 professionals at Rung 3; labs at Rung 4.
 
+### Wave 4 build order — Rung 1 first (written 2026-12-10)
+
+Rungs 2–4 are planned after Rung 1's manual gate passes, in order; each rung is
+proven before the next starts. Rung 1 (independent jobs) builds in four items:
+
+1. **Signed job + result records** (`backend/app/group_jobs.py`): a job is a
+   signed record — `jobId` = hash of its spec — over a group file (v1 kind =
+   byte-range scan: task *i* hashes its slice of the file, so anyone holding the
+   file can recompute any output). Results are signed batched claims
+   (≤25 tasks per record, each with its SHA-256); a task pays **once** — the
+   first claim by feed order wins, later duplicates are recorded but never
+   double-counted, and every member recomputes the same tally. Records never
+   render as chat.
+2. **Live dispatch**: submit a job → `assign_workload` (the existing consent-
+   gated scheduler) hands tasks to workers that are online, consented, idle and
+   running the worker path; a worker claims tasks, computes the real byte-range
+   hashes against its copy of the file, and posts result batches. Requests
+   refuse work the worker cannot verify (missing file copy → refuse, not guess).
+3. **Effort accounting**: per-worker task counts (unique wins), jobs touched,
+   deterministic order, verified `@names` — honest arithmetic in the feed, with
+   the docs stating plainly that accounting is not payment.
+4. **Frontend + docs in step**: submit-job form and job list with per-task
+   status, worker toggle with the consent/idle wording, effort table, FAQ +
+   README + WHATS_MISSING + checklist item 40 (real two-machine job run).
+
 ---
 
 ## Wave 5 — product & packaging
