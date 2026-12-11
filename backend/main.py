@@ -1477,6 +1477,18 @@ def lan_group_jobs(group_id: str, request: Request):
         raise HTTPException(404, str(exc)) from exc
 
 
+@app.get("/api/lan-groups/{group_id}/compute/effort")
+def lan_group_compute_effort(group_id: str, request: Request):
+    """Per-worker effort: unique task wins, claims, jobs touched — honest
+    arithmetic over the feed, not a payment (nothing is earned here)."""
+    _require_lan_groups(request, local_ui=True)
+    from app.group_jobs import effort
+    try:
+        return {"effort": effort(LAN_GROUPS, group_id)}
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
 @app.get("/api/lan-groups/{group_id}/compute/jobs/{job_id}")
 def lan_group_job_status(group_id: str, job_id: str, request: Request):
     _require_lan_groups(request, local_ui=True)
