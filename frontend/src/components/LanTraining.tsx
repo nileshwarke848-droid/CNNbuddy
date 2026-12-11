@@ -40,6 +40,7 @@ export default function LanTraining({ layers, settings, backendOnline, onModelIm
   const [status, setStatus] = useState<any>(null)
   const [coordinatorUrl, setCoordinatorUrl] = useState('')
   const [worldSize, setWorldSize] = useState(2)
+  const [groupId, setGroupId] = useState('')
   const [inviteCode, setInviteCode] = useState('')
   const [joinCode, setJoinCode] = useState('')
   const [modelFile, setModelFile] = useState<File | null>(null)
@@ -97,6 +98,7 @@ export default function LanTraining({ layers, settings, backendOnline, onModelIm
     const result = await post('/api/lan-training/sessions', {
       coordinatorUrl,
       worldSize,
+      groupId: groupId.trim(),
       job: {
         layers: layers.filter((layer) => !['start', 'end', 'note'].includes(layer.type)),
         dataset: settings.dataset,
@@ -239,6 +241,11 @@ export default function LanTraining({ layers, settings, backendOnline, onModelIm
                     {[2, 3, 4, 5].map((count) => <option key={count} value={count}>{count} computers</option>)}
                   </select>
                 </label>
+                <label>Record checkpoints in a group chain? (optional group id)
+                  <input value={groupId} onChange={(event) => setGroupId(event.target.value)}
+                         maxLength={64} placeholder="paste a group id — empty trains without the chain" />
+                </label>
+                <small className="lan-training-hint">With a group id, every finished session posts its weights hash and held-out accuracy as a signed checkpoint in that group's tamper-proof chain (created on first use); another computer must spot-check each round before the next can build. The id is signed into the invite, so every joining computer sees the same target.</small>
                 <p className="hint">The current CNN layers and training settings are shared. Only MNIST, Fashion-MNIST, and CIFAR-10 are supported in this first version.</p>
                 {!supportedDataset && <p className="lan-training-inline-error">Choose MNIST, Fashion-MNIST, or CIFAR-10 in the CNN Maker first.</p>}
                 {!torchAvailable && <p className="lan-training-inline-error">PyTorch was not found by this backend. Install the backend requirements and restart CNNbuddy before coordinating training.</p>}
@@ -264,6 +271,9 @@ export default function LanTraining({ layers, settings, backendOnline, onModelIm
                 {owner.phase === 'waiting' && <button className="home-cta primary" disabled={busy || !participantsReady} onClick={startSession}>Start shared training</button>}
                 {['starting', 'running'].includes(owner.phase) && <button className="home-cta danger" disabled={busy} onClick={cancelSession}>Cancel training</button>}
                 {owner.phase === 'completed' && owner.modelReady && <a className="home-cta primary lan-training-download" href={`/api/lan-training/sessions/${owner.id}/model`} download>Download trained model</a>}
+                {owner.groupId && <div className="lan-training-summary"><strong>⛓ Group chain</strong><span>{owner.groupId.slice(0, 14)}… — finished sessions post signed checkpoints here; someone else must spot-check each round (measure the weights on their computer) before the next can build.</span></div>}
+                {owner.bridge && <p className="hint">✅ Checkpoint round {owner.bridge.round} posted to the chain{owner.bridge.created ? ' (run created)' : ''} — awaiting another computer's spot-check.</p>}
+                {owner.bridgeError && <p className="lan-training-inline-error">Chain not updated: {owner.bridgeError}</p>}
                 {['completed', 'failed', 'cancelled', 'declined'].includes(owner.phase) && <button className="home-cta" disabled={busy} onClick={clearSession}>Dismiss finished session</button>}
                 {owner.progress && <div className="lan-training-progress"><strong>Epoch {owner.progress.epoch} / {owner.epochs}</strong><span>Validation accuracy: {Math.round((owner.progress.valAccuracy || 0) * 100)}%</span><span>Training loss: {owner.progress.loss}</span></div>}
               </>}

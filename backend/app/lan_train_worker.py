@@ -5,6 +5,7 @@ never evaluates Python from another computer. Run only through the coordinator.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sys
@@ -121,8 +122,13 @@ def run(config: dict) -> int:
                     "model_state_dict": {key: value.detach().cpu() for key, value in ddp_model.module.state_dict().items()},
                 }
                 torch.save(bundle, output_path)
+            weights_hash = None
+            if output_path and os.path.exists(output_path):
+                with open(output_path, "rb") as fh:
+                    weights_hash = hashlib.sha256(fh.read()).hexdigest()
             _emit({"type": "done", "accuracy": round(float(val_accuracy[0]), 5),
-                   "valAccuracy": round(float(val_accuracy[0]), 5), "saved": bool(output_path)})
+                   "valAccuracy": round(float(val_accuracy[0]), 5),
+                   "saved": bool(output_path), "weightsHash": weights_hash})
         dist.barrier()
         return 0
     except Exception as exc:

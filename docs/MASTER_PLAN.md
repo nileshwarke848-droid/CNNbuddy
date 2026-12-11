@@ -358,6 +358,36 @@ gossip small signed adapter artifacts, merge low-frequency.
 **Rung 3 status — large-group fine-tuning: built.** Manual gate 42
 (live 3–5 machine small-cohort run) is open — never claimed early.
 
+### Wave 4 build order — Rung 4 (specialised labs, the flagship) (written 2026-12-11)
+
+**All four items built 2026-12-11** (495 backend tests; open manual
+gates = checklists 43–45). The flagship path: from-scratch small models
+as end-to-end proof, recipes for scaling, honest 4B fine-tune doc.
+
+1. **Checkpoint bridge** — a finished coordinated-LAN session posts its
+   weights hash + held-out accuracy as the next signed checkpoint
+   (run created on first use; the group id is bound into the SIGNED
+   invite so every joining computer sees the same target). Accept gate,
+   refusals and closes apply from then on; any chain refusal is
+   recorded on the session, never a silent skip.
+2. **Measurement hook** — `measure_weights` / `POST
+   /api/lan-training/measure` re-evaluates the saved bundle on its
+   held-out split for real and refuses BY NAME when PyTorch, the
+   dataset or the file is missing — an unmeasurable checkpoint can only
+   become "spot-check incomplete".
+3. **Lab recipes + scaling honesty** — `docs/LAB_RECIPES.md`: recipe 1
+   from-scratch (runs today), recipe 2 scale-up within the CPU-beta
+   limits, recipe 3 the 4B LoRA fine-tune marked MANUAL (no GPU and no
+   base-model download in this sandbox — documentation of the intended
+   run, never claimed). No report generator — the printable one-page
+   report stays cancelled; chain verification lives in `chain_state`.
+4. **Panel + docs** — training UI shows the chain binding, posted round
+   and named refusals; FAQ + README + WHATS_MISSING #28 + checklist
+   43–45.
+
+**Rung 4 status — specialised labs: built.** Manual gates 43–45 are
+open — never claimed early.
+
 ---
 
 ## Wave 5 — product & packaging

@@ -220,6 +220,7 @@ class LanTrainingCreateRequest(BaseModel):
     coordinatorUrl: str
     job: Dict[str, Any]
     worldSize: int = 2
+    groupId: str = ""
 
 
 class LanTrainingInviteRequest(BaseModel):
@@ -1733,7 +1734,8 @@ def lan_training_status(request: Request):
 def lan_training_create(req: LanTrainingCreateRequest, request: Request):
     _require_lan_training(request, local_ui=True)
     try:
-        return LAN_TRAINING.create_session(req.coordinatorUrl, req.job, req.worldSize)
+        return LAN_TRAINING.create_session(req.coordinatorUrl, req.job,
+                                           req.worldSize, req.groupId)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
 
@@ -1743,6 +1745,23 @@ def lan_training_join(req: LanTrainingInviteRequest, request: Request):
     _require_lan_training(request, local_ui=True)
     try:
         return LAN_TRAINING.join_session(req.inviteCode)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+class LanTrainingMeasureRequest(BaseModel):
+    sessionId: str
+
+
+@app.post("/api/lan-training/measure")
+def lan_training_measure(req: LanTrainingMeasureRequest, request: Request):
+    """Re-evaluate a finished session's saved weights on the held-out
+    split — the numbers a spot-check must compare against. Refuses by
+    name when PyTorch, the dataset or the weights file is missing, so an
+    unmeasurable checkpoint can only become 'spot-check incomplete'."""
+    _require_lan_training(request, local_ui=True)
+    try:
+        return {"measured": LAN_TRAINING.measure_session(req.sessionId)}
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
 

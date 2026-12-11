@@ -392,6 +392,35 @@ def start_run(groups, group_id: str, title: str, spec: dict[str, Any]) -> dict[s
         return {"runId": run_id_for(title, spec), "title": title, "spec": spec}
 
 
+def checkpoint_from_session(groups, group_id: str, *, title: str,
+                            spec: dict[str, Any], weights_hash: str,
+                            metrics: dict[str, Any]) -> dict[str, Any]:
+    """Bridge a finished training session into the tamper-proof chain.
+
+    The first time this (title, spec) trains, the run is created; every
+    finished session then posts its final weights as the next checkpoint
+    — and the existing gates apply from then on: a member other than the
+    submitter must accept round N before N+1 can build, refusals keep the
+    round open for an honest re-submission, and closes seal gaps. This is
+    what makes the from-scratch small-model path tamper-proof end to end.
+
+    Returns {"runId", "created", "checkpoint"}. Raises ValueError with
+    the gate's own wording when the chain refuses the post.
+    """
+    run_id = run_id_for(title, spec)
+    created = False
+    try:
+        state = chain_state(groups, group_id, run_id)
+    except ValueError:
+        start_run(groups, group_id, title, spec)
+        state = chain_state(groups, group_id, run_id)
+        created = True
+    round_index = (state["headRound"] + 1) if state["head"] else 0
+    checkpoint = post_checkpoint(groups, group_id, run_id, round_index,
+                                 weights_hash, metrics)
+    return {"runId": run_id, "created": created, "checkpoint": checkpoint}
+
+
 def chain_state(groups, group_id: str, run_id: str) -> dict[str, Any]:
     """Recompute the canonical checkpoint chain for a run: first record
     that extends the head wins, forks and stale rounds are orphans,

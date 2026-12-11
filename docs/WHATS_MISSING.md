@@ -48,6 +48,18 @@ No fluff here. If you read one file before believing anything about this app, re
     artifacts (today the hash is submitted and pinned, not recomputed by
     the server).
 
+28. **Specialised labs are built; the heavy runs are not.** (Rung 4,
+    built 2026-12-11.) The checkpoint bridge (finished sessions → signed
+    checkpoints behind the accept gate), the measurement hook (held-out
+    re-evaluation that refuses by name instead of guessing), the lab
+    recipes and the UI wiring all exist. What does **not** exist yet: the
+    **real two-machine from-scratch chain run (checklist 43)**, the
+    **real measurement-hook run (44)**, the **4B fine-tune (45 — needs a
+    GPU and a base model this sandbox cannot fetch or run)**, any
+    torch-side execution in CI (no torch in the test venv — the eval
+    path is guarded and tested only at its refusals), selective gossip
+    for large groups, and any payout mechanism (deliberately none).
+
 
 
 
