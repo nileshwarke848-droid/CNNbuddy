@@ -14,7 +14,8 @@ from app.lan_groups import LanGroupStore, _entry_from
 from app.wan_training import (GENESIS, chain_state, checkpoint_body,
                               checkpoint_id_for, parse_checkpoint_body,
                               parse_run_body, post_checkpoint, runs,
-                              run_body, run_id_for, start_run, verify_chain)
+                              run_body, run_id_for, spot_check, start_run,
+                              verdict_body, verdicts, verify_chain)
 
 WEIGHTS = "a" * 64
 METRICS = {"loss": 0.5, "accuracy": 0.9}
@@ -113,7 +114,19 @@ def test_checkpoint_chain_links_and_refuses_mismatches(tmp_path):
         post_checkpoint(a, gid, run["runId"], 0, "nothex", METRICS)
 
     zero = post_checkpoint(a, gid, run["runId"], 0, WEIGHTS, METRICS)
+    _merge(b, a, gid)
+    # round 1 is gated until someone OTHER than the submitter spot-checks
+    with pytest.raises(ValueError, match="spot-check"):
+        post_checkpoint(a, gid, run["runId"], 1, "b" * 64, {"loss": 0.3})
+    accepted = spot_check(b, gid, run["runId"], zero["checkpointId"],
+                          measured=dict(METRICS))
+    assert accepted["verdict"] == "accept"
+    _merge(a, b, gid)
     one = post_checkpoint(a, gid, run["runId"], 1, "b" * 64, {"loss": 0.3})
+    _merge(b, a, gid)
+    spot_check(b, gid, run["runId"], one["checkpointId"],
+               measured={"loss": 0.3})
+    _merge(a, b, gid)
     two = post_checkpoint(a, gid, run["runId"], 2, "c" * 64, {"loss": 0.2})
     assert one["prevCheckpointId"] == zero["checkpointId"]
     assert two["prevCheckpointId"] == one["checkpointId"]
@@ -133,8 +146,11 @@ def test_checkpoint_chain_links_and_refuses_mismatches(tmp_path):
 def test_forks_become_orphans_and_breaks_fail_verification(tmp_path):
     a, b, gid = _pair(tmp_path)
     run = start_run(a, gid, "Digits", {"dataset": "mnist"})
-    post_checkpoint(a, gid, run["runId"], 0, WEIGHTS, METRICS)
+    zero = post_checkpoint(a, gid, run["runId"], 0, WEIGHTS, METRICS)
     _merge(b, a, gid)
+    spot_check(b, gid, run["runId"], zero["checkpointId"],
+               measured=dict(METRICS))
+    _merge(a, b, gid)
 
     # both members extend round 1 from the same head — a fork
     fork_a = post_checkpoint(a, gid, run["runId"], 1, "b" * 64, {"loss": 0.4})
@@ -159,6 +175,111 @@ def test_forks_become_orphans_and_breaks_fail_verification(tmp_path):
     bad = verify_chain(a, gid, run["runId"])
     assert bad["ok"] is False and bad["reasons"], bad
     assert "round 7" in bad["reasons"][0] and "round 1" in bad["reasons"][0]
+
+
+def test_spot_check_gates_the_chain_and_refuses_liars(tmp_path):
+    a, b, gid = _pair(tmp_path)
+    run = start_run(a, gid, "Digits", {"dataset": "mnist"})
+    zero = post_checkpoint(a, gid, run["runId"], 0, WEIGHTS,
+                           {"loss": 0.50, "accuracy": 0.90})
+    _merge(b, a, gid)
+
+    with pytest.raises(ValueError, match="spot-check"):
+        post_checkpoint(a, gid, run["runId"], 1, "b" * 64, {"loss": 0.4})
+    with pytest.raises(ValueError, match="your own checkpoint"):
+        spot_check(a, gid, run["runId"], zero["checkpointId"],
+                   measured={"loss": 0.50, "accuracy": 0.90})
+
+    # a lying worker: declared accuracy .90, held-out measurement .55
+    verdict = spot_check(b, gid, run["runId"], zero["checkpointId"],
+                         measured={"loss": 0.52, "accuracy": 0.55})
+    assert verdict["verdict"] == "refuse"
+    assert verdict["check"] == "declared-vs-measured"
+    assert "accuracy" in verdict["detail"] and "0.55" in verdict["detail"]
+
+    _merge(a, b, gid)
+    state = chain_state(a, gid, run["runId"])
+    assert state["head"] is None, "a refused checkpoint never occupies the chain"
+    assert state["refused"], "the refusal is on the record"
+    assert "refused by bobby" in state["refused"][0]["reason"]
+    with pytest.raises(ValueError, match="already refused"):
+        spot_check(a, gid, run["runId"], zero["checkpointId"],
+                   measured={"loss": 0.5, "accuracy": 0.9})
+
+    # the round is free again — an honest re-submission proceeds
+    one = post_checkpoint(a, gid, run["runId"], 0, "c" * 64,
+                          {"loss": 0.45, "accuracy": 0.91})
+    _merge(b, a, gid)
+    accepted = spot_check(b, gid, run["runId"], one["checkpointId"],
+                          measured={"loss": 0.45, "accuracy": 0.91})
+    assert accepted["verdict"] == "accept"
+    _merge(a, b, gid)
+    post_checkpoint(a, gid, run["runId"], 1, "d" * 64, {"loss": 0.40})
+    state = chain_state(a, gid, run["runId"])
+    assert state["headRound"] == 1 and state["ok"] is True
+
+
+def test_spot_check_regression_verdicts_and_chat(tmp_path):
+    a, b, gid = _pair(tmp_path)
+    run = start_run(a, gid, "Digits", {"dataset": "mnist"})
+    cp0 = post_checkpoint(a, gid, run["runId"], 0, WEIGHTS, {"accuracy": 0.90})
+    _merge(b, a, gid)
+    spot_check(b, gid, run["runId"], cp0["checkpointId"],
+               measured={"accuracy": 0.90})
+    _merge(a, b, gid)
+    cp1 = post_checkpoint(a, gid, run["runId"], 1, "b" * 64, {"accuracy": 0.88})
+    _merge(b, a, gid)
+    spot_check(b, gid, run["runId"], cp1["checkpointId"],
+               measured={"accuracy": 0.88})   # small drift is fine
+    _merge(a, b, gid)
+    cp2 = post_checkpoint(a, gid, run["runId"], 2, "c" * 64, {"accuracy": 0.50})
+    _merge(b, a, gid)
+
+    # declared matches measured — but the held-out collapse vs the
+    # previous round is a poisoned update
+    verdict = spot_check(b, gid, run["runId"], cp2["checkpointId"],
+                         measured={"accuracy": 0.50})
+    assert verdict["verdict"] == "refuse" and verdict["check"] == "regression"
+    assert "0.88" in verdict["detail"] and "0.5" in verdict["detail"]
+
+    _merge(a, b, gid)
+    listing = verdicts(a, gid, run["runId"])
+    assert [row["verdict"] for row in listing] == ["accept", "accept", "refuse"]
+    assert all(row["username"] == "bobby" for row in listing)
+    texts = [message["text"] for message in a.messages(gid)]
+    assert texts == [], "verdict records never render as chat"
+
+
+def test_incomplete_measurement_refuses_and_pre_refusal_is_inert(tmp_path):
+    a, b, gid = _pair(tmp_path)
+    run = start_run(a, gid, "Digits", {"dataset": "mnist"})
+    cp0 = post_checkpoint(a, gid, run["runId"], 0, WEIGHTS, {"loss": 0.5})
+    _merge(b, a, gid)
+    verdict = spot_check(b, gid, run["runId"], cp0["checkpointId"], measured={})
+    assert verdict["verdict"] == "refuse"
+    assert verdict["check"] == "spot-check incomplete",         "nothing is accepted unverified"
+
+    # a second run for the pre-refusal attack
+    run2 = start_run(a, gid, "Digits two", {"dataset": "mnist"})
+    cp = post_checkpoint(a, gid, run2["runId"], 0, WEIGHTS, METRICS)
+    _merge(b, a, gid)
+    assert spot_check(b, gid, run2["runId"], cp["checkpointId"],
+                      measured=dict(METRICS))["verdict"] == "accept"
+    _merge(a, b, gid)
+
+    # a griefer pre-computes round 1's id and refuses it before it exists
+    next_id = checkpoint_id_for(run2["runId"], 1, "b" * 64,
+                                cp["checkpointId"], {"loss": 0.4})
+    b._get_group(gid)["feed"].append(
+        b._public_key_hex(), b._private_key,
+        verdict_body(run2["runId"], next_id, "refuse", "grief",
+                     "refuse before it exists"))
+    _merge(a, b, gid)
+    posted = post_checkpoint(a, gid, run2["runId"], 1, "b" * 64, {"loss": 0.4})
+    assert posted["checkpointId"] == next_id
+    state = chain_state(a, gid, run2["runId"])
+    assert state["head"] == next_id and state["refused"] == [], \
+        "a refusal cannot pre-date its checkpoint"
 
 
 def test_run_and_checkpoint_records_never_render_as_chat(tmp_path):

@@ -20,6 +20,16 @@ Chain rules every member recomputes identically (global
 
 Weights bytes travel outside the feed (bundle protocol); the feed pins
 their SHA-256, so acceptance is arithmetic over hashes, not trust.
+
+Spot-check verdicts (item 2): before round N+1 may build on round N, a
+member OTHER than the submitter must post a signed accept verdict after
+re-evaluating the weights on held-out data. A signed **refuse** verdict
+excludes that checkpoint from the chain entirely — it never occupies its
+round (so a clean re-submission of the round works), and any child that
+linked to it breaks verification with the exact mismatch until the round
+is re-posted. Refusals are final for that checkpoint id; the retry path
+is a new checkpoint (new weights → new id). Verdicts are signed claims
+with names on them — honest attribution, rate-limited, never anonymous.
 """
 from __future__ import annotations
 
@@ -34,11 +44,20 @@ from .p2p import node_id
 
 RUN_TYPE = "train_run_v1"
 CHECKPOINT_TYPE = "train_checkpoint_v1"
+VERDICT_TYPE = "train_verdict_v1"
+VERDICTS = ("accept", "refuse")
 GENESIS = "0" * 64
 MAX_ROUNDS = 9999
 MAX_TITLE_CHARS = 120
 MAX_SPEC_CHARS = 2048
 METRIC_KEYS = ("loss", "accuracy")
+# Spot-check policy: declared vs held-out re-evaluation, and regression
+# against the previous accepted round. Deliberately simple and stated in
+# the docs — every number below is visible in refusal details.
+MEASURED_TOLERANCE = {"loss": None,      # loss: max(0.05, 10% of declared)
+                      "accuracy": 0.03}  # absolute
+MAX_ACCURACY_DROP = 0.10
+MAX_LOSS_GROWTH = 3.0
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -177,6 +196,48 @@ def parse_checkpoint_body(body: Any) -> Optional[dict]:
             "issued_at": value.get("issued_at")}
 
 
+def verdict_body(run_id: str, checkpoint_id: str, verdict: str,
+                 check: str, detail: str,
+                 issued_at: Optional[float] = None) -> str:
+    payload = {
+        "type": VERDICT_TYPE,
+        "runId": str(run_id),
+        "checkpointId": str(checkpoint_id),
+        "verdict": str(verdict),
+        "check": str(check),
+        "detail": str(detail),
+        "issued_at": time.time() if issued_at is None else float(issued_at),
+    }
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"),
+                      ensure_ascii=False)
+
+
+def parse_verdict_body(body: Any) -> Optional[dict]:
+    if not isinstance(body, str) or not body.strip().startswith("{"):
+        return None
+    try:
+        value = json.loads(body)
+    except ValueError:
+        return None
+    if not isinstance(value, dict) or value.get("type") != VERDICT_TYPE:
+        return None
+    run_id = value.get("runId")
+    checkpoint_id = value.get("checkpointId")
+    verdict = value.get("verdict")
+    check, detail = value.get("check"), value.get("detail")
+    if not _hex64(run_id) or not _hex64(checkpoint_id):
+        return None
+    if verdict not in VERDICTS:
+        return None
+    if not isinstance(check, str) or not 1 <= len(check) <= 80:
+        return None
+    if not isinstance(detail, str) or not 1 <= len(detail) <= 200:
+        return None
+    return {"runId": run_id, "checkpointId": checkpoint_id,
+            "verdict": verdict, "check": check, "detail": detail,
+            "issued_at": value.get("issued_at")}
+
+
 # ------------------------------------------------------------- feed access
 
 def _scan_runs(group) -> dict[str, tuple[tuple[float, str, int], dict]]:
@@ -209,6 +270,37 @@ def _checkpoint_records(group, run_id: str):
                             author_pub, checkpoint, entry.seq))
     records.sort(key=lambda item: item[0])
     return records
+
+
+def _verdict_records(group, run_id: str):
+    records = []
+    for author_pub, chain in group["feed"].chains.items():
+        for entry in chain:
+            if entry.body is None:
+                continue
+            verdict = parse_verdict_body(entry.body)
+            if verdict is None or verdict["runId"] != run_id:
+                continue
+            records.append(((entry.timestamp, author_pub, entry.seq),
+                            author_pub, verdict, entry.seq))
+    records.sort(key=lambda item: item[0])
+    return records
+
+
+def _has_accept(group, run_id: str, checkpoint_id: str, *,
+                head_author: str, head_order: tuple, banned: set[str]) -> bool:
+    """A usable accept: non-banned, not the submitter, posted after the
+    checkpoint it judges."""
+    for order, author, verdict, _ in _verdict_records(group, run_id):
+        if verdict["verdict"] != "accept" \
+                or verdict["checkpointId"] != checkpoint_id:
+            continue
+        if author in banned or author == head_author:
+            continue
+        if order <= head_order:
+            continue
+        return True
+    return False
 
 
 def start_run(groups, group_id: str, title: str, spec: dict[str, Any]) -> dict[str, Any]:
@@ -269,12 +361,38 @@ def chain_state(groups, group_id: str, run_id: str) -> dict[str, Any]:
                 row["reason"] = reason
             return row
 
+        records = _checkpoint_records(group, run_id)
+        orders_by_id: dict[str, tuple] = {}
+        for order, author, checkpoint, seq in records:
+            orders_by_id.setdefault(checkpoint["checkpointId"], order)
+        # Pre-pass: signed refusals that post-date their checkpoint exclude
+        # it from the chain — it never occupies its round. A refusal cannot
+        # be written before the checkpoint exists (ids are predictable).
+        refusals: dict[str, dict] = {}
+        for order, author, verdict, seq in _verdict_records(group, run_id):
+            if verdict["verdict"] != "refuse" or author in banned:
+                continue
+            target_order = orders_by_id.get(verdict["checkpointId"])
+            if target_order is None or order <= target_order:
+                continue
+            refuser = registry.display(author)
+            refusals.setdefault(verdict["checkpointId"], {
+                "username": refuser or node_id(author),
+                "check": verdict["check"], "detail": verdict["detail"]})
         head_id = GENESIS
         head_round = -1
         canonical: list[dict] = []
         orphans: list[dict] = []
         broken: list[dict] = []
-        for order, author, checkpoint, seq in _checkpoint_records(group, run_id):
+        refused: list[dict] = []
+        for order, author, checkpoint, seq in records:
+            if checkpoint["checkpointId"] in refusals:
+                info = refusals[checkpoint["checkpointId"]]
+                refused.append(describe(
+                    author, checkpoint, seq,
+                    f"refused by {info['username']} ({info['check']}): "
+                    f"{info['detail']}"))
+                continue
             if checkpoint["round"] == head_round + 1 \
                     and checkpoint["prevCheckpointId"] == head_id:
                 canonical.append(describe(author, checkpoint, seq))
@@ -290,6 +408,19 @@ def chain_state(groups, group_id: str, run_id: str) -> dict[str, Any]:
                     f"links round {checkpoint['round']} to "
                     f"{checkpoint['prevCheckpointId'][:12]}… but the chain "
                     f"head is round {head_round} ({head_id[:12]}…)"))
+        # Superseded: unlinkable records whose round now has a canonical
+        # checkpoint (children of a later-refused link, then re-posted) —
+        # informational, not a verification failure.
+        canonical_rounds = {row["round"] for row in canonical}
+        kept_broken: list[dict] = []
+        for row in broken:
+            if row["round"] in canonical_rounds:
+                orphans.append({**row, "reason": (
+                    "links to a refused or superseded checkpoint; this "
+                    f"round has a canonical checkpoint instead")})
+            else:
+                kept_broken.append(row)
+        broken = kept_broken
         reasons = [row["reason"] for row in broken]
         return {
             "runId": run_id,
@@ -299,6 +430,7 @@ def chain_state(groups, group_id: str, run_id: str) -> dict[str, Any]:
             "canonical": canonical,
             "orphans": orphans,
             "broken": broken,
+            "refused": refused,
             "ok": not broken,
             "reasons": reasons,
         }
@@ -350,6 +482,22 @@ def post_checkpoint(groups, group_id: str, run_id: str, round_index: int,
                 f"The next checkpoint must be round {expected_round}, "
                 f"linked to {expected_prev[:12]}… — got round {round_index}. "
                 "Wait for or adopt the current head before adding to it.")
+        if state["head"] is not None:
+            head_id = state["head"]
+            head_record = next(
+                (row for row in _checkpoint_records(group, run_id)
+                 if row[2]["checkpointId"] == head_id), None)
+            if head_record is not None:
+                banned = set(groups._ban_state(group))
+                if not _has_accept(group, run_id, head_id,
+                                   head_author=head_record[1],
+                                   head_order=head_record[0], banned=banned):
+                    raise ValueError(
+                        f"Round {state['headRound']} has not passed its "
+                        f"spot-check yet — a member other than its "
+                        f"submitter must post an accept verdict for "
+                        f"{head_id[:12]}… before round {round_index} can "
+                        f"build on it.")
         body = checkpoint_body(run_id, round_index, weights_hash,
                                expected_prev, metrics)
         groups._ensure_own_claim(group)   # the name rides with the chain
@@ -363,6 +511,130 @@ def post_checkpoint(groups, group_id: str, run_id: str, round_index: int,
                 "head": checkpoint_id}
 
 
+def spot_check(groups, group_id: str, run_id: str, checkpoint_id: str,
+               *, measured: dict[str, Any]) -> dict[str, Any]:
+    """Re-evaluate a chain checkpoint's declared metrics against the
+    caller's held-out measurements, then post the signed verdict.
+
+    `measured` must be the numbers from actually re-evaluating the
+    submitted weights on held-out data — this function applies the
+    policy and signs the result; it never invents a measurement. Any
+    declared metric without a usable measurement refuses (nothing is
+    accepted unverified). Accepts from the submitter never count.
+    """
+    if not isinstance(measured, dict):
+        raise ValueError("measured must hold the held-out numbers from "
+                         "re-evaluating the weights.")
+    with groups._lock:
+        group = groups._get_group(group_id)
+        if groups.peer_id in group.get("revoked_peers", []):
+            raise ValueError(
+                "This computer was removed from the group and cannot post verdicts.")
+        if groups._public_key_hex() in groups._ban_state(group):
+            raise ValueError(
+                "This computer was banned from the group and cannot post verdicts.")
+        if run_id not in _scan_runs(group):
+            raise ValueError("That training run does not exist in this group.")
+        state = chain_state(groups, group_id, run_id)
+        target = next((row for row in state["canonical"]
+                       if row["checkpointId"] == checkpoint_id), None)
+        if target is None:
+            if any(row["checkpointId"] == checkpoint_id
+                   for row in state["refused"]):
+                raise ValueError(
+                    "That checkpoint was already refused — re-submit the "
+                    "round with new weights (a new checkpoint id).")
+            raise ValueError(
+                "That checkpoint is not on this run's chain — only a "
+                "current chain checkpoint can be spot-checked.")
+        previous = None
+        for index, row in enumerate(state["canonical"]):
+            if row["checkpointId"] == checkpoint_id and index > 0:
+                previous = state["canonical"][index - 1]["metrics"]
+        declared = target["metrics"]
+        check: Optional[str] = None
+        detail: Optional[str] = None
+        for key in sorted(declared):
+            value = measured.get(key)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) \
+                    or not math.isfinite(float(value)):
+                check, detail = (
+                    "spot-check incomplete",
+                    f"the held-out re-evaluation produced no usable {key} "
+                    "number — nothing is accepted unverified")
+                break
+            declared_value, measured_value = float(declared[key]), float(value)
+            tolerance = (max(0.05, 0.10 * abs(declared_value))
+                         if key == "loss"
+                         else MEASURED_TOLERANCE["accuracy"])
+            if abs(declared_value - measured_value) > tolerance:
+                check, detail = (
+                    "declared-vs-measured",
+                    f"{key} was declared {declared_value} but the held-out "
+                    f"re-evaluation measured {measured_value} "
+                    f"(tolerance {tolerance})")
+                break
+        if check is None and previous:
+            if "accuracy" in measured and "accuracy" in previous:
+                prev_acc = float(previous["accuracy"])
+                meas_acc = float(measured["accuracy"])
+                if meas_acc < prev_acc - MAX_ACCURACY_DROP:
+                    check, detail = (
+                        "regression",
+                        f"held-out accuracy fell from {prev_acc} to "
+                        f"{meas_acc} versus the previous round "
+                        f"(max drop {MAX_ACCURACY_DROP})")
+            if check is None and "loss" in measured and "loss" in previous:
+                prev_loss = float(previous["loss"])
+                meas_loss = float(measured["loss"])
+                if meas_loss > prev_loss * MAX_LOSS_GROWTH + 0.1:
+                    check, detail = (
+                        "regression",
+                        f"held-out loss grew from {prev_loss} to "
+                        f"{meas_loss} versus the previous round "
+                        f"(max growth x{MAX_LOSS_GROWTH})")
+        verdict = "refuse" if check else "accept"
+        if check is None:
+            check = "spot-check"
+            detail = ("declared metrics match the held-out re-evaluation; "
+                      "no regression versus the previous round")
+        if verdict == "accept" and target["author"] == groups._public_key_hex():
+            raise ValueError(
+                "You cannot accept your own checkpoint — another member "
+                "must spot-check it.")
+        detail = detail[:200]
+        groups._ensure_own_claim(group)   # the name rides with the verdict
+        groups._check_rate(group_id, groups.peer_id, "train-verdict", 100)
+        group["feed"].append(groups._public_key_hex(), groups._private_key,
+                             verdict_body(run_id, checkpoint_id, verdict,
+                                          check, detail))
+        groups._save()
+        return {"verdict": verdict, "check": check, "detail": detail,
+                "checkpointId": checkpoint_id, "runId": run_id}
+
+
+def verdicts(groups, group_id: str, run_id: str) -> list[dict[str, Any]]:
+    """Every spot-check verdict on a run, in feed order, with names —
+    recomputed from the chain."""
+    with groups._lock:
+        group = groups._get_group(group_id)
+        if run_id not in _scan_runs(group):
+            raise ValueError("That training run does not exist in this group.")
+        banned = set(groups._ban_state(group))
+        registry = groups._claim_registry(group, banned)
+        out = []
+        for order, author, verdict, seq in _verdict_records(group, run_id):
+            username = None if author in banned else registry.display(author)
+            out.append({"checkpointId": verdict["checkpointId"],
+                        "verdict": verdict["verdict"],
+                        "check": verdict["check"],
+                        "detail": verdict["detail"],
+                        "author": author,
+                        "username": username or node_id(author),
+                        "seq": seq, "at": verdict["issued_at"]})
+        return out
+
+
 def runs(groups, group_id: str) -> list[dict[str, Any]]:
     """Every run with its current chain head — recomputed from the chain."""
     with groups._lock:
@@ -370,41 +642,13 @@ def runs(groups, group_id: str) -> list[dict[str, Any]]:
         found = _scan_runs(group)
         out = []
         for run_id, (_, run) in sorted(found.items()):
-            state = _chain_state_locked(group, run_id)
+            state = chain_state(groups, group_id, run_id)
             out.append({"runId": run_id, "title": run["title"],
                         "spec": run["spec"], "by": run["author"],
                         "seq": run["seq"], "head": state["head"],
                         "headRound": state["headRound"],
-                        "ok": state["ok"], "reasons": state["reasons"]})
+                        "ok": state["ok"], "reasons": state["reasons"],
+                        "refused": len(state["refused"])})
         return out
 
 
-def _chain_state_locked(group, run_id: str) -> dict[str, Any]:
-    """The chain walk for a caller that already holds the store lock."""
-    runs_found = _scan_runs(group)
-    if run_id not in runs_found:
-        raise ValueError("That training run does not exist in this group.")
-    head_id = GENESIS
-    head_round = -1
-    canonical: list[dict] = []
-    orphans: list[dict] = []
-    broken: list[dict] = []
-    for order, author, checkpoint, seq in _checkpoint_records(group, run_id):
-        if checkpoint["round"] == head_round + 1 \
-                and checkpoint["prevCheckpointId"] == head_id:
-            canonical.append(checkpoint)
-            head_id = checkpoint["checkpointId"]
-            head_round = checkpoint["round"]
-        elif checkpoint["round"] <= head_round:
-            orphans.append(checkpoint)
-        else:
-            broken.append(checkpoint)
-    return {"head": head_id if canonical else None,
-            "headRound": head_round if canonical else None,
-            "canonical": canonical, "orphans": orphans,
-            "broken": broken, "ok": not broken,
-            "reasons": [
-                f"round {row['round']} links round {row['round']} to "
-                f"{row['prevCheckpointId'][:12]}… but the chain head is "
-                f"round {head_round} ({head_id[:12]}…)"
-                for row in broken]}
