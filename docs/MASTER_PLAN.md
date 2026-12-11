@@ -76,7 +76,7 @@ walls in rungs — each rung proven before the next is promised.
 | 1 | Identity & username-only chats | — | **built 2026-12-08 — all seven items in code + docs (414 backend tests; open manual gates = checklist 34/35)** |
 | 2 | Groups at scale (reference → live) | Wave 1 | **built 2026-12-10 — all four items in code + docs (434 tests; ladder simulation recorded); open manual gates = checklist 34/35/36/37/38** |
 | 3 | Collective data | Wave 1 | **built 2026-12-10 — all four items in code + docs (460 tests; dataset route smoke 17/17); open manual gate = checklist 39 (earlier waves keep 34/35/36–38)** |
-| 4 | Compute-sharing ladder (4 rungs) | Waves 2–3 | planned |
+| 4 | Compute-sharing ladder (4 rungs) | Waves 2–3 | **rung 1 built 2026-12-10 (472 tests; compute route smoke 12/12); open manual gate = checklist 40 (earlier waves keep 34/35/36–39); rungs 2–4 planned** |
 | 5 | Product & packaging | Waves 1–4 | planned |
 
 Order decision (2026-12-08): **chats first, then data, then compute.**
@@ -267,8 +267,11 @@ professionals at Rung 3; labs at Rung 4.
 
 ### Wave 4 build order — Rung 1 first (written 2026-12-10)
 
-Rungs 2–4 are planned after Rung 1's manual gate passes, in order; each rung is
-proven before the next starts. Rung 1 (independent jobs) builds in four items:
+**All four items built 2026-12-10** (472 backend tests; compute route smoke 12/12;
+open manual gate = checklist 40). Rungs 2–4 stay planned until that gate passes.
+
+Original build order (each rung proven before the next starts):
+Rung 1 (independent jobs) builds in four items:
 
 1. **Signed job + result records** (`backend/app/group_jobs.py`): a job is a
    signed record — `jobId` = hash of its spec — over a group file (v1 kind =

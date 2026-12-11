@@ -61,6 +61,19 @@ interface CapabilityCaps {
   compute: boolean
   label: boolean
 }
+interface ComputeJob {
+  jobId: string; kind: string; fileId: string; taskCount: number
+  claimed: number; unclaimed: number; by: string; seq: number
+}
+interface JobDetail {
+  jobId: string; taskCount: number; claimed: number; unclaimed: number
+  duplicateClaims: number
+  tasks: Array<{ taskId: number; username: string; outputHash: string } | null>
+}
+interface EffortRow {
+  peerId: string; username?: string | null
+  jobs: number; tasksWon: number; claims: number; banned?: boolean
+}
 interface DatasetHealth {
   pin?: { ok?: boolean; reason?: string }
   files?: number
@@ -178,6 +191,12 @@ export default function LanGroups() {
   const [contributePurpose, setContributePurpose] = useState('training')
   const [flagTarget, setFlagTarget] = useState('')
   const [flagReason, setFlagReason] = useState('')
+  const [computeJobs, setComputeJobs] = useState<ComputeJob[]>([])
+  const [computeEffort, setComputeEffort] = useState<EffortRow[]>([])
+  const [jobFileId, setJobFileId] = useState('')
+  const [jobTaskCount, setJobTaskCount] = useState('4')
+  const [workerConsent, setWorkerConsent] = useState(false)
+  const [taskDetail, setTaskDetail] = useState<Record<string, JobDetail>>({})
   const [unread, setUnread] = useState<Record<string, number>>({})
   const [alertsOn, setAlertsOn] = useState(false)
   const [alertsBlocked, setAlertsBlocked] = useState(false)
@@ -258,6 +277,13 @@ export default function LanGroups() {
     setDatasetFlags(data.flags || [])
   }, [])
 
+  const refreshCompute = useCallback(async (id: string) => {
+    if (!id) { setComputeJobs([]); setComputeEffort([]); return }
+    const data = await request(`/api/lan-groups/${id}/compute/jobs`)
+    setComputeJobs(data.jobs || [])
+    setComputeEffort(data.effort || [])
+  }, [])
+
   useEffect(() => {
     request('/api/lan-groups/status')
       .then(async (data) => {
@@ -278,6 +304,7 @@ export default function LanGroups() {
       refreshBlocked(activeId).catch(() => setBlocked([]))
       refreshCapabilities(activeId).catch(() => setAnnouncements([]))
       refreshDataset(activeId).catch(() => setDataset(null))
+      refreshCompute(activeId).catch(() => setComputeJobs([]))
       refreshGroups().catch((error) => setNotice(error.message))
     }
     refresh()
@@ -627,6 +654,51 @@ export default function LanGroups() {
     setNotice(action === 'dismiss' ? 'Dismissed — the signed dismiss record is in the feed.' : 'Uphold recorded; the dispute stays open.')
   })
 
+  const submitComputeJob = () => run(async () => {
+    const count = Math.max(1, Math.min(1000, Number(jobTaskCount) || 0))
+    if (!jobFileId || !count) { setNotice('Choose a shared file and a task count between 1 and 1000.'); return }
+    const data = await request(`/api/lan-groups/${activeId}/compute/jobs`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fileId: jobFileId, taskCount: count }),
+    })
+    setNotice(`Job posted: ${data.job.taskCount} signed task(s) over that file. Any member with a verified copy can run them; the first claim on each task pays once.`)
+    await refreshCompute(activeId)
+  })
+
+  const toggleJobDetail = (jobId: string) => run(async () => {
+    if (taskDetail[jobId]) {
+      setTaskDetail((previous) => { const next = { ...previous }; delete next[jobId]; return next })
+      return
+    }
+    const data = await request(`/api/lan-groups/${activeId}/compute/jobs/${jobId}`)
+    setTaskDetail((previous) => ({ ...previous, [jobId]: data.job }))
+  })
+
+  const runTasks = () => run(async () => {
+    if (!workerConsent) { setNotice('Switch on worker consent first — this computer only runs tasks you agree to, while it is idle.'); return }
+    const claimData = await request(`/api/lan-groups/${activeId}/compute/claim`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ consent: true, maxTasks: 25 }),
+    })
+    const claim = claimData.claim
+    if (!claim.eligible) { setNotice(claim.reason || 'This computer is not offering work right now.'); return }
+    if (claim.missingFiles && claim.missingFiles.length > 0) {
+      setNotice(`${claim.missingFiles.length} job file(s) have no complete verified copy on this computer — press “Sync shared files” first. Nothing was guessed.`)
+      return
+    }
+    if (!claim.tasks || claim.tasks.length === 0) {
+      setNotice('No unclaimed tasks right now — the group has run everything, or another computer got there first.')
+      await refreshCompute(activeId)
+      return
+    }
+    const executed = await request(`/api/lan-groups/${activeId}/compute/execute`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tasks: claim.tasks }),
+    })
+    setNotice(`Ran ${executed.result.posted} task(s) in ${executed.result.batches} signed batch(es) — real byte-range hashes from this computer's verified copy. Every member recomputes the same tally.`)
+    await refreshCompute(activeId)
+  })
+
   const flagLabels: Record<keyof CapabilityCaps, string> = {
     gpu: 'I have a GPU',
     compute: 'I need compute',
@@ -935,6 +1007,56 @@ export default function LanGroups() {
                       ))}
                     </>
                   ) : <p className="hint">The dataset panel loads with this group — pin, scores, and disputes appear here.</p>}
+                </section>
+                <section className="lan-sync-box">
+                  <h3>Group compute (independent jobs)</h3>
+                  <p className="hint">Jobs run over files this group has shared: task <em>i</em> hashes its byte-range of the file, so any member holding a verified copy can run the work and anyone else can recompute the result from the same bytes. Claims are signed, the first claim on a task pays once, and banned members count nowhere. The effort table is a record of who helped — it is not payment, and nothing here converts it into money. This computer only runs tasks you switch on, while it is idle (20%+ free), and pauses when the machine is busy.</p>
+                  <div className="lan-member-row">
+                    <select aria-label="Job file" value={jobFileId} onChange={(event) => setJobFileId(event.target.value)}>
+                      <option value="">Choose a shared file…</option>
+                      {sharedFiles.map((file) => <option key={file.fileId} value={file.fileId}>{file.name} ({formatBytes(file.size)})</option>)}
+                    </select>
+                    <input aria-label="Task count" type="number" min={1} max={1000} value={jobTaskCount}
+                      onChange={(event) => setJobTaskCount(event.target.value)} style={{ width: '6rem' }} />
+                    <button className="home-cta" disabled={busy || !jobFileId} onClick={submitComputeJob}>Submit job</button>
+                  </div>
+                  {computeJobs.length === 0 ? <p className="hint">No compute jobs in this group yet.</p> : computeJobs.map((job) => (
+                    <div className="lan-member-row" key={job.jobId}>
+                      <span>
+                        {job.claimed >= job.taskCount ? '✅' : '⚙'} {job.taskCount} task(s) · {job.claimed} claimed{job.unclaimed > 0 ? ` · ${job.unclaimed} open` : ''} · file {job.fileId.slice(0, 10)}…
+                        {taskDetail[job.jobId] && (
+                          <span className="lan-task-strip">
+                            {' · '}
+                            {taskDetail[job.jobId].tasks.map((task, index) => task
+                              ? <em key={index} title={`${task.username}: ${task.outputHash}`}>✓{index}</em>
+                              : <em key={index}>○{index}</em>)}
+                            {taskDetail[job.jobId].duplicateClaims > 0 && <span> ({taskDetail[job.jobId].duplicateClaims} duplicate claim(s) recorded, not paid)</span>}
+                          </span>
+                        )}
+                      </span>
+                      <button className="home-cta" disabled={busy} onClick={() => toggleJobDetail(job.jobId)}>
+                        {taskDetail[job.jobId] ? 'Hide tasks' : 'Tasks'}
+                      </button>
+                    </div>
+                  ))}
+                  <div className="lan-member-row">
+                    <label className="hint" style={{ cursor: 'pointer' }}>
+                      <input type="checkbox" checked={workerConsent} onChange={(event) => setWorkerConsent(event.target.checked)} />
+                      {' '}I agree to run tasks on this computer while it is idle — consent is checked on every run, and work pauses when this machine is busy
+                    </label>
+                    <button className="home-cta" disabled={busy || !workerConsent} onClick={runTasks}>Run tasks now</button>
+                  </div>
+                  {computeEffort.length > 0 && (
+                    <table className="lan-scores">
+                      <thead><tr><th>Member</th><th>Jobs</th><th>Tasks won</th><th>Claims</th></tr></thead>
+                      <tbody>{computeEffort.map((row) => (
+                        <tr key={row.peerId}>
+                          <td>{row.username || row.peerId.slice(0, 8)}{row.banned ? ' (banned)' : ''}</td>
+                          <td>{row.jobs}</td><td>{row.tasksWon}</td><td>{row.claims}</td>
+                        </tr>
+                      ))}</tbody>
+                    </table>
+                  )}
                 </section>
                 <div className="lan-search">
                   <input aria-label="Search messages in this group" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search these messages…" />
