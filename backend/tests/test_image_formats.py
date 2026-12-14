@@ -5,6 +5,8 @@ so these rules are testable on a machine with no image libraries at all. Each te
 pins ONE plugin state, because the two states give different (and both honest)
 answers.
 """
+import io
+
 import pytest
 
 from app import image_formats
@@ -73,3 +75,27 @@ def test_prediction_uploads_use_the_same_rules(no_heif):
 
     assert is_image_name("scan.tiff") and is_image_name("anim.gif") and is_image_name("photo.JPG")
     assert not is_image_name("sales.xlsx") and not is_image_name("notes.txt")
+
+
+def test_open_image_checks_pixel_cap_before_decoding(monkeypatch):
+    from PIL import Image
+
+    class _FakeImage:
+        size = (11, 10)
+        is_animated = False
+
+        def __init__(self):
+            self.loaded = False
+            self.closed = False
+
+        def load(self):
+            self.loaded = True
+
+        def close(self):
+            self.closed = True
+
+    fake = _FakeImage()
+    monkeypatch.setattr(Image, "open", lambda _source: fake)
+    with pytest.raises(image_formats.ImagePixelLimitError):
+        image_formats.open_image(io.BytesIO(b"unused"), max_pixels=100)
+    assert fake.closed and not fake.loaded

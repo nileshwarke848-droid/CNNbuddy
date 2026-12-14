@@ -98,7 +98,8 @@ def test_pack_is_encrypted_on_disk_and_round_trips(tmp_path):
     assert b"Convolution filters" not in raw, "document text must not be readable on disk"
     assert json.loads(raw.decode())["format"] == "cnnbuddy.encrypted-local-state.v1"
     assert os.path.isfile(path + ".key")
-    assert os.stat(path + ".key").st_mode & 0o777 == 0o600
+    if os.name != "nt":  # Windows uses DPAPI; POSIX mode bits do not describe its ACL.
+        assert os.stat(path + ".key").st_mode & 0o777 == 0o600
 
     hits = KnowledgePackStore(path).search("convolution filters")
     assert hits and hits[0]["source"] == "lesson.md"

@@ -8,6 +8,7 @@ from .model import build_model, build_table_model, estimate_model_parameters
 from .model_limits import memory_verdict
 from .datasets import CSV_ROOT, get_builtin, get_custom, get_table
 from . import tables as table_specs
+from .training_validation import validate_training_dataset
 
 from .paths import DATA_DIR, data_path
 
@@ -37,9 +38,10 @@ def train_stream(layers: list, settings: dict):
 
 
 def _train_stream(layers: list, settings: dict):
-    dataset = str(settings.get("dataset", "")).strip()
-    if not dataset:
-        yield json.dumps({"type": "error", "message": "Choose a dataset first. CNNbuddy does not select or bundle training data by default."}) + "\n"
+    try:
+        dataset = validate_training_dataset(settings.get("dataset", ""))
+    except ValueError as exc:
+        yield json.dumps({"type": "error", "message": str(exc)}) + "\n"
         return
     if not any(layer.get("type") not in {"start", "end", "note"} for layer in layers):
         yield json.dumps({"type": "error", "message": "Add at least one trainable block to the empty canvas before training."}) + "\n"
@@ -86,10 +88,11 @@ def _train_stream(layers: list, settings: dict):
     in_features = 0
     outputs = 0
     label_std = 1.0
+    class_labels = None
     try:
         if dataset.startswith("custom:"):
             name = dataset.split(":", 1)[1]
-            train_loader, test_loader, num_classes, in_channels, input_size = get_custom(name, batch_size, augment=augment)
+            train_loader, test_loader, num_classes, in_channels, input_size, class_labels = get_custom(name, batch_size, augment=augment)
         elif dataset.startswith("csv:"):
             table_name = dataset.split(":", 1)[1]
             csv_path = os.path.join(CSV_ROOT, f"{table_name}.csv")
@@ -134,7 +137,10 @@ def _train_stream(layers: list, settings: dict):
                 return
         else:
             model = None
-            estimated = estimate_model_parameters(layers, num_classes=num_classes, in_channels=in_channels, input_size=input_size)
+            estimated = estimate_model_parameters(
+                layers, num_classes=num_classes, in_channels=in_channels,
+                input_size=input_size, batch_size=batch_size,
+            )
             size_warnings, size_refusal, size = memory_verdict(estimated)
             yield json.dumps({"type": "log", "message": f"Model size estimate: {estimated:,} parameters — about "
                                                         f"{size['weights']} of weights, {size['training']} while training."}) + "\n"
@@ -299,4 +305,13 @@ def _train_stream(layers: list, settings: dict):
     else:
         os.makedirs(MODEL_DIR, exist_ok=True)
         torch.save(model.state_dict(), MODEL_PATH)
+        try:
+            from .model_metadata import write_model_metadata
+            from .gradcam import class_names
+            labels = class_labels if class_labels is not None else class_names(dataset, num_classes)
+            write_model_metadata(MODEL_PATH, dataset, layers, labels, provenance="trained")
+        except Exception as exc:
+            # The trained weights remain useful to the normal CNN UI, but My
+            # Agent fails closed unless provenance is durably associated.
+            yield json.dumps({"type": "log", "message": f"Weights saved, but the agent prediction provenance could not be recorded: {str(exc)[:180]}. Retrain or check available disk space before using the AI agent prediction tool."}) + "\n"
         yield json.dumps({"type": "done", "accuracy": round(float(val_acc), 4), "saved": MODEL_PATH}) + "\n"

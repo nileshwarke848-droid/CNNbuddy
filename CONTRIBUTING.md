@@ -10,7 +10,7 @@ Short version: **be honest, test what you touch, and never merge code you can't 
    ```bash
    python3 -m compileall -q backend scripts && python -m pytest backend/tests -q
    python3 scripts/check_simulators.py
-   cd frontend && npm run check:quick-export && npm run build
+   cd frontend && npm run check:quick-export && npm run check:file-safety && npm run check:agent-tools && npm run build
    ```
 4. **Keep the offline path working.** Demo mode (no backend) must always render the UI. `FALLBACK_*` in `frontend/src/lib/content.ts` mirrors the backend's content — edit both in the same commit.
 5. **Branch discipline.** Work on your branch; open a PR; merge with a real description. `main` is protected by review, not luck.

@@ -6,7 +6,7 @@ on:
 
 jobs:
   frontend:
-    name: Frontend (build + quick-export + file-safety checks)
+    name: Frontend (build + contract checks)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -18,11 +18,13 @@ jobs:
         working-directory: frontend
       - run: npm run check:file-safety
         working-directory: frontend
+      - run: npm run check:agent-tools
+        working-directory: frontend
       - run: npm run build
         working-directory: frontend
 
   backend:
-    name: Backend (exporter/shape contracts)
+    name: Backend (unit/API tests + compile)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -53,6 +55,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 20 }
+      - name: Desktop workspace safety tests
+        run: npm test --prefix desktop
       - name: Build core engine + unit tests
         run: make -C native/core all
       - name: Run engine tests (62 checks)

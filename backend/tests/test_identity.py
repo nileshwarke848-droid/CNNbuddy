@@ -175,7 +175,8 @@ def test_identity_is_created_loaded_and_encrypted_at_rest(tmp_path):
     raw = open(path, "rb").read()
     assert b"alice" not in raw, "username must not be readable on disk"
     assert json.loads(raw.decode())["format"] == "cnnbuddy.encrypted-local-state.v1"
-    assert os.stat(path + ".key").st_mode & 0o777 == 0o600
+    if os.name != "nt":  # Windows uses DPAPI; POSIX mode bits do not describe its ACL.
+        assert os.stat(path + ".key").st_mode & 0o777 == 0o600
 
     loaded = Identity.load(path)
     assert loaded.username == "alice"

@@ -9,7 +9,7 @@
 
 **Before you trust it:**
 
-5. **[MANUAL_TEST_CHECKLIST.md](./MANUAL_TEST_CHECKLIST.md)** — the one list of things a sandbox cannot prove (no PyTorch, no Pillow, no browser, no second computer), in the order that finds problems fastest. Nothing is asked mid-build; this is the whole ask at the end.
+5. **[MANUAL_TEST_CHECKLIST.md](./MANUAL_TEST_CHECKLIST.md)** — the one list of things automation cannot prove (real PyTorch, interactive desktop/browser behavior, live Ollama/GGUF compatibility, Windows packaging, and separate computers), in the order that finds problems fastest. Nothing is asked mid-build; this is the whole ask at the end.
 
 **What is left to build:**
 
@@ -17,6 +17,7 @@
 
 6. **[ROADMAP_2_AUDIT.md](./ROADMAP_2_AUDIT.md)** — the CNNbuddy 2.0 roadmap checked item by item against the code: what is already built, what simply has not been written yet, and what should **not** be built (with the reason and the file that proves it). Read this before planning any new feature.
 7. **[ADVISORY_TEXT_AND_LEXICONS.md](./ADVISORY_TEXT_AND_LEXICONS.md)** — “should CNNbuddy learn language?” asked of a scripted panel of six advisors: LLM-style layers and bundled lexicons are **not** approved, a character-level “sort my text” model is, and three real language bugs (Devanagari tokenising, ASCII-only names, English-only stopwords) — all three fixed on 2026-12-08.
+8. **[AGENT_WORKSPACE_SPEC.md](./AGENT_WORKSPACE_SPEC.md)** — the current local-first agent scope: GGUF-to-Ollama import, CNN tools, desktop file/command tools, sandbox-browser boundaries, verification gaps, and the rule that shared group compute is not volunteer inference/training.
 
 **How it works underneath:**
 

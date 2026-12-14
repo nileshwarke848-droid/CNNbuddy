@@ -186,7 +186,8 @@ def test_cli_keygen_issue_verify_status(tmp_path, capsys, monkeypatch):
     installed = str(tmp_path / "installed.json")
 
     assert licensing.main(["keygen", "--out", key]) == 0
-    assert oct(os.stat(key).st_mode & 0o777) == "0o600"
+    if os.name != "nt":  # POSIX mode bits are not a Windows ACL check.
+        assert oct(os.stat(key).st_mode & 0o777) == "0o600"
     pub = capsys.readouterr().out.split("Publisher public key for builds: ")[1].strip()
     monkeypatch.setattr(licensing, "PUBLISHER_PUB_HEX", pub)
 

@@ -1,9 +1,6 @@
 # The one manual test list
 
-Everything on this branch that a sandbox cannot prove. This workspace has **no PyTorch, no
-Pillow, no browser and no second computer**, so a large amount of work here is verified only by
-pure-Python tests, by the two shape simulators agreeing with each other, and by reading the code.
-That is not the same as watching it run.
+Everything on this branch that automation cannot prove. The sandbox has **no PyTorch or Pillow runtime, no interactive desktop/browser window, no live Ollama server, no trusted real GGUF sample, and no second computer**, so a large amount of work here is verified only by tests, parity checks, and code review. That is not the same as watching it run.
 
 So: nothing is asked of you while the work is being built. When you are ready, this is the whole
 list, in the order that finds problems fastest. Each line says what to do, what you should see, and
@@ -144,8 +141,9 @@ Each of these trains, exports and predicts, but none has ever been run.
 31. Open My Agent, add a small text file, then look at `backend/data/knowledge_pack.json`
     (or the app data folder) in a text editor, and list the folder.
     - **Expect:** the file starts with `{"format":"cnnbuddy.encrypted-local-state.v1"...` and does
-      **not** contain your document's text; a `knowledge_pack.json.key` sits beside it with
-      owner-only permissions. Deleting the `.key` and reopening makes the app refuse with
+      **not** contain your document's text; a `knowledge_pack.json.key` sits beside it
+      (DPAPI-protected on Windows, owner-only permissions on other systems). Deleting the
+      `.key` and reopening makes the app refuse with
       "key is missing" and leaves the file untouched (restore the key to continue).
 32. Relay smoke test, two processes on one machine: start `python -m app.relay --port 8899`
     in a terminal, then (with a group created) call relay push from one store and relay
@@ -327,3 +325,114 @@ never claimed by the app:
 - [ ] If any step cannot run, the recipe's honest status stays as
       written — do not edit the docs to claim a run that did not
       happen.
+
+## 46. Desktop agent tools and coding workspace — OPEN
+
+Use a disposable project folder and a non-administrator account. The command
+runner is **not a sandbox**: any approved executable runs as your current user
+and can access files outside the project, use the network, or start other
+programs. Do not approve commands you do not understand. No command side effects
+are covered by workspace undo.
+
+- [ ] In the Windows desktop app, open **LLMs & Agents → Local coding
+      workspace**. Confirm the browser app (outside the desktop shell) shows a
+      desktop-only notice and never opens a folder chooser.
+- [ ] Choose a small disposable local project folder. Confirm recognized
+      UTF-8 text files appear, while common secret names/extensions, protected
+      system/app-data locations, dependency folders, symlinks, binary files,
+      and files over 1 MB are not readable. In a normal file, try adding a
+      test-only fake credential pattern and confirm the local heuristic blocks
+      the proposed write without displaying the matched value. This scanner is
+      not complete protection; do not use real secrets for this test.
+- [ ] Try a drive root, the user profile, Windows/AppData, Program Files, and
+      a UNC network share. Each must be refused before file contents are shown.
+      A harmless file with an unusual Windows-invalid name must not break the
+      file list.
+- [ ] Edit one source file. Cancel the separate native confirmation and verify
+      the original bytes are unchanged and no undo point appears. Repeat and
+      approve; verify only that file changes and an encrypted local restore
+      point appears. Restart CNNbuddy, reselect the project, and undo. A UTF-8
+      BOM/CRLF file must restore byte-for-byte. Edit the file externally after
+      an approved write; undo must refuse instead of overwriting the newer work.
+- [ ] Run a harmless command such as `python --version` from the selected
+      project. Confirm the native prompt shows the executable, each separate
+      argument, working directory, executable SHA-256, current-user privileges,
+      output cap and timeout. Cancel once and verify it never starts; approve a
+      second run and verify the version appears. CNNbuddy starts the selected
+      executable with `shell: false` and requests no elevation; if you explicitly
+      select a shell program, it can interpret its
+      own arguments. Any approved program can still access outside the project.
+- [ ] In a disposable test script, verify cancellation stops a running command
+      where the OS permits; a command that exceeds two minutes is stopped; and
+      output is capped at 256 KiB. Any side effects made before cancellation or
+      timeout remain. Do not use a destructive or network command for these
+      checks.
+- [ ] Confirm My Agent has no file-reading or command-running tool: asking the
+      model to inspect or execute project code must not grant access. Leave the
+      workspace screen, return, and confirm the folder grant is gone. Reload the
+      desktop page and confirm the grant is revoked.
+- [ ] Train a small custom image model and confirm My Agent reports a matching
+      CNNbuddy model. Rename one class folder without changing the number of
+      classes; status and prediction must refuse the stale weights until the
+      model is retrained, because the output-index-to-label mapping changed.
+      An older metadata sidecar without the class-label digest must fail closed.
+- [ ] In My Agent, confirm the sandbox-browser skill is off after launch and
+      reload. Turn it on for one session, request a public HTTPS page, and deny
+      one navigation. Approve another; verify the browser is a separate
+      temporary window with no normal-profile sign-in, cookies, file chooser,
+      permission prompts, or downloads. Confirm page text is labeled
+      **UNTRUSTED** and stays local unless you separately approve sending it to
+      the selected chat provider.
+- [ ] Try a safe click, text-field fill, and form submission in a test page;
+      each needs its own native approval and cancellation must do nothing.
+      Password/file inputs are not fillable and forms with file controls are
+      refused. Attempt `http:`, `file:`, `data:`, `blob:` main-frame, localhost,
+      private-network, and public-to-private redirect destinations; they must
+      be blocked. DNS checks reduce but do not eliminate browser/DNS-rebinding
+      risk.
+- [ ] Repeat the file, dialog, command, cancel, and browser checks in the
+      packaged Windows installer. Linux unit tests do not prove Windows
+      `safeStorage`, process-tree cancellation, native-dialog, or OS permission
+      behavior. Do not mark the real-Windows gate complete until those runs are
+      recorded.
+
+## 47. Local Ollama and supported GGUF import — OPEN
+
+Use a current Ollama installation, a trusted GGUF v2 or v3 from a source you
+trust, and a disposable model setup. CNNbuddy checks only a bounded header;
+Ollama parses/runs the model. A model can still exploit parser/runtime bugs or
+consume resources. The RAM and disk figures are rough preflight estimates, not
+a guarantee of GPU/VRAM fit, available context length, useful speed, or safe
+behavior. The disk figure measures the volume holding CNNbuddy's staging folder;
+Ollama may use a different volume, whose free space must be checked separately.
+
+- [ ] Start Ollama on this computer and choose **Local (Ollama)** in My Agent.
+      Refresh models and verify only the local model list appears; entering a
+      remote/LAN URL must be refused before a request is made.
+- [ ] Select a trusted small GGUF. Confirm v2/v3 header check, estimated RAM,
+      available RAM (or an explicit unknown), and the disk requirement appear.
+      If the estimate does not fit, import is disabled. Change the Ollama port
+      and confirm CNNbuddy requires a fresh preflight before enabling import.
+- [ ] Select a disposable test GGUF and cancel the explicit import confirmation.
+      Verify no blob/model is created in Ollama and the source remains selected
+      only in the UI. Approve a second import and verify the model appears in
+      Ollama with a `cnnbuddy-gguf-<full SHA-256>` name, CNNbuddy provenance,
+      and is selectable for local chat. CNNbuddy's temporary staged copy should
+      be removed after the request; Ollama may retain its own model data.
+- [ ] Verify network/process logs show the GGUF bytes went only to the explicit
+      loopback Ollama server, not the cloud chat provider. Check that the local
+      provenance receipt records the hash/version but not the original filename
+      or source path. A repeated import of the same hash must not overwrite an
+      unrelated Ollama model with the same generated name.
+- [ ] Try a fake/non-GGUF file, unsupported GGUF version, malformed count, and a
+      file over the supported size. Each must fail with an actionable error
+      before Ollama creates a model. Try a low-space and low-RAM situation on a
+      disposable machine/VM; the backend must recheck the requirement at import,
+      not trust the UI's earlier estimate.
+- [ ] Confirm CNNbuddy does not accept arbitrary `.pt`/`.pth` files as GGUFs,
+      does not run a shell importer, and does not claim the importer directly
+      executes GGUFs itself. A GGUF remains third-party code/data consumed by
+      Ollama; stop if the source is not trusted.
+- [ ] Record Ollama version, OS, GGUF source/model/version, file size, the RAM
+      and disk estimate, actual result, and any error. Until this run succeeds
+      on real hardware, compatibility and resource estimates remain unverified.

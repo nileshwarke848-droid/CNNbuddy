@@ -24,6 +24,8 @@ import ToolPalette from './components/ToolPalette'
 import HomeView from './components/HomeView'
 import ModeSelect from './components/ModeSelect'
 import LlmWorkspace from './components/LlmWorkspace'
+import CodingWorkspace from './components/CodingWorkspace'
+import SandboxBrowserWorkspace from './components/SandboxBrowserWorkspace'
 import LayersEditor from './components/LayersEditor'
 import CombinerView from './components/CombinerView'
 import PropertiesPanel from './components/PropertiesPanel'
@@ -45,7 +47,7 @@ import { CustomDataset } from './components/CustomDatasets'
 const API = '/api'
 const STORAGE_KEY = 'cnnbuddy.project'
 
-export type View = 'mode-select' | 'home' | 'llm' | 'maker' | 'layers' | 'combiner' | 'predict' | 'agent' | 'game' | 'groups' | 'lan-training' | 'vault' | 'guide' | 'faq'
+export type View = 'mode-select' | 'home' | 'llm' | 'maker' | 'layers' | 'combiner' | 'predict' | 'agent' | 'coding' | 'sandbox-browser' | 'game' | 'groups' | 'lan-training' | 'vault' | 'guide' | 'faq'
 
 const defaultSettings: TrainSettings = {
   dataset: '',
@@ -95,6 +97,8 @@ const crumbFor: Record<View, string> = {
   combiner: 'Studio › Combiner',
   predict: 'Studio › Use my model',
   agent: 'Studio › My Agent',
+  coding: 'LLMs & Agents › Local coding workspace',
+  'sandbox-browser': 'LLMs & Agents › Sandbox browser',
   game: 'Play › Game Lab',
   groups: 'Play › Home computer groups',
   'lan-training': 'Play › LAN training',
@@ -853,7 +857,9 @@ export default function App() {
           <h4>Workspaces</h4>
           <div className={`nav-item ${view === 'mode-select' ? 'active' : ''}`} onClick={() => setView('mode-select')}>⌂ Choose a workspace</div>
           <div className={`nav-item ${view === 'home' || view === 'maker' || view === 'layers' || view === 'combiner' ? 'active' : ''}`} onClick={() => setView('home')}>🧩 Small–Mid Models</div>
-          <div className={`nav-item ${view === 'llm' || view === 'agent' ? 'active' : ''}`} onClick={() => setView('llm')}>💬 LLMs &amp; Agents</div>
+          <div className={`nav-item ${view === 'llm' || view === 'agent' || view === 'coding' || view === 'sandbox-browser' ? 'active' : ''}`} onClick={() => setView('llm')}>💬 LLMs &amp; Agents</div>
+          <div className={`nav-item small ${view === 'coding' ? 'active' : ''}`} onClick={() => setView('coding')}>🧑‍💻 Local coding workspace</div>
+          <div className={`nav-item small ${view === 'sandbox-browser' ? 'active' : ''}`} onClick={() => setView('sandbox-browser')}>🧭 Sandbox browser</div>
         </div>
 
         <div className="nav-section">
@@ -894,14 +900,14 @@ export default function App() {
       <div className="main">
         <header className="topbar">
           <span className="crumb">{crumbFor[view]}<span className="crumb-sep">›</span></span>
-          {view !== 'vault' && view !== 'mode-select' && view !== 'llm' && <input
+          {view !== 'vault' && view !== 'mode-select' && view !== 'llm' && view !== 'coding' && view !== 'sandbox-browser' && <input
             aria-label="Project name"
             className="project-name"
             value={projectName}
             onChange={(e) => setProjectName(e.target.value)}
             placeholder="Project name"
           />}
-          {view !== 'home' && view !== 'mode-select' && view !== 'llm' && (
+          {view !== 'home' && view !== 'mode-select' && view !== 'llm' && view !== 'coding' && view !== 'sandbox-browser' && (
             <div className="top-actions">
               <button onClick={saveProject}>Save</button>
               <label className="btn-label">
@@ -928,9 +934,14 @@ export default function App() {
         {view === 'llm' && (
           <LlmWorkspace
             onOpenAgent={() => setView('agent')}
+            onOpenCoding={() => setView('coding')}
+            onOpenBrowser={() => setView('sandbox-browser')}
             onBack={() => setView('mode-select')}
           />
         )}
+
+        {view === 'coding' && <CodingWorkspace onBack={() => setView('llm')} />}
+        {view === 'sandbox-browser' && <SandboxBrowserWorkspace onBack={() => setView('llm')} />}
 
         {view === 'home' && (
           <HomeView

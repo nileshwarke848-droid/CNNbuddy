@@ -449,7 +449,7 @@ def _text_linguist(m: Measurements) -> Opinion:
             Ev(f"Measured: the shipped tokeniser uses `{m.word_pattern}` and keeps Devanagari whole — "
                f"“{t['sanskrit']['sentence']}” ({t['sanskrit']['real_words']} real words) becomes "
                f"{t['sanskrit']['tokens']} tokens, not the {rc['sanskrit']['pre_fix']} fragments the old "
-               f"`\w` pattern produced before 2026-12-08. Recorded so nobody reverts the fix.",
+               f"`\\w` pattern produced before 2026-12-08. Recorded so nobody reverts the fix.",
                "backend/app/knowledge_pack.py:38", "measured", "_WORDS"),
             Ev(f"Measured: the shipped pattern equals the verified fix `{WORD_REGEX_FIXED}` — English "
                f"({rc['english']['current']} → {rc['english']['fixed']}), Spanish "

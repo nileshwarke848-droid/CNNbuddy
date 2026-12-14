@@ -17,6 +17,7 @@ from typing import Any, Optional
 
 # Read by Pillow out of the box.
 BASE_EXTS = (".jpg", ".jpeg", ".png", ".bmp", ".webp", ".tif", ".tiff", ".gif")
+MAX_SAFE_IMAGE_PIXELS = 40_000_000
 # Need the optional pillow-heif plugin (installed by install.sh / requirements.txt).
 HEIC_EXTS = (".heic", ".heif")
 
@@ -35,6 +36,10 @@ NOT_PICTURES = {
 }
 
 _heif_state: Optional[bool] = None
+
+
+class ImagePixelLimitError(ValueError):
+    """Raised before decoding an image whose dimensions exceed a caller's cap."""
 
 
 def register_heif() -> bool:
@@ -101,18 +106,29 @@ def format_note() -> str:
             "Animated GIFs and multi-page TIFFs are read as their first frame only.")
 
 
-def open_image(source: Any) -> Any:
+def open_image(source: Any, *, max_pixels: int | None = None) -> Any:
     """Open a picture from a path or bytes — first frame, HEIC included if possible.
 
-    Raises whatever Pillow raises for a genuinely broken file; callers already
-    turn that into an honest per-file message.
+    When ``max_pixels`` is set, dimensions are checked before ``load()`` can
+    allocate the decoded pixel buffer. Raises whatever Pillow raises for a
+    genuinely broken file; callers already turn that into an honest message.
     """
     from PIL import Image
 
     register_heif()
     image = Image.open(source)
-    # Animated GIF / multi-page TIFF: use the first frame, deterministically.
-    if getattr(image, "is_animated", False):
-        image.seek(0)
-    image.load()
-    return image
+    try:
+        if max_pixels is not None:
+            width, height = image.size
+            if width < 1 or height < 1 or width * height > max_pixels:
+                raise ImagePixelLimitError(
+                    f"Image exceeds the configured {max_pixels:,}-pixel limit."
+                )
+        # Animated GIF / multi-page TIFF: use the first frame, deterministically.
+        if getattr(image, "is_animated", False):
+            image.seek(0)
+        image.load()
+        return image
+    except Exception:
+        image.close()
+        raise

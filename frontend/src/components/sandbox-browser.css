@@ -1,0 +1,17 @@
+.browser-hero { max-width: 1160px; }
+.sandbox-browser-shell { max-width: 1160px; margin: 0 auto; padding: 18px; border: 1px solid rgba(222, 212, 196, .95); border-radius: 18px; background: rgba(255,255,255,.94); box-shadow: 0 10px 32px rgba(54,43,27,.07); }
+.sandbox-browser-address { display: grid; gap: 7px; }
+.sandbox-browser-address > label { color: var(--ink-2); font-size: 11px; font-weight: 700; }
+.sandbox-browser-address-row { display: flex; gap: 8px; }
+.sandbox-browser-address-row input { flex: 1; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px; background: #fffefa; color: var(--ink); font: 11px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; }
+.sandbox-browser-address-row input:focus { outline: 2px solid rgba(196,99,46,.38); border-color: #c98963; }
+.sandbox-current-url { overflow-wrap: anywhere; color: var(--ink-3); font: 9px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; }
+.sandbox-browser-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 13px; }
+.sandbox-browser-actions .danger { border-color: #e6c1b7; color: #8b3825; }
+.sandbox-page-snapshot { margin-top: 16px; overflow: hidden; border: 1px solid var(--line); border-radius: 11px; background: #fffefa; }
+.sandbox-page-snapshot > div { display: grid; gap: 4px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+.sandbox-page-snapshot strong { color: var(--ink-2); font-size: 11px; }
+.sandbox-page-snapshot small { overflow-wrap: anywhere; color: var(--ink-3); font: 9px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; }
+.sandbox-page-snapshot p { margin: 0; padding: 9px 14px 0; color: #8b3825; font-size: 9px; font-weight: 750; letter-spacing: .08em; }
+.sandbox-page-snapshot pre { max-height: 480px; overflow: auto; margin: 0; padding: 12px 14px 15px; color: var(--ink-2); font: 10px/1.65 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 650px) { .sandbox-browser-address-row { align-items: stretch; flex-direction: column; } .sandbox-browser-shell { padding: 12px; } }

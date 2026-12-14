@@ -15,7 +15,7 @@ CNNbuddy is a free app for your PC that lets you **build a small artificial brai
 3. Start it:
    - **macOS/Linux:** `./start.sh`
    - **Windows:** double-click `start.bat`
-4. Your browser opens **http://localhost:8000** (a web address that means "this same computer" — nothing leaves your machine). That's the whole app. There is no sign-up. Ever.
+4. Your browser opens **http://localhost:8000** (a web address that means "this same computer"). The app itself runs locally; if you choose OpenAI chat or turn on optional peer features, those features send the information you choose. There is no sign-up. Ever.
 
 If the install fails, read the message — it usually says exactly what's missing (a version, a port, a missing folder). 90% of first-run problems are "port 8000 already in use" (close the other window) or "Python not found" (install it and re-run).
 
@@ -72,7 +72,7 @@ Honest notes: if your new file happens to contain the real answers, CNNbuddy tel
 - **Model / network** — the thing you're building. "The brain."
 - **Layer** — one stage of the brain. Steps in, decisions out.
 - **Training** — learning from examples. **Inference** [the act of using the finished model to classify a new picture — no learning happens].
-- **Parameter** — one of the tiny "volume knobs" inside the model. Small CNNs have millions; giant models have billions. This app builds the millions kind. It will let you aim much higher, but your computer's memory is the real limit — every 1 million parameters needs about 15 MB while it learns, and the app tells you that cost before it starts, warns you if it is too greedy, and stops you only if it cannot possibly fit.
+- **Parameter** — one of the tiny "volume knobs" inside the model. Small CNNs have millions; giant models have billions. This app is aimed at small-to-medium models. The parameter ceiling can be set as high as 10 billion, but your computer's memory is the real limit — every 1 million parameters needs about 15 MB for parameter state while it learns. CNNbuddy also applies a 512 MiB estimate guard to training-batch activations. These are safeguards, not a promise that every model will fit, run quickly, or avoid hardware limits.
 - **Overfitting** — when the CNN memorizes the practice pictures and fails the surprise exam. The verdict panel detects this; dropout [briefly unplugging random neurons during practice so it can't lean on any single one] fights it.
 - **Export** — translating your canvas into a `.py` file (a Python code file) you can run on any computer.
 - **Backend / frontend** — the backend [the engine room: does the math; the Python part] and the frontend [the face: the buttons and graphs; the web-page part]. Your browser is the frontend's home.

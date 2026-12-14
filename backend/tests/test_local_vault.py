@@ -1,4 +1,5 @@
 import json
+import os
 
 import pytest
 
@@ -26,7 +27,8 @@ def test_vault_encrypts_projects_and_round_trips_after_reopen(tmp_path):
     assert PASSWORD not in raw
     envelope = json.loads(raw)
     assert envelope["version"] == 1
-    assert path.stat().st_mode & 0o077 == 0
+    if os.name != "nt":  # Windows permissions are ACLs, not POSIX mode bits.
+        assert path.stat().st_mode & 0o077 == 0
 
     vault.lock(token)
     assert vault.status()["initialized"] is True
