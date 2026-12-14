@@ -1,16 +1,20 @@
 interface Props {
   onOpenAgent: () => void
+  onOpenCoding: () => void
+  onOpenBrowser: () => void
   onBack: () => void
 }
 
-export default function LlmWorkspace({ onOpenAgent, onBack }: Props) {
+export default function LlmWorkspace({ onOpenAgent, onOpenCoding, onOpenBrowser, onBack }: Props) {
+  const desktopWorkspaceAvailable = Boolean(window.cnnbuddyDesktop?.workspace)
+  const desktopBrowserAvailable = Boolean(window.cnnbuddyDesktop?.browser)
   return (
     <div className="view-scroll mode-select-page">
       <section className="mode-select-hero llm-hero">
         <button className="mode-back" onClick={onBack}>← Choose a different workspace</button>
         <span className="mode-kicker">LLMs &amp; Agents</span>
         <h1>Choose how to work with a language model</h1>
-        <p>A language model is an AI that works mainly with text. One path is available now; the other needs more building first.</p>
+          <p>A language model is an AI that works mainly with text. My Agent is available now; the desktop adds reviewed file changes and exact, individually approved commands.</p>
       </section>
 
       <div className="llm-path-list">
@@ -21,6 +25,24 @@ export default function LlmWorkspace({ onOpenAgent, onBack }: Props) {
           </div>
           <p>Build an assistant with a personality and optional tools. My Agent can connect to a supported AI provider or a local model through Ollama. Check provider privacy and settings before sending anything private.</p>
           <button className="home-cta primary" onClick={onOpenAgent}>Open My Agent →</button>
+        </article>
+
+        <article className="llm-path-card available">
+          <div className="llm-path-title">
+            <span className="mode-card-icon" aria-hidden="true">🧭</span>
+            <div><span className={`mode-card-status ${desktopBrowserAvailable ? 'ready' : 'planned'}`}>{desktopBrowserAvailable ? 'Desktop sandbox available' : 'Desktop only'}</span><h2>Sandbox browser</h2></div>
+          </div>
+          <p>Open a separate temporary browser profile. Public HTTPS navigations and write requests require native approval. The page has no Node access, CNNbuddy preload, normal browser cookies, or direct project-folder API. Page text is untrusted; sending it to a cloud agent asks separately.</p>
+          <button className="home-cta primary" onClick={onOpenBrowser}>Open sandbox browser →</button>
+        </article>
+
+        <article className="llm-path-card workspace-path">
+          <div className="llm-path-title">
+            <span className="mode-card-icon" aria-hidden="true">🧑‍💻</span>
+            <div><span className={`mode-card-status ${desktopWorkspaceAvailable ? 'ready' : 'planned'}`}>{desktopWorkspaceAvailable ? 'Desktop foundation available' : 'Desktop only'}</span><h2>Local coding workspace</h2></div>
+          </div>
+          <p>Choose one project folder, edit UTF-8 text files, inspect a diff, and approve each write in a native prompt. Optional commands use separate executable/argument fields, a native per-command approval, no shell command string, a 2-minute timeout, and capped output. Commands run as your current user and are not confined to the selected folder. Undo points use secure OS storage; project files are not sent to a model.</p>
+          <button className="home-cta primary" onClick={onOpenCoding}>Open local workspace →</button>
         </article>
 
         <article className="llm-path-card future">

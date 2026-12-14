@@ -23,10 +23,16 @@ export default function GradCamPanel({ layers, dataset, backendOnline }: Props) 
   const [error, setError] = useState('')
 
   const pick = (f: File | null) => {
-    setFile(f)
     setResult(null)
-    setError('')
     if (preview) URL.revokeObjectURL(preview)
+    if (f && f.size > 25 * 1024 * 1024) {
+      setFile(null)
+      setPreview(null)
+      setError('Choose an image no larger than 25 MB.')
+      return
+    }
+    setFile(f)
+    setError('')
     setPreview(f ? URL.createObjectURL(f) : null)
   }
 
@@ -59,7 +65,7 @@ export default function GradCamPanel({ layers, dataset, backendOnline }: Props) 
     <div className="panel gradcam">
       <h3>🔥 Grad-CAM <span style={{ fontWeight: 400, color: 'var(--ink-3)' }}>— what your CNN actually looks at</span></h3>
       <p className="hint" style={{ marginBottom: 8 }}>
-        Highlights the pixels that drove the decision. Needs trained weights + a Conv2D or Residual block.{' '}
+        Highlights the pixels that drove the decision. Needs trained weights + a Conv2D or Residual block. Uploaded images are limited to 25 MB and 40 megapixels.{' '}
         {dataset.startsWith('custom:') ? 'Leave the image empty to use a sample from your dataset.' : 'Built-in datasets can’t be sampled — upload any image instead.'}
       </p>
 
@@ -69,7 +75,10 @@ export default function GradCamPanel({ layers, dataset, backendOnline }: Props) 
           accept="image/*"
           hidden
           id="gradcam-file"
-          onChange={(e) => pick(e.target.files?.[0] ?? null)}
+          onChange={(e) => {
+            pick(e.currentTarget.files?.[0] ?? null)
+            e.currentTarget.value = ''
+          }}
         />
         <label htmlFor="gradcam-file" className="gradcam-pick">{file ? `📷 ${file.name}` : '📷 Choose an image…'}</label>
         {file && <button className="reset-link" onClick={() => pick(null)}>✕ clear</button>}

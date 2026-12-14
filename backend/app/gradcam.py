@@ -4,6 +4,8 @@ Honest scope: works on image datasets only, needs trained weights on this PC,
 and (for sample images) a custom dataset whose files exist locally. Uploading
 your own image always works as long as weights match the canvas architecture.
 """
+from __future__ import annotations
+
 import base64
 import io
 import json
@@ -48,7 +50,7 @@ def _normalize(dataset: str):
         return (0.2860, 0.3530)
     if dataset == "cifar10":
         return ((0.4914, 0.4822, 0.4465), (0.2023, 0.1994, 0.2010))
-    return (0.5, 0.5)  # custom RGB folders
+    return ((0.5, 0.5, 0.5), (0.5, 0.5, 0.5))  # custom RGB folders
 
 
 def _sample_for(dataset: str):
@@ -107,14 +109,25 @@ def gradcam(layers: list, dataset: str, file_bytes: bytes | None = None) -> dict
     used_sample = False
     if file_bytes:
         try:
-            img = image_formats.open_image(io.BytesIO(file_bytes))
+            img = image_formats.open_image(
+                io.BytesIO(file_bytes), max_pixels=image_formats.MAX_SAFE_IMAGE_PIXELS
+            )
+        except image_formats.ImagePixelLimitError:
+            return {"error": "That image exceeds Grad-CAM’s 40-megapixel limit. Resize it and try again."}
         except Exception:
             return {"error": "That file isn't a readable image. Use " + image_formats.format_note()}
     else:
         sample = _sample_for(dataset)
         if not sample:
             return {"error": "Grad-CAM needs an image to look at. Built-ins can't be sampled here (they download on first train) — upload any image instead, or use a custom image dataset."}
-        img = Image.open(sample[0])
+        try:
+            img = image_formats.open_image(
+                sample[0], max_pixels=image_formats.MAX_SAFE_IMAGE_PIXELS
+            )
+        except image_formats.ImagePixelLimitError:
+            return {"error": "That dataset image exceeds Grad-CAM’s 40-megapixel limit. Resize it and try again."}
+        except Exception:
+            return {"error": "CNNbuddy could not safely read the sample image for Grad-CAM."}
         used_sample = True
 
     img = img.convert("RGB" if meta["in_channels"] == 3 else "L")

@@ -1,5 +1,9 @@
-# Dev-only dependencies (tests). The app itself needs backend/requirements.txt only.
+# Lightweight test dependencies; PyTorch stays stubbed so CI avoids multi-GB wheels.
 pytest>=8.0
-httpx2  # starlette's TestClient (backend/tests/test_api_routes.py) — app runtime does not need it.
-cryptography>=42.0.0  # Used by the P2P and LAN-group tests; no PyTorch needed.
+httpx2  # starlette's TestClient (backend/tests/test_api_routes.py).
+fastapi>=0.115.0  # The API contract suite imports the app and its request models.
+numpy>=1.26.4  # Grad-CAM and image-pipeline modules are imported by the API app.
+Pillow>=10.0.0  # The image API is imported without installing PyTorch.
+python-multipart>=0.0.9  # Required to register multipart upload routes in FastAPI.
+cryptography>=42.0.0  # Used by the P2P and LAN-group tests.
 pypdf>=5.0.0  # Used to test local PDF text extraction.

@@ -158,6 +158,21 @@ def install_bundle(bundle: Any, model_path: str, mode: str = "replace",
             os.replace(backup_temp, backup_path)
             backup_temp = None
         os.replace(temp_path, destination)
+        try:
+            from .model_metadata import write_model_metadata, metadata_path
+            from .gradcam import class_names
+            write_model_metadata(
+                destination, metadata["dataset"], metadata["layers"],
+                class_names(metadata["dataset"], metadata["modelSpec"]["numClasses"]),
+                provenance="cnnbuddy-lan-bundle",
+            )
+        except Exception:
+            # Import remains available to CNNbuddy's existing model screen,
+            # but My Agent will refuse this file without verified provenance.
+            try:
+                os.unlink(metadata_path(destination))
+            except (OSError, UnboundLocalError):
+                pass
     finally:
         for path in (temp_path, backup_temp):
             if path and os.path.exists(path):

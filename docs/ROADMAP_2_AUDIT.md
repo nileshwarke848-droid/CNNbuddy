@@ -187,12 +187,15 @@ logic, since an estimate must never be the reason the app blocks a user.
 roadmap and the app.**
 
 What exists today: `frontend/src/components/AgentStudio.tsx` defines an assistant
-called Sage with exactly **one** tool, `train_cnn`, which trains whatever is already
-on the canvas. `backend/main.py` exposes `POST /api/agent/chat` as a pass-through
-proxy — the browser supplies `model`, `messages`, `base_url`, `api_key`,
-`temperature` and `tools`, and the backend forwards them. The Knowledge Pack is
-local and keyword-based. So: no goal-to-architecture proposal, no block placement,
-no explanation generation, and nothing works without the user's own paid API key.
+called Sage with one optional tool, `train_cnn`, which is advertised only when the
+user enables local training and the backend is online; every run still requires a
+separate approval. `backend/main.py` exposes `POST /api/agent/chat`; it forwards
+`model`, `messages`, `temperature` and optional tools only to OpenAI over HTTPS or
+to a loopback Ollama server. It refuses arbitrary provider URLs, limits CORS to
+known local UI origins, and does not store chat requests. The Knowledge Pack is
+local and keyword-based, with matching excerpts forwarded only after the user
+opts in. So: no goal-to-architecture proposal, no block placement, or explanation
+generation. A cloud key is needed for OpenAI, but local Ollama chat needs no key.
 
 Why the literal version is the wrong first step: the mechanism is easy (one more
 tool plus `appendSpecs`), but an assistant that proposes shapes our own simulators

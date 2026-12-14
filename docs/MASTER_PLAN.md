@@ -103,8 +103,8 @@ Small, fully testable in this sandbox, no torch/Windows needed:
    for spreadsheet/dataset/ONNX names, stopword lists for English + Spanish +
    Hindi/Sanskrit with sources recorded in the file.
 4. **Knowledge-Pack encryption at rest** ✅ *built 2026-12-08* — `knowledge_pack.json`
-   is encrypted (AES-GCM via `backend/app/local_storage_crypto.py`, key in an
-   owner-only `.key` beside it); plaintext packs migrate on first open;
+   is encrypted (AES-GCM via `backend/app/local_storage_crypto.py`); Windows protects the key with DPAPI and other platforms store it in an
+   owner-only `.key` beside the pack; plaintext packs migrate on first open;
    wrong-key/tamper/missing-key tests refuse without rewriting the file
    ([WHATS_MISSING.md](./WHATS_MISSING.md) #15 updated).
 5. **Docs in step** ✅ *done with each item: PRODUCT_VISION 2c row, FAQ strings

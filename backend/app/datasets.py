@@ -187,7 +187,7 @@ def get_custom(name: str, batch_size: int = 32, augment: bool = False):
     test_set = Subset(full_test, test_idx)
     return (DataLoader(train_set, batch_size=batch_size, shuffle=True, **_loader_kwargs()),
             DataLoader(test_set, batch_size=batch_size, **_loader_kwargs()),
-            len(full_test.classes), 3, 64)
+            len(full_test.classes), 3, 64, list(full_test.classes))
 
 
 def get_table(name: str, spec: dict, batch_size: int = 64):

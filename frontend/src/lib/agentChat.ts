@@ -11,6 +11,13 @@ export interface ChatMessage {
   tool_calls?: { id: string; type: string; function: { name: string; arguments: string } }[]
 }
 
+export const MAX_AGENT_PROVIDER_HOPS = 3
+
+export function mustRefuseToolCallsAtHop(hop: number, toolCallCount: number): boolean {
+  return Number.isInteger(hop) && Number.isInteger(toolCallCount)
+    && hop >= MAX_AGENT_PROVIDER_HOPS - 1 && toolCallCount > 0
+}
+
 export function toWireMessages(msgs: ChatMessage[]) {
   return msgs.map((m) => {
     if (m.role === 'tool') return { role: 'tool', tool_call_id: m.toolCallId, name: m.name, content: m.content }

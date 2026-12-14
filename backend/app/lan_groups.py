@@ -61,6 +61,30 @@ DATA_PATH = data_path("lan_groups.json")
 MAX_GROUPS = 20
 MAX_GROUP_PEERS = 30
 MAX_AUTO_SYNC_PEERS = 10
+LOCAL_BROWSER_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+LOCAL_BROWSER_SCHEMES = ("http", "https")
+_LOCAL_BROWSER_ORIGIN_HOSTS = ("localhost", "127.0.0.1", "[::1]")
+_DEFAULT_LOCAL_BROWSER_PORTS = (5173, 5174, 8000, 8080)
+
+
+def _local_browser_ports() -> frozenset[int | None]:
+    ports = set(_DEFAULT_LOCAL_BROWSER_PORTS)
+    try:
+        backend_port = int(os.environ.get("CNNbuddy_PORT", "8000"))
+        if 1 <= backend_port <= 65535:
+            ports.add(backend_port)
+    except (TypeError, ValueError):
+        pass
+    return frozenset({None, *ports})
+
+
+LOCAL_BROWSER_PORTS = _local_browser_ports()
+LOCAL_BROWSER_ORIGINS = tuple(
+    f"{scheme}://{host}{port_suffix}"
+    for scheme in LOCAL_BROWSER_SCHEMES
+    for host in _LOCAL_BROWSER_ORIGIN_HOSTS
+    for port_suffix in ("", *(f":{port}" for port in sorted(LOCAL_BROWSER_PORTS - {None})))
+)
 # Per-event fanout bound — group_scale.fanout_tree's default max_fanout: the
 # sender does O(F) work per message, never O(N).
 POST_FANOUT_LIMIT = 8
@@ -77,7 +101,7 @@ DISCOVERY_MAGIC = "CNNBUDDY-LAN-DISCOVER-v1"
 
 
 def is_local_browser_request(client_ip: str, origin: str | None) -> bool:
-    """Only allow local UI origins to use group-management endpoints."""
+    """Only allow requests from this computer and a known CNNbuddy UI origin."""
     try:
         if not ipaddress.ip_address(client_ip.split("%", 1)[0]).is_loopback:
             return False
@@ -87,9 +111,19 @@ def is_local_browser_request(client_ip: str, origin: str | None) -> bool:
         return True
     try:
         parsed = urllib.parse.urlsplit(origin)
-        allowed_ports = {None, 80, 443, 5173, 5174, 8000, 8080}
-        is_local = parsed.hostname in {"localhost", "127.0.0.1", "::1"}
-        return parsed.scheme in {"http", "https"} and is_local and parsed.port in allowed_ports
+        host = (parsed.hostname or "").casefold()
+        port = parsed.port
+        return bool(
+            parsed.scheme.casefold() in LOCAL_BROWSER_SCHEMES
+            and host in LOCAL_BROWSER_HOSTS
+            and port in _local_browser_ports()
+            and parsed.username is None
+            and parsed.password is None
+            and not parsed.path
+            and not parsed.query
+            and not parsed.fragment
+            and not parsed.netloc.endswith(":")
+        )
     except (TypeError, ValueError):
         return False
 

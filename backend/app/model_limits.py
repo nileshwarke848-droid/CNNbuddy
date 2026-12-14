@@ -28,10 +28,19 @@ import sys
 from typing import Any, Dict, List, Optional, Tuple
 
 MAX_PARAMETERS_CEILING = 10_000_000_000   # the owner's number, 2026-12-04
+MAX_SPATIAL_SIZE = 4096                   # bound shape arithmetic and feature-map dimensions
+MAX_FEATURE_MAP_ELEMENTS = 16_777_216     # per-map guard for pathological tensor shapes
+MAX_TRAINING_ACTIVATION_BYTES = 512 * 1024 * 1024  # estimated saved activations per training batch
 BYTES_PER_PARAMETER = 4                   # float32 weights
 TRAINING_MEMORY_FACTOR = 4                # weights + gradients + two Adam moments
 MEMORY_WARN_SHARE = 0.5                   # warn once training needs half the machine
 ENV_MAX_PARAMETERS = "CNNBUDDY_MAX_PARAMETERS"
+CNN_LAYER_TYPES = frozenset({
+    "conv2d", "activation", "maxpool", "avgpool", "gap", "seblock", "spatialattention",
+    "bottleneck", "invertedresidual", "pad", "upsample", "convtranspose", "pixelshuffle",
+    "globalmaxpool", "adaptivepool", "groupnorm", "alphadropout", "gaussnoise", "resblock",
+    "batchnorm", "dropout", "dropout2d", "flatten", "dense",
+})
 
 
 def max_parameters() -> int:
@@ -76,6 +85,39 @@ def total_ram_bytes() -> Optional[int]:
                 return int(status.ullTotalPhys) or None
             return None
         pages = os.sysconf("SC_PHYS_PAGES")
+        page_size = os.sysconf("SC_PAGE_SIZE")
+        if pages > 0 and page_size > 0:
+            return int(pages) * int(page_size)
+    except Exception:
+        return None
+    return None
+
+
+def available_ram_bytes() -> Optional[int]:
+    """Best-effort current free physical memory; never raises or guesses."""
+    try:
+        if sys.platform == "win32":
+            import ctypes
+
+            class _MemoryStatusEx(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", ctypes.c_ulong),
+                    ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+
+            status = _MemoryStatusEx()
+            status.dwLength = ctypes.sizeof(_MemoryStatusEx)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+                return int(status.ullAvailPhys) or None
+            return None
+        pages = os.sysconf("SC_AVPHYS_PAGES")
         page_size = os.sysconf("SC_PAGE_SIZE")
         if pages > 0 and page_size > 0:
             return int(pages) * int(page_size)
@@ -159,15 +201,45 @@ def _too_big_message(total: int, kind: str = "model") -> str:
     )
 
 
-def estimate_model_parameters(layers: list, num_classes: int = 10, in_channels: int = 1, input_size: int = 28) -> int:
-    """Conservative parameter estimate used to reject oversized training jobs before allocation."""
+def estimate_model_parameters(
+    layers: list,
+    num_classes: int = 10,
+    in_channels: int = 1,
+    input_size: int = 28,
+    batch_size: Optional[int] = None,
+) -> int:
+    """Estimate parameters and reject unsafe feature-map sizes before allocation.
+
+    When ``batch_size`` is supplied for a training preflight, approximate the
+    sum of saved feature-map activations (including the internal maps in compound
+    residual blocks) and refuse batches above the fixed memory guard.
+    """
     if len(layers) > 128:
         raise ValueError("A model is limited to 128 blocks to keep it manageable.")
     limit = max_parameters()
-    channels, spatial, flat, total = in_channels, input_size, None, 0
+    if not 1 <= int(in_channels) <= 512:
+        raise ValueError("Input channels must be between 1 and 512.")
+    if not 1 <= int(input_size) <= MAX_SPATIAL_SIZE:
+        raise ValueError(f"Input size must be between 1 and {MAX_SPATIAL_SIZE} pixels.")
+    if not 1 <= int(num_classes) <= 100_000:
+        raise ValueError("The number of output classes must be between 1 and 100,000.")
+    channels, spatial, flat, total = int(in_channels), int(input_size), None, 0
+    if batch_size is not None:
+        if isinstance(batch_size, bool) or not isinstance(batch_size, int) or not 1 <= batch_size <= 128:
+            raise ValueError("Training batch size must be between 1 and 128.")
+        activation_elements = channels * spatial * spatial
+        if activation_elements * batch_size * BYTES_PER_PARAMETER > MAX_TRAINING_ACTIVATION_BYTES:
+            raise ValueError("The training batch's input images exceed CNNbuddy's activation-memory guard; reduce the batch size or input dimensions.")
+    else:
+        activation_elements = 0
+    if channels * spatial * spatial > MAX_FEATURE_MAP_ELEMENTS:
+        raise ValueError("The input feature map exceeds the per-map limit; reduce the input size or channel count.")
     last_linear = None
     for layer in layers:
         t, p = layer.get("type"), layer.get("params", {})
+        if t not in CNN_LAYER_TYPES:
+            continue  # placeholder and unknown blocks do not become runtime modules
+        extra_activation_elements = 0
         if t == "conv2d":
             out = int(p.get("filters", 32)); kernel = int(p.get("kernel", 3)); stride = int(p.get("stride", 1)); pad = int(p.get("padding", 1)); groups = int(p.get("groups", 1))
             if not 1 <= out <= 512 or not 1 <= kernel <= 11 or not 1 <= stride <= 8 or not 0 <= pad <= 10 or groups < 1 or channels % groups or out % groups:
@@ -175,6 +247,11 @@ def estimate_model_parameters(layers: list, num_classes: int = 10, in_channels: 
             if flat is not None: raise ValueError("Conv2D can't come after Flatten.")
             total += out * (channels // groups) * kernel * kernel + out
             channels = out; spatial = (spatial + 2 * pad - kernel) // stride + 1
+        elif t == "activation":
+            if str(p.get("kind", "relu")).lower() == "prelu":
+                total += 1  # nn.PReLU defaults to one learned slope
+        elif t == "batchnorm":
+            total += 2 * (flat if flat is not None else channels)
         elif t == "gap":
             if flat is not None: raise ValueError("Global Average Pooling can't come after Flatten.")
             spatial = 1
@@ -243,12 +320,16 @@ def estimate_model_parameters(layers: list, num_classes: int = 10, in_channels: 
             f = int(p.get("filters", 32)); stride = int(p.get("stride", 1))
             if not 1 <= f <= 256 or not 1 <= stride <= 2:
                 raise ValueError("Bottleneck blocks take 1–256 filters and a stride of 1 or 2.")
+            input_channels = channels
             out = f * 4
             total += channels * f + 2 * f          # 1×1 squeeze + its norm
             total += f * f * 9 + 2 * f             # 3×3 work + its norm
             total += f * out + 2 * out             # 1×1 expand + its norm
             if stride != 1 or channels != out: total += channels * out + 2 * out   # skip path
             channels = out; spatial = (spatial - 1) // stride + 1
+            extra_activation_elements = 2 * f * spatial * spatial
+            if stride != 1 or input_channels != out:
+                extra_activation_elements += out * spatial * spatial
         elif t == "invertedresidual":
             if flat is not None: raise ValueError("An Inverted Residual block can't come after Flatten.")
             f = int(p.get("filters", 32)); stride = int(p.get("stride", 1)); expand = int(p.get("expand", 4))
@@ -259,11 +340,13 @@ def estimate_model_parameters(layers: list, num_classes: int = 10, in_channels: 
             total += hidden * 9 + 2 * hidden            # depthwise 3×3 + norm
             total += hidden * f + 2 * f                 # 1×1 project + norm
             channels = f; spatial = (spatial - 1) // stride + 1
+            extra_activation_elements = 2 * hidden * spatial * spatial
         elif t == "spatialattention":
             if flat is not None: raise ValueError("Spatial Attention can't come after Flatten — it needs a grid of pixels to point at.")
             k = int(p.get("kernel", 7))
             if not 1 <= k <= 15 or k % 2 == 0: raise ValueError("Spatial Attention takes an odd kernel size from 1 to 15 (7 is the usual choice).")
             total += 2 * k * k + 1
+            extra_activation_elements = 4 * spatial * spatial
         elif t == "seblock":
             if flat is not None: raise ValueError("Squeeze-and-Excitation can't come after Flatten.")
             reduction = int(p.get("reduction", 8))
@@ -279,10 +362,14 @@ def estimate_model_parameters(layers: list, num_classes: int = 10, in_channels: 
         elif t == "resblock":
             if flat is not None: raise ValueError("Residual Block can't come after Flatten.")
             out = int(p.get("filters", 32)); stride = int(p.get("stride", 1))
-            if not 1 <= out <= 512 or not 1 <= stride <= 8: raise ValueError("Residual Block settings exceed safe limits.")
+            if not 1 <= out <= 512 or stride not in (1, 2): raise ValueError("Residual Block settings exceed safe limits; use 1–512 filters and stride 1 or 2.")
+            input_channels = channels
             total += channels * out * 9 + out * out * 9 + 4 * out
             if channels != out or stride != 1: total += channels * out + 2 * out
             channels = out; spatial = (spatial - 1) // stride + 1
+            extra_activation_elements = 2 * out * spatial * spatial
+            if input_channels != out or stride != 1:
+                extra_activation_elements += out * spatial * spatial
         elif t == "dense":
             units = int(p.get("units", 128))
             if not 1 <= units <= 2048: raise ValueError("Dense layers are limited to 2,048 units each.")
@@ -293,12 +380,36 @@ def estimate_model_parameters(layers: list, num_classes: int = 10, in_channels: 
             flat = channels * spatial * spatial
         if spatial < 1:
             raise ValueError("A layer shrinks the feature map below 1×1; remove or resize that layer.")
+        if flat is None and (spatial > MAX_SPATIAL_SIZE
+                             or channels * spatial * spatial > MAX_FEATURE_MAP_ELEMENTS):
+            raise ValueError(
+                "A feature map exceeds the per-map shape limit (4,096 pixels per side and "
+                "16,777,216 values); reduce the input size or resize the layer."
+            )
+        if batch_size is not None and t != "flatten":
+            current_elements = flat if flat is not None else channels * spatial * spatial
+            activation_elements += current_elements + extra_activation_elements
+            if activation_elements * batch_size * BYTES_PER_PARAMETER > MAX_TRAINING_ACTIVATION_BYTES:
+                raise ValueError(
+                    f"Estimated training activations for batch size {batch_size} exceed CNNbuddy's "
+                    f"{plain_bytes(MAX_TRAINING_ACTIVATION_BYTES)} memory guard; reduce the batch size "
+                    "or simplify or resize the model."
+                )
         if total > limit:
             raise ValueError(_too_big_message(total))
+    final_layer_added = last_linear is None or last_linear != num_classes
     if last_linear is None:
         total += (flat if flat is not None else channels * spatial * spatial) * num_classes + num_classes
     elif last_linear != num_classes:
         total += last_linear * num_classes + num_classes
+    if batch_size is not None and final_layer_added:
+        activation_elements += num_classes
+        if activation_elements * batch_size * BYTES_PER_PARAMETER > MAX_TRAINING_ACTIVATION_BYTES:
+            raise ValueError(
+                f"Estimated training activations for batch size {batch_size} exceed CNNbuddy's "
+                f"{plain_bytes(MAX_TRAINING_ACTIVATION_BYTES)} memory guard; reduce the batch size "
+                "or simplify or resize the model."
+            )
     if total > limit:
         raise ValueError(_too_big_message(total))
     return total

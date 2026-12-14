@@ -355,6 +355,15 @@ def test_group_management_routes_accept_only_local_cnn_buddy_origins():
     assert not is_local_browser_request("192.168.1.42", "http://localhost:8000")
     assert not is_local_browser_request("127.0.0.1", "https://attacker.example")
     assert not is_local_browser_request("127.0.0.1", "http://localhost:9000")
+    assert not is_local_browser_request("127.0.0.1", "http://localhost:8000/path")
+    assert not is_local_browser_request("127.0.0.1", "http://user@localhost:8000")
+    assert not is_local_browser_request("127.0.0.1", "http://localhost:")
+
+
+def test_backend_custom_port_remains_a_trusted_local_ui_origin(monkeypatch):
+    monkeypatch.setenv("CNNbuddy_PORT", "8765")
+    assert is_local_browser_request("127.0.0.1", "http://127.0.0.1:8765")
+    assert not is_local_browser_request("127.0.0.1", "http://127.0.0.1:8766")
 
 
 def test_invites_and_peer_addresses_are_restricted(tmp_path, monkeypatch):

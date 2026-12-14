@@ -1,12 +1,15 @@
-"""CNNbuddy backend — FastAPI + PyTorch. Runs 100% locally."""
+"""Local-first CNNbuddy backend; provider chat and opt-in peer features may use the network."""
+from __future__ import annotations
+
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
 import zipfile
-from urllib.parse import urlparse
+from threading import Lock
 from typing import List, Dict, Any, Optional
 
 from fastapi import FastAPI, File, UploadFile, HTTPException, Form, Header, Request
@@ -30,9 +33,18 @@ from app.model_limits import estimate_model_parameters, memory_verdict, plan_tab
 from app import tables as table_specs
 from app.rl.runner import RUNNER, LATEST as RL_LATEST
 from app.rl.desktop_bridge import probe as desktop_probe
-from app.lan_groups import MAX_REQUEST_BYTES, STORE as LAN_GROUPS, is_local_browser_request
+from app.lan_groups import (
+    LOCAL_BROWSER_ORIGINS,
+    MAX_REQUEST_BYTES,
+    STORE as LAN_GROUPS,
+    is_local_browser_request,
+)
 from app.lan_files import FILE_STORE as LAN_FILES, MAX_FILE_BYTES as LAN_GROUP_MAX_FILE_BYTES
 from app.knowledge_pack import MAX_FILE_BYTES, STORE as KNOWLEDGE_PACK
+from app.local_models import LocalModelCatalogError, list_local_ollama_models
+from app.gguf_import import MAX_GGUF_REQUEST_BYTES
+from app.provider_urls import validate_agent_provider_base_url
+from app.request_limits import RequestBodySizeLimitMiddleware
 from app.lan_training import TRAINING as LAN_TRAINING
 from app.lan_model import MAX_BUNDLE_BYTES, inspect_bundle, install_bundle, parse_current_layers
 from app.local_vault import LocalVault, VaultError
@@ -40,13 +52,78 @@ from app.paths import data_path
 
 app = FastAPI(title="CNNbuddy Backend", version="1.10.0")
 LOCAL_VAULT = LocalVault()
+_GGUF_IMPORT_LOCK = Lock()
+
+MAX_CSV_UPLOAD_BYTES = 64 * 1024 * 1024
+MAX_CSV_REQUEST_BYTES = MAX_CSV_UPLOAD_BYTES + 1024 * 1024
+MAX_LOCAL_IMAGE_UPLOAD_BYTES = 25 * 1024 * 1024
+MAX_LOCAL_IMAGE_UPLOAD_PIXELS = image_formats.MAX_SAFE_IMAGE_PIXELS
+MAX_LOCAL_IMAGE_REQUEST_BYTES = MAX_LOCAL_IMAGE_UPLOAD_BYTES + 1024 * 1024
+LOCAL_UPLOAD_REQUEST_LIMITS = {
+    ("POST", "/api/agent/gguf-import"): (
+        MAX_GGUF_REQUEST_BYTES,
+        "GGUF files are limited to 8 GiB for this bounded local import.",
+    ),
+    ("POST", "/api/datasets/upload-csv"): (
+        MAX_CSV_REQUEST_BYTES,
+        "Spreadsheet uploads are limited to 64 MiB per file.",
+    ),
+    ("POST", "/api/agent/cnn-predict"): (
+        MAX_LOCAL_IMAGE_REQUEST_BYTES,
+        "One local-prediction image is limited to 25 MiB.",
+    ),
+    ("POST", "/api/gradcam"): (
+        MAX_LOCAL_IMAGE_REQUEST_BYTES,
+        "Grad-CAM image uploads are limited to 25 MiB.",
+    ),
+}
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=list(LOCAL_BROWSER_ORIGINS),
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "X-CNNbuddy-Vault-Session"],
+    allow_credentials=False,
 )
+app.add_middleware(
+    RequestBodySizeLimitMiddleware,
+    limits=LOCAL_UPLOAD_REQUEST_LIMITS,
+)
+
+
+def _is_authenticated_peer_route(method: str, path: str) -> bool:
+    """Allow only the explicit encrypted peer endpoints through the LAN API gate."""
+    if method != "POST":
+        return False
+    return bool(
+        re.fullmatch(r"/api/lan-groups/[0-9a-fA-F-]{36}/(?:files/)?exchange", path)
+        or re.fullmatch(r"/api/lan-training/(?:join|worker-consent|control|worker-status)/[0-9a-fA-F]{32}", path)
+    )
+
+
+def _backend_bind_host() -> str:
+    """Keep the desktop API private unless a LAN feature or explicit host opts in."""
+    configured = os.environ.get("CNNBUDDY_HOST", "").strip()
+    if configured:
+        return configured
+    if (os.environ.get("CNNBUDDY_LAN_GROUPS") == "1"
+            or os.environ.get("CNNBUDDY_LAN_TRAINING") == "1"):
+        return "0.0.0.0"
+    return "127.0.0.1"
+
+
+@app.middleware("http")
+async def protect_local_api_requests(request: Request, call_next):
+    if request.url.path.startswith("/api/") and not _is_authenticated_peer_route(request.method, request.url.path):
+        client_ip = request.client.host if request.client else ""
+        origin = request.headers.get("origin")
+        if not is_local_browser_request(client_ip, origin):
+            return JSONResponse(
+                {"detail": "This CNNbuddy action is available only from this computer."},
+                status_code=403,
+                headers={"Cache-Control": "no-store, private"},
+            )
+    return await call_next(request)
 
 
 @app.middleware("http")
@@ -61,8 +138,16 @@ async def cap_local_upload_requests(request: Request, call_next):
             return JSONResponse({"detail": "That group sync is too large."}, status_code=413)
         if request.url.path.startswith("/api/lan-files/") and size > LAN_GROUP_MAX_FILE_BYTES + 1024 * 1024:
             return JSONResponse({"detail": "Group files are limited to 128 MB per file."}, status_code=413)
+        if request.url.path == "/api/datasets/upload-csv" and size > MAX_CSV_REQUEST_BYTES:
+            return JSONResponse({"detail": "Spreadsheet uploads are limited to 64 MiB per file."}, status_code=413)
+        if request.url.path == "/api/gradcam" and size > MAX_LOCAL_IMAGE_REQUEST_BYTES:
+            return JSONResponse({"detail": "Grad-CAM image uploads are limited to 25 MiB."}, status_code=413)
         if request.url.path == "/api/agent/knowledge/upload" and size > MAX_FILE_BYTES + 64 * 1024:
             return JSONResponse({"detail": "That upload is too large. Each file must be 8 MB or smaller."}, status_code=413)
+        if request.url.path == "/api/agent/cnn-predict" and size > MAX_LOCAL_IMAGE_REQUEST_BYTES:
+            return JSONResponse({"detail": "One local-prediction image is limited to 25 MiB."}, status_code=413)
+        if request.url.path == "/api/agent/gguf-import" and size > MAX_GGUF_REQUEST_BYTES:
+            return JSONResponse({"detail": "GGUF files are limited to 8 GiB for this bounded local import."}, status_code=413)
         if request.url.path == "/api/models/import-lan" and size > MAX_BUNDLE_BYTES + 1024 * 1024:
             return JSONResponse({"detail": "The model bundle is too large. The maximum upload is 64 MB."}, status_code=413)
         if request.url.path.startswith("/api/lan-training/") and size > 256 * 1024:
@@ -74,7 +159,7 @@ async def cap_local_upload_requests(request: Request, call_next):
         if request.url.path.startswith("/api/predict/tables") and size > MAX_TABLE_BYTES_PER_PREDICT_JOB + 1024 * 1024:
             return JSONResponse({"detail": "A spreadsheet is limited to 64 MB. Save only the columns you need and try again."}, status_code=413)
     response = await call_next(request)
-    if request.url.path.startswith(("/api/lan-groups/", "/api/lan-files/")):
+    if request.url.path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store, private"
     return response
 
@@ -212,7 +297,7 @@ class LanRetentionRequest(BaseModel):
 
 class LanAutoSyncRequest(BaseModel):
     enabled: bool
-    peerUrls: List[str] | None = None
+    peerUrls: Optional[List[str]] = None
     intervalSeconds: int = 300
 
 
@@ -431,38 +516,61 @@ async def upload_csv(file: UploadFile = File(...), name: str = Form(...)):
     except ValueError as e:
         raise HTTPException(400, str(e))
     os.makedirs(CSV_ROOT, exist_ok=True)
-    MAX_CSV_BYTES = 64 * 1024 * 1024  # 64 MB — plenty for tabular data, refuses abuse
-    raw = await file.read()
-    if len(raw) > MAX_CSV_BYTES:
-        raise HTTPException(413, "Spreadsheet is larger than 64 MB — please trim it first.")
+    try:
+        raw = await file.read(MAX_CSV_UPLOAD_BYTES + 1)
+    finally:
+        await file.close()
+    if len(raw) > MAX_CSV_UPLOAD_BYTES:
+        raise HTTPException(413, "Spreadsheet is larger than 64 MiB — please trim it first.")
     filename = (file.filename or "").lower()
     if filename.endswith(".xls") and not filename.endswith(".xlsx"):
         raise HTTPException(400, "Old-style .xls files cannot be read — open the file and use Save As → 'Excel Workbook (.xlsx)' or 'CSV (comma delimited)'.")
-    if filename.endswith(".xlsx") or raw[:4] == b"PK\x03\x04":
-        # .xlsx: convert the first sheet to CSV (stdlib reader), then the
-        # normal spreadsheet pipeline takes over unchanged.
-        dest = os.path.join(CSV_ROOT, f"{slug}.csv")
-        tmp = os.path.join(CSV_ROOT, f".{slug}.upload.xlsx")
-        try:
-            with open(tmp, "wb") as fh:
-                fh.write(raw)
-            try:
-                convert_xlsx_to_csv(tmp, dest)
-            except XlsxError as exc:
-                if os.path.exists(dest):
-                    os.remove(dest)
-                raise HTTPException(400, str(exc)) from exc
-        finally:
-            if os.path.exists(tmp):
-                os.remove(tmp)
-        return next((d for d in list_csv() if d["name"] == slug), {"id": f"csv:{slug}", "name": slug})
-    text = raw.decode("utf-8", errors="ignore")
-    lines = [l for l in text.splitlines() if l.strip()]
-    if len(lines) < 3:
-        raise HTTPException(400, "CSV needs a header row and at least 2 data rows.")
+
     dest = os.path.join(CSV_ROOT, f"{slug}.csv")
-    with open(dest, "w", encoding="utf-8") as out:
-        out.write(text)
+    staged_csv = None
+    staged_xlsx = None
+    try:
+        if filename.endswith(".xlsx") or raw[:4] == b"PK\x03\x04":
+            # Convert the first sheet off to the side so a bad workbook never
+            # truncates or removes an existing CSV with the same name.
+            with tempfile.NamedTemporaryFile(
+                delete=False, suffix=".xlsx", dir=CSV_ROOT, prefix=f".{slug}."
+            ) as source:
+                staged_xlsx = source.name
+                source.write(raw)
+            with tempfile.NamedTemporaryFile(
+                delete=False, suffix=".upload", dir=CSV_ROOT, prefix=f".{slug}."
+            ) as output:
+                staged_csv = output.name
+            try:
+                convert_xlsx_to_csv(staged_xlsx, staged_csv)
+            except XlsxError as exc:
+                raise HTTPException(400, str(exc)) from exc
+        else:
+            text = raw.decode("utf-8", errors="ignore")
+            nonempty_lines = 0
+            for line in io.StringIO(text):
+                if line.strip():
+                    nonempty_lines += 1
+                    if nonempty_lines >= 3:
+                        break
+            if nonempty_lines < 3:
+                raise HTTPException(400, "CSV needs a header row and at least 2 data rows.")
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", delete=False, suffix=".upload",
+                dir=CSV_ROOT, prefix=f".{slug}."
+            ) as output:
+                staged_csv = output.name
+                output.write(text)
+        os.replace(staged_csv, dest)
+        staged_csv = None
+    finally:
+        for path in (staged_xlsx, staged_csv):
+            if path:
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
     return next((d for d in list_csv() if d["name"] == slug), {"id": f"csv:{slug}", "name": slug})
 
 
@@ -610,6 +718,204 @@ def download_model():
     if not os.path.isfile(MODEL_PATH):
         raise HTTPException(404, "No trained model yet — train first, then download.")
     return FileResponse(MODEL_PATH, filename="cnnbuddy_model.pt")
+
+
+MAX_AGENT_CNN_PARAMETERS = 50_000_000
+MAX_AGENT_CNN_IMAGE_BYTES = MAX_LOCAL_IMAGE_UPLOAD_BYTES
+MAX_AGENT_CNN_IMAGE_PIXELS = MAX_LOCAL_IMAGE_UPLOAD_PIXELS
+MAX_AGENT_CNN_MODEL_BYTES = 512 * 1024 * 1024
+
+
+@app.post("/api/agent/cnn-status")
+def agent_cnn_status(req: LayersRequest, request: Request):
+    """Verify the local app-owned weights match this exact canvas and dataset."""
+    _require_local_browser(request)
+    from app.training_validation import validate_training_dataset
+    from app.model_metadata import matching_model_metadata
+    from app.model_limits import available_ram_bytes
+
+    try:
+        dataset = validate_training_dataset(req.dataset)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if dataset.startswith("csv:"):
+        return {"trained": False, "reason": "Spreadsheet models cannot predict images."}
+    if len(req.layers) > 128:
+        raise HTTPException(400, "The CNN canvas is limited to 128 layers.")
+    if not os.path.isfile(MODEL_PATH):
+        return {"trained": False, "reason": "No CNNbuddy model weights are saved on this computer."}
+    if os.path.getsize(MODEL_PATH) > MAX_AGENT_CNN_MODEL_BYTES:
+        return {"trained": False, "reason": "The saved model is larger than My Agent’s 512 MB local inference limit."}
+    if not _TRAIN_LOCK.acquire(blocking=False):
+        raise HTTPException(409, "Training is using the saved model right now. Try again when it finishes.")
+    try:
+        meta = dataset_meta(dataset)
+        from app.gradcam import class_names
+        metadata = matching_model_metadata(
+            MODEL_PATH, dataset, req.layers,
+            class_names(dataset, meta["num_classes"]),
+        )
+        if metadata is None:
+            return {"trained": False, "reason": "No saved weights have valid CNNbuddy provenance for this exact canvas, dataset, and class-label order. Train this canvas again if you changed the dataset labels; arbitrary checkpoints are not accepted."}
+        try:
+            parameters = estimate_model_parameters(
+                req.layers, num_classes=meta["num_classes"],
+                in_channels=meta["in_channels"], input_size=meta["input_size"],
+            )
+        except (ValueError, TypeError, OverflowError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+        if parameters > MAX_AGENT_CNN_PARAMETERS:
+            return {"trained": False, "reason": "This model exceeds My Agent’s 50-million-parameter local inference limit."}
+        required = os.path.getsize(MODEL_PATH) + parameters * 4 + 128 * 1024 * 1024
+        available = available_ram_bytes()
+        if available is not None and required > available:
+            return {"trained": False, "reason": "The model is not available for agent inference because it does not fit in currently free memory."}
+        import torch
+        model = build_model(req.layers, num_classes=meta["num_classes"],
+                            in_channels=meta["in_channels"], input_size=meta["input_size"])
+        state = torch.load(MODEL_PATH, map_location="cpu", weights_only=True)
+        model.load_state_dict(state, strict=True)
+        return {"trained": True, "dataset": dataset,
+                "parameters": parameters, "provenance": metadata["provenance"]}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        return {"trained": False,
+                "reason": "CNNbuddy could not validate the saved model safely. Train this exact canvas again before using My Agent prediction."}
+    finally:
+        _TRAIN_LOCK.release()
+
+
+@app.post("/api/agent/cnn-predict")
+def agent_cnn_predict(
+    request: Request,
+    layers: str = Form(...),
+    dataset: str = Form(...),
+    file: UploadFile = File(...),
+):
+    """Run one bounded image prediction locally, using no caller-supplied weights."""
+    _require_local_browser(request)
+    from app.training_validation import validate_training_dataset
+    from app.model_metadata import matching_model_metadata
+    from app.model_limits import available_ram_bytes
+
+    try:
+        dataset = validate_training_dataset(dataset)
+        if len(layers) > 64 * 1024:
+            raise ValueError("The CNN canvas description is too large.")
+        model_layers = json.loads(layers)
+        if not isinstance(model_layers, list) or not 1 <= len(model_layers) <= 128:
+            raise ValueError("The current canvas must contain between 1 and 128 layers.")
+        if any(not isinstance(layer, dict) for layer in model_layers):
+            raise ValueError("The current canvas contains an invalid layer entry.")
+        if not any(layer.get("type") not in {"start", "end", "note"} for layer in model_layers):
+            raise ValueError("Add a trainable layer to the current canvas first.")
+    except (ValueError, TypeError, json.JSONDecodeError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if dataset.startswith("csv:"):
+        raise HTTPException(400, "Spreadsheet models are not image predictors.")
+    if not file.filename or len(file.filename) > 255:
+        raise HTTPException(400, "Choose one image with a short filename.")
+    try:
+        raw = file.file.read(MAX_AGENT_CNN_IMAGE_BYTES + 1)
+        if len(raw) > MAX_AGENT_CNN_IMAGE_BYTES:
+            raise HTTPException(413, detail="That image is over the 25 MB local-prediction limit.")
+        if not raw:
+            raise HTTPException(400, detail="The selected image is empty.")
+    finally:
+        try:
+            file.file.close()
+        except Exception:
+            pass
+
+    if not os.path.isfile(MODEL_PATH):
+        raise HTTPException(404, "No CNNbuddy model weights are saved on this computer.")
+    if os.path.getsize(MODEL_PATH) > MAX_AGENT_CNN_MODEL_BYTES:
+        raise HTTPException(413, "The saved model is larger than My Agent’s 512 MB local inference limit.")
+    if not _TRAIN_LOCK.acquire(blocking=False):
+        raise HTTPException(409, "Training is using the saved model right now. Try again when it finishes.")
+    try:
+        meta = dataset_meta(dataset)
+        from app.gradcam import class_names
+        metadata = matching_model_metadata(
+            MODEL_PATH, dataset, model_layers,
+            class_names(dataset, meta["num_classes"]),
+        )
+        if metadata is None:
+            raise HTTPException(409, "Saved weights do not have CNNbuddy provenance for this exact canvas, dataset, and class-label order. Train this canvas again if you changed the dataset labels; arbitrary checkpoints are not accepted.")
+        try:
+            parameters = estimate_model_parameters(
+                model_layers, num_classes=meta["num_classes"],
+                in_channels=meta["in_channels"], input_size=meta["input_size"],
+            )
+        except (ValueError, TypeError, OverflowError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+        if parameters > MAX_AGENT_CNN_PARAMETERS:
+            raise HTTPException(413, "This model exceeds My Agent’s 50-million-parameter local inference limit.")
+        required = os.path.getsize(MODEL_PATH) + parameters * 4 + 128 * 1024 * 1024
+        available = available_ram_bytes()
+        if available is not None and required > available:
+            raise HTTPException(503, "CNNbuddy is not running this prediction because the model and safety margin do not fit in currently free memory.")
+
+        import numpy as np
+        import torch
+        from PIL import Image, UnidentifiedImageError
+        from app.gradcam import _normalize, class_names
+        from app.model import build_model
+        from app.image_formats import register_heif
+        register_heif()
+        try:
+            with Image.open(io.BytesIO(raw)) as source:
+                source.seek(0)
+                width, height = source.size
+                if width < 1 or height < 1 or width * height > MAX_AGENT_CNN_IMAGE_PIXELS:
+                    raise HTTPException(413, "That image is larger than the 40-megapixel local-prediction limit.")
+                source.load()
+                image = source.copy()
+        except HTTPException:
+            raise
+        except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError) as exc:
+            raise HTTPException(400, "CNNbuddy could not safely read that picture. Try a JPG or PNG image.") from exc
+
+        if not meta["input_size"] or meta["input_size"] > 1024:
+            raise HTTPException(400, "This dataset does not have a supported image input size.")
+        model = build_model(model_layers, num_classes=meta["num_classes"],
+                            in_channels=meta["in_channels"], input_size=meta["input_size"])
+        state = torch.load(MODEL_PATH, map_location="cpu", weights_only=True)
+        model.load_state_dict(state, strict=True)
+        model.eval()
+        picture = image.convert("RGB" if meta["in_channels"] == 3 else "L").resize(
+            (meta["input_size"], meta["input_size"]), Image.Resampling.BILINEAR)
+        array = np.asarray(picture, dtype=np.float32) / 255.0
+        mean, std = _normalize(dataset)
+        if array.ndim == 2:
+            tensor = torch.tensor((array - mean) / std, dtype=torch.float32).unsqueeze(0).unsqueeze(0)
+        else:
+            tensor = torch.tensor(
+                ((array - np.asarray(mean, dtype=np.float32)) /
+                 np.asarray(std, dtype=np.float32)).transpose(2, 0, 1),
+                dtype=torch.float32,
+            ).unsqueeze(0)
+        cpu_threads = min(max(int(os.environ.get("CNNBUDDY_INFERENCE_THREADS", "2") or "2"), 1), 4)
+        torch.set_num_threads(cpu_threads)
+        with torch.inference_mode():
+            logits = model(tensor)
+            if logits.ndim != 2 or logits.shape[0] != 1 or logits.shape[1] != meta["num_classes"]:
+                raise HTTPException(500, "The saved CNN returned an unexpected prediction shape.")
+            probabilities = torch.softmax(logits, dim=1)[0]
+            indexes = torch.topk(probabilities, min(3, probabilities.shape[0])).indices.tolist()
+        names = class_names(dataset, meta["num_classes"])
+        return {"predictions": [
+            {"name": names[index] if index < len(names) else f"class {index}",
+             "percent": round(float(probabilities[index].item()) * 100, 2)}
+            for index in indexes
+        ], "note": "Computed locally by CNNbuddy. Confidence is the model’s score, not a guarantee."}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(500, "Local CNN prediction failed. Check the selected model and image, then try again.") from exc
+    finally:
+        _TRAIN_LOCK.release()
 
 
 @app.post("/api/models/inspect-lan")
@@ -760,6 +1066,150 @@ def local_vault_project_delete(project_id: str, request: Request,
     return {"ok": True}
 
 
+@app.get("/api/agent/local-models")
+def agent_local_models(request: Request, base_url: str = "http://localhost:11434"):
+    """List models installed in a loopback Ollama server; never proxy arbitrary URLs."""
+    _require_local_browser(request)
+    try:
+        from app.gguf_import import read_gguf_import_records
+        models = list_local_ollama_models(base_url)
+        records = read_gguf_import_records(data_path("gguf-imports"))
+        for model in models:
+            receipt = records.get(model["name"])
+            model["provenance"] = receipt["source"] if receipt else "Existing Ollama model"
+            if receipt:
+                model["sourceSha256"] = receipt["sha256"]
+                model["importedAt"] = receipt["importedAt"]
+        return {"models": models}
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except LocalModelCatalogError as exc:
+        raise HTTPException(502, str(exc)) from exc
+
+
+@app.get("/api/agent/gguf-preflight")
+def agent_gguf_preflight(request: Request, size_bytes: int,
+                         base_url: str = "http://localhost:11434"):
+    """Bounded disk/RAM estimate before a user confirms local GGUF import."""
+    _require_local_browser(request)
+    from app.gguf_import import MAX_GGUF_BYTES, local_ollama_base, memory_estimate, disk_estimate
+    from app.model_limits import available_ram_bytes
+    if type(size_bytes) is not int or size_bytes < 24 or size_bytes > MAX_GGUF_BYTES:
+        raise HTTPException(400, "GGUF files must be between 24 bytes and 8 GiB for this bounded local import.")
+    try:
+        base = local_ollama_base(base_url)
+        models = list_local_ollama_models(base)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except LocalModelCatalogError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    root = data_path("gguf-imports")
+    os.makedirs(root, mode=0o700, exist_ok=True)
+    free_disk = shutil.disk_usage(root).free
+    available = available_ram_bytes()
+    required_ram = memory_estimate(size_bytes)
+    required_disk = disk_estimate(size_bytes)
+    return {
+        "ollamaReachable": True,
+        "installedModelCount": len(models),
+        "sizeBytes": size_bytes,
+        "estimatedRamBytes": required_ram,
+        "availableRamBytes": available,
+        "fitsRamEstimate": None if available is None else required_ram <= available,
+        "requiredDiskBytes": required_disk,
+        "freeDiskBytes": free_disk,
+        "fitsDiskEstimate": required_disk <= free_disk,
+        "estimateNote": "Rough estimate: RAM is GGUF file size × 1.25 plus 512 MiB. Disk allowance is 3× file size plus 512 MiB for the upload spool, CNNbuddy staging, Ollama's blob, and a margin; free space is measured beside CNNbuddy's staging folder. Ollama may store models on another volume, which is not measured. GPU/VRAM, context length, other Ollama overhead, and other apps are not fully measured; leave additional room.",
+    }
+
+
+@app.post("/api/agent/gguf-import")
+def agent_gguf_import(request: Request, file: UploadFile = File(...),
+                      base_url: str = Form("http://localhost:11434")):
+    """Import one user-selected, header-checked GGUF into local Ollama only."""
+    _require_local_browser(request)
+    from app.gguf_import import (
+        GGUFImportError, local_ollama_base, record_gguf_import,
+        read_gguf_import_records,
+        stage_gguf_upload, import_gguf_to_ollama,
+    )
+    from app.model_limits import available_ram_bytes
+
+    filename = str(file.filename or "")
+    if len(filename) > 255 or os.path.splitext(filename)[1].casefold() != ".gguf":
+        raise HTTPException(400, "Choose a GGUF model file (.gguf). Other model/checkpoint formats are not imported into Ollama here.")
+    try:
+        base = local_ollama_base(base_url)
+        list_local_ollama_models(base)  # fail before copying a multi-gigabyte upload if Ollama is offline
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except LocalModelCatalogError as exc:
+        raise HTTPException(502, str(exc)) from exc
+
+    root = data_path("gguf-imports")
+    os.makedirs(root, mode=0o700, exist_ok=True)
+    available = available_ram_bytes()
+    free_disk = shutil.disk_usage(root).free
+    if not _GGUF_IMPORT_LOCK.acquire(blocking=False):
+        try:
+            file.file.close()
+        except Exception:
+            pass
+        raise HTTPException(409, "Another local GGUF import is already running. Wait for it to finish before starting another import.")
+    staged = None
+    try:
+        staged = stage_gguf_upload(file, root, available_bytes=available,
+                                   disk_free_bytes=free_disk)
+        model_name = f"cnnbuddy-gguf-{staged['sha256']}"
+        records = read_gguf_import_records(root)
+        installed_names = {item["name"] for item in list_local_ollama_models(base)}
+        if model_name in installed_names:
+            receipt = records.get(model_name)
+            if not receipt or receipt.get("sha256") != staged["sha256"]:
+                raise HTTPException(409, "A model with this content-derived name already exists in Ollama but has no matching CNNbuddy import receipt. CNNbuddy will not overwrite it.")
+            return {"modelName": model_name, "sha256": staged["sha256"],
+                    "sizeBytes": staged["sizeBytes"], "alreadyInstalled": True,
+                    "provenance": receipt["source"],
+                    "memoryEstimateBytes": staged["memoryEstimateBytes"],
+                    "availableRamBytes": available,
+                    "ggufVersion": staged["header"]["version"]}
+        result = import_gguf_to_ollama(base, staged["path"], staged["sha256"],
+                                       model_name, staged["sizeBytes"])
+        try:
+            record_gguf_import(root, model_name, staged["sha256"],
+                               staged["sizeBytes"], staged["header"])
+            provenance_saved = True
+        except Exception:
+            provenance_saved = False
+        return {**result, "alreadyInstalled": False,
+                "provenance": "CNNbuddy local GGUF import" if provenance_saved else "Imported into local Ollama; CNNbuddy could not save the local provenance receipt",
+                "provenanceSaved": provenance_saved,
+                "memoryEstimateBytes": staged["memoryEstimateBytes"],
+                "availableRamBytes": available,
+                "ggufVersion": staged["header"]["version"],
+                "note": "Model bytes went only to the configured loopback Ollama server. Ollama parses and runs this model locally; the GGUF may remain in Ollama's own model store after this request."}
+    except HTTPException:
+        raise
+    except LocalModelCatalogError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    except (ValueError, OSError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except GGUFImportError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    finally:
+        try:
+            file.file.close()
+        except Exception:
+            pass
+        try:
+            if staged and os.path.isfile(staged.get("path", "")):
+                os.unlink(staged["path"])
+        except OSError:
+            pass
+        finally:
+            _GGUF_IMPORT_LOCK.release()
+
+
 @app.get("/api/agent/knowledge")
 def agent_knowledge_list(request: Request):
     _require_local_browser(request)
@@ -808,7 +1258,16 @@ async def gradcam_endpoint(layers: str = Form(...), dataset: str = Form("mnist")
             raise ValueError
     except Exception:
         raise HTTPException(400, "layers must be a JSON array.")
-    file_bytes = await file.read() if file is not None else None
+    file_bytes = None
+    if file is not None:
+        try:
+            file_bytes = await file.read(MAX_LOCAL_IMAGE_UPLOAD_BYTES + 1)
+        finally:
+            await file.close()
+        if len(file_bytes) > MAX_LOCAL_IMAGE_UPLOAD_BYTES:
+            raise HTTPException(413, "Grad-CAM images are limited to 25 MiB.")
+        if not file_bytes:
+            raise HTTPException(400, "The selected image is empty.")
     result = gradcam(ls, dataset, file_bytes)
     if "error" in result:
         raise HTTPException(400, result["error"])
@@ -1043,36 +1502,71 @@ def predict_job_delete(job_id: str, request: Request):
 
 @app.post("/api/agent/chat")
 def agent_chat(req: AgentChatRequest):
-    """Thin proxy to any OpenAI-compatible /v1/chat/completions endpoint.
-    Your key travels browser -> this local backend -> your chosen provider.
-    Nothing is logged or stored. Works with OpenAI, Ollama, LM Studio, vLLM..."""
-    import urllib.request
+    """Forward My Agent chat only to OpenAI HTTPS or an explicit loopback Ollama URL.
+
+    This is not a generic provider proxy: refusing arbitrary URLs protects the
+    OpenAI key and prevents SSRF into LAN services. Nothing is logged or stored.
+    """
     import urllib.error
-    base = (req.base_url or "https://api.openai.com").rstrip("/")
-    if not base.startswith(("http://", "https://")):
-        raise HTTPException(400, "base_url must start with http:// or https://")
-    host = (urlparse(base).hostname or "").strip().lower()
-    if host == "metadata.google.internal" or host.startswith("169.254.") or host in ("169.254.169.254", "100.100.100.200", "fd00:ec2::254"):
-        raise HTTPException(400, "That address is a cloud metadata endpoint — refusing to send your API key there. Point base_url at your provider or a local model (e.g. http://localhost:11434).")
+    import urllib.request
+
     key = (req.api_key or "").strip()
-    if not key and "openai.com" in base:
+    local_provider = key == "ollama"
+    try:
+        base = validate_agent_provider_base_url(req.base_url, local_provider=local_provider)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if not local_provider and not key:
         raise HTTPException(400, "Missing API key — paste your OpenAI key (stored only in your browser) or switch to a local model like Ollama.")
     if not req.messages:
         raise HTTPException(400, "messages must not be empty.")
-    body = {"model": req.model, "messages": req.messages, "temperature": req.temperature}
+    import math
+    if len(req.messages) > 64:
+        raise HTTPException(413, "My Agent chat is limited to 64 messages per request.")
+    if not isinstance(req.model, str) or not req.model.strip() or len(req.model) > 120:
+        raise HTTPException(400, "Choose a model name up to 120 characters long.")
+    if not math.isfinite(req.temperature) or not 0 <= req.temperature <= 2:
+        raise HTTPException(400, "Choose a finite temperature from 0 to 2.")
+    if len(key) > 4096:
+        raise HTTPException(400, "The API key value is too long.")
+    if req.tools is not None and len(req.tools) > 8:
+        raise HTTPException(400, "CNNbuddy supports at most eight approved agent tools at once.")
+    body = {"model": req.model.strip(), "messages": req.messages, "temperature": req.temperature}
     if req.tools:
         body["tools"] = req.tools
         body["tool_choice"] = "auto"
-    data = json.dumps(body).encode("utf-8")
+    try:
+        data = json.dumps(body, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(400, "The chat request contains values CNNbuddy cannot send safely.") from exc
+    if len(data) > 1024 * 1024:
+        raise HTTPException(413, "The My Agent request is over the 1 MB limit. Shorten the chat or shared context.")
     headers = {"Content-Type": "application/json"}
-    if key:
+    if key and not local_provider:
         headers["Authorization"] = f"Bearer {key}"
     request = urllib.request.Request(f"{base}/v1/chat/completions", data=data, headers=headers, method="POST")
+
+    class _NoProviderRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return None
+
     try:
-        with urllib.request.urlopen(request, timeout=90) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+        opener_handlers = [_NoProviderRedirect()]
+        if local_provider:
+            opener_handlers.insert(0, urllib.request.ProxyHandler({}))
+        opener = urllib.request.build_opener(*opener_handlers)
+        with opener.open(request, timeout=90) as resp:
+            response_bytes = resp.read(2 * 1024 * 1024 + 1)
+        if len(response_bytes) > 2 * 1024 * 1024:
+            raise HTTPException(502, "The AI provider response exceeded CNNbuddy’s 2 MB safety limit.")
+        try:
+            return json.loads(response_bytes.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise HTTPException(502, "The AI provider returned a response CNNbuddy could not read safely.") from exc
+    except HTTPException:
+        raise
     except urllib.error.HTTPError as e:
-        detail = e.read().decode("utf-8", errors="ignore")[:400]
+        detail = e.read(400).decode("utf-8", errors="ignore")
         raise HTTPException(e.code, f"AI provider error {e.code}: {detail}")
     except Exception as e:
         raise HTTPException(502, f"Couldn't reach the AI provider ({e}). Check your internet/base URL — or run a local model like Ollama and point base_url at http://localhost:11434.")
@@ -1944,6 +2438,6 @@ if __name__ == "__main__":
         raise SystemExit(run_lan_worker(worker_config))
 
     import uvicorn
-    host = os.environ.get("CNNBUDDY_HOST", "0.0.0.0")
+    host = _backend_bind_host()
     port = int(os.environ.get("CNNbuddy_PORT", "8000"))
     uvicorn.run(app, host=host, port=port)

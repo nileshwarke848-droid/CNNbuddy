@@ -1,8 +1,8 @@
 """Small, local-only document shelf and keyword search for My Agent.
 
-This is retrieval-augmented chat, not model training: extracted text is kept in a
-private local JSON file and matching passages are sent to the configured chat
-provider only when the user asks a question.
+This is retrieval-augmented chat, not model training: extracted text is kept in an
+authenticated-encrypted local JSON file and matching passages are sent to the
+configured chat provider only when the user asks a question.
 """
 from __future__ import annotations
 

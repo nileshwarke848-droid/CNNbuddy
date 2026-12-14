@@ -4,11 +4,14 @@
 // that exact same backend and opens it without a browser chrome.
 'use strict';
 
-const { app, BrowserWindow, shell, Tray, Menu, nativeImage, screen } = require('electron');
+const { app, BrowserWindow, shell, Tray, Menu, nativeImage, screen, dialog, ipcMain, safeStorage, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
 const { spawn, exec } = require('child_process');
+const { LocalWorkspace } = require('./workspace');
+const { CommandRunner, assertNotElevated, prepareCommand, verifyPreparedExecutable } = require('./command-runner');
+const { SandboxBrowser } = require('./sandbox-browser');
 
 const ROOT = path.resolve(__dirname, '..');
 const PORT = process.env.CNNbuddy_PORT || '8000';
@@ -25,6 +28,9 @@ let win = null;
 let tray = null;
 let isQuitting = false;
 let keepRunningInTray = false;
+let workspaceService = null;
+const commandRunner = new CommandRunner();
+const sandboxBrowser = new SandboxBrowser({ BrowserWindow, session, dialog });
 
 function repoPath(...parts) {
   return path.join(ROOT, ...parts);
@@ -131,6 +137,210 @@ function startBackend() {
     }
   });
   return log;
+}
+
+function assertWorkspaceBackupEncryptionAvailable() {
+  if (!safeStorage || !safeStorage.isEncryptionAvailable()) {
+    throw new Error('Secure OS-backed storage is unavailable. CNNbuddy will not create unencrypted undo backups.');
+  }
+  if (process.platform === 'linux') {
+    const backend = typeof safeStorage.getSelectedStorageBackend === 'function'
+      ? safeStorage.getSelectedStorageBackend()
+      : '';
+    if (!['gnome_libsecret', 'kwallet', 'kwallet5', 'kwallet6'].includes(backend)) {
+      throw new Error('A secure Linux keyring is unavailable. CNNbuddy will not create unencrypted undo backups.');
+    }
+  }
+}
+
+function getWorkspaceService() {
+  if (!workspaceService) {
+    assertWorkspaceBackupEncryptionAvailable();
+    workspaceService = new LocalWorkspace({
+      backupRoot: path.join(app.getPath('userData'), 'workspace-backups'),
+      encryptBackup: (text) => safeStorage.encryptString(text),
+      decryptBackup: (bytes) => safeStorage.decryptString(bytes),
+    });
+  }
+  return workspaceService;
+}
+
+function requireTrustedWorkspaceFrame(event) {
+  if (!win || win.isDestroyed() || event.sender !== win.webContents) {
+    throw new Error('The local workspace is available only in the CNNbuddy desktop window.');
+  }
+  const frame = event.senderFrame;
+  if (frame && frame.parent) throw new Error('The local workspace is not available to embedded pages.');
+  let origin = '';
+  try { origin = new URL(frame?.url || event.sender.getURL()).origin; } catch {}
+  if (origin !== new URL(APP_URL).origin) {
+    throw new Error('The local workspace is available only to the trusted CNNbuddy screen.');
+  }
+}
+
+function registerWorkspaceIpc() {
+  ipcMain.handle('workspace:choose-folder', async (event) => {
+    requireTrustedWorkspaceFrame(event);
+    const service = getWorkspaceService();
+    const result = await dialog.showOpenDialog(win, {
+      title: 'Choose one project folder for CNNbuddy',
+      properties: ['openDirectory'],
+    });
+    if (result.canceled || result.filePaths.length !== 1) return null;
+    return service.chooseFolder(result.filePaths[0]);
+  });
+
+  ipcMain.handle('workspace:close-folder', (event) => {
+    requireTrustedWorkspaceFrame(event);
+    return getWorkspaceService().closeFolder();
+  });
+
+  ipcMain.handle('workspace:list-files', (event) => {
+    requireTrustedWorkspaceFrame(event);
+    return getWorkspaceService().listFiles();
+  });
+
+  ipcMain.handle('workspace:list-undo-history', (event) => {
+    requireTrustedWorkspaceFrame(event);
+    return getWorkspaceService().listUndoHistory();
+  });
+
+  ipcMain.handle('workspace:read-file', (event, relativePath) => {
+    requireTrustedWorkspaceFrame(event);
+    return getWorkspaceService().readFile(relativePath);
+  });
+
+  ipcMain.handle('workspace:apply-file-change', async (event, proposal) => {
+    requireTrustedWorkspaceFrame(event);
+    return getWorkspaceService().applyFileChange(proposal, async (details) => {
+      if (!win || win.isDestroyed()) return false;
+      const answer = await dialog.showMessageBox(win, {
+        type: 'warning',
+        title: 'Approve this file change?',
+        message: `Apply the reviewed change to “${details.path}”?`,
+        detail: `Project folder: ${details.folderName}\nCNNbuddy will save the original in local app data and write only this file under the selected folder. The backup is encrypted with this computer's secure OS storage. No terminal command will run. Review the diff in CNNbuddy before approving.`,
+        buttons: ['Apply reviewed change', 'Cancel'],
+        defaultId: 1,
+        cancelId: 1,
+        noLink: true,
+      });
+      return answer.response === 0;
+    });
+  });
+
+  ipcMain.handle('workspace:undo-file-change', async (event, undoId) => {
+    requireTrustedWorkspaceFrame(event);
+    return getWorkspaceService().undoFileChange(undoId, async (details) => {
+      if (!win || win.isDestroyed()) return false;
+      const answer = await dialog.showMessageBox(win, {
+        type: 'warning',
+        title: 'Approve undo?',
+        message: `Restore the original version of “${details.path}”?`,
+        detail: `Project folder: ${details.folderName}\nThe local app-data backup is encrypted with this computer's secure OS storage. CNNbuddy will restore it only if the file still matches the version created by the approved change.`,
+        buttons: ['Restore original', 'Cancel'],
+        defaultId: 1,
+        cancelId: 1,
+        noLink: true,
+      });
+      return answer.response === 0;
+    });
+  });
+
+  ipcMain.handle('workspace:run-command', async (event, request) => {
+    requireTrustedWorkspaceFrame(event);
+    if (!win || win.isDestroyed()) throw new Error('The CNNbuddy window is not available.');
+    const workspace = getWorkspaceService();
+    const prepared = await prepareCommand(request, workspace);
+    assertNotElevated();
+    const detail = [
+      `Executable: ${prepared.executable}`,
+      `Arguments (separate argv values; no shell string): ${JSON.stringify(prepared.args)}`,
+      `Working folder: ${prepared.workingDirectoryAbsolute}`,
+      `Executable SHA-256: ${prepared.sha256}`,
+      '',
+      'This runs as the current CNNbuddy user, without CNNbuddy requesting administrator elevation. It may read or change files outside the selected project folder, use the network, and start other programs. Review every argument. If the command or a program it starts asks for elevated access, cancel that separate system prompt.',
+      '',
+      'Standard input is closed. Output is capped at 256 KB and the process is stopped after 2 minutes. Cancel stops the process tree where the OS permits.',
+    ].join('\n');
+    const answer = await dialog.showMessageBox(win, {
+      type: 'warning',
+      title: 'Run this exact command?',
+      message: 'Approve one command for this project session',
+      detail,
+      buttons: ['Run this exact command', 'Cancel'],
+      defaultId: 1,
+      cancelId: 1,
+      noLink: true,
+    });
+    if (answer.response !== 0) return { cancelled: true };
+    requireTrustedWorkspaceFrame(event);
+    const currentDirectory = workspace.resolveDirectory(prepared.workingDirectory);
+    if (currentDirectory.absolutePath !== prepared.workingDirectoryAbsolute) {
+      throw new Error('The command working folder changed while awaiting approval; nothing was run.');
+    }
+    assertNotElevated();
+    await verifyPreparedExecutable(prepared);
+    // Executable hashing is asynchronous. Recheck after that await so a page
+    // reload/navigation cannot revoke the view while this IPC request is paused.
+    requireTrustedWorkspaceFrame(event);
+    return commandRunner.run(prepared);
+  });
+
+  ipcMain.handle('workspace:cancel-command', (event) => {
+    requireTrustedWorkspaceFrame(event);
+    return { cancelled: commandRunner.cancel() };
+  });
+}
+
+function registerSandboxBrowserIpc() {
+  ipcMain.handle('browser:open', (event, url) => {
+    requireTrustedWorkspaceFrame(event);
+    return sandboxBrowser.open(url, win);
+  });
+  ipcMain.handle('browser:close', (event) => {
+    requireTrustedWorkspaceFrame(event);
+    return sandboxBrowser.close();
+  });
+  ipcMain.handle('browser:status', (event) => {
+    requireTrustedWorkspaceFrame(event);
+    return sandboxBrowser.status();
+  });
+  ipcMain.handle('browser:navigate', (event, url) => {
+    requireTrustedWorkspaceFrame(event);
+    return sandboxBrowser.navigate(url, win);
+  });
+  ipcMain.handle('browser:back', (event) => {
+    requireTrustedWorkspaceFrame(event);
+    return sandboxBrowser.goBack();
+  });
+  ipcMain.handle('browser:forward', (event) => {
+    requireTrustedWorkspaceFrame(event);
+    return sandboxBrowser.goForward();
+  });
+  ipcMain.handle('browser:inspect', (event) => {
+    requireTrustedWorkspaceFrame(event);
+    return sandboxBrowser.inspect();
+  });
+  ipcMain.handle('browser:inspect-for-agent', (event, provider) => {
+    requireTrustedWorkspaceFrame(event);
+    return sandboxBrowser.inspectForAgent(provider);
+  });
+  ipcMain.handle('browser:controls-for-agent', (event, provider) => {
+    requireTrustedWorkspaceFrame(event);
+    return sandboxBrowser.controlsForAgent(provider);
+  });
+  ipcMain.handle('browser:click', (event, index) => {
+    requireTrustedWorkspaceFrame(event);
+    return sandboxBrowser.click(index);
+  });
+  ipcMain.handle('browser:fill', (event, index, value) => {
+    requireTrustedWorkspaceFrame(event);
+    return sandboxBrowser.fill(index, value);
+  });
+  ipcMain.handle('browser:submit', (event, formIndex) => {
+    requireTrustedWorkspaceFrame(event);
+    return sandboxBrowser.submit(formIndex);
+  });
 }
 
 function showAndFocusWindow() {
@@ -245,10 +455,26 @@ async function createMainWindow() {
     icon: appIconPath(),
     autoHideMenuBar: true,
     webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
     },
+  });
+
+  // Folder access is a short-lived grant in the main process. Revoke it if the
+  // document is replaced or the native window is destroyed, even after reload.
+  win.webContents.on('did-start-navigation', (_event, _url, _inPlace, isMainFrame) => {
+    if (!isMainFrame) return;
+    if (workspaceService) workspaceService.closeFolder();
+    commandRunner.cancel();
+    void sandboxBrowser.close();
+  });
+  win.on('closed', () => {
+    if (workspaceService) workspaceService.closeFolder();
+    commandRunner.cancel();
+    void sandboxBrowser.close();
+    win = null;
   });
 
   // Open target=_blank / external links in the system browser, never in-app.
@@ -292,6 +518,9 @@ async function createMainWindow() {
   await win.loadURL(APP_URL);
 }
 
+registerWorkspaceIpc();
+registerSandboxBrowserIpc();
+
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
@@ -308,6 +537,11 @@ if (!gotLock) {
     // Keep the backend alive only when the user opted in to tray background mode.
     if (!keepRunningInTray || !tray || isQuitting) app.quit();
   });
-  app.on('before-quit', () => { isQuitting = true; if (tray) { tray.destroy(); tray = null; } killBackendTree(); });
+  app.on('before-quit', () => {
+    isQuitting = true;
+    if (tray) { tray.destroy(); tray = null; }
+    commandRunner.killNow();
+    killBackendTree();
+  });
   app.on('quit', killBackendTree);
 }
