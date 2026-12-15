@@ -46,6 +46,22 @@ import { CustomDataset } from './components/CustomDatasets'
 
 const API = '/api'
 const STORAGE_KEY = 'cnnbuddy.project'
+const COMPACT_LAYOUT_QUERY = '(max-width: 1120px)'
+const FIT_VIEW_OPTIONS = { padding: 0.12, maxZoom: 1 }
+
+function useMediaQuery(query: string) {
+  const [matches, setMatches] = useState(() => typeof window !== 'undefined' && window.matchMedia(query).matches)
+
+  useEffect(() => {
+    const media = window.matchMedia(query)
+    const update = () => setMatches(media.matches)
+    update()
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [query])
+
+  return matches
+}
 
 export type View = 'mode-select' | 'home' | 'llm' | 'maker' | 'layers' | 'combiner' | 'predict' | 'agent' | 'coding' | 'sandbox-browser' | 'game' | 'groups' | 'lan-training' | 'vault' | 'guide' | 'faq'
 
@@ -125,6 +141,10 @@ export default function App() {
   const [backendOnline, setBackendOnline] = useState(false)
   const [toast, setToast] = useState('')
   const [view, setView] = useState<View>('mode-select')
+  const [navOpen, setNavOpen] = useState(false)
+  const compactLayout = useMediaQuery(COMPACT_LAYOUT_QUERY)
+
+  useEffect(() => { setNavOpen(false) }, [view])
 
   const [registryModels, setRegistryModels] = useState<SavedModel[]>(() => loadRegistry())
   const reloadRegistry = useCallback(() => setRegistryModels(loadRegistry()), [])
@@ -208,7 +228,7 @@ export default function App() {
       const mod = e.metaKey || e.ctrlKey
       const key = e.key.toLowerCase()
       if (mod && key === 'k') { e.preventDefault(); setPaletteOpen((v) => !v); return }
-      if (e.key === 'Escape') { setPaletteOpen(false); return }
+      if (e.key === 'Escape') { setPaletteOpen(false); setNavOpen(false); return }
       if (isEditable(e.target)) return
       if (mod && !e.shiftKey && key === 'z') { e.preventDefault(); undoRef.current() }
       else if (mod && ((e.shiftKey && key === 'z') || key === 'y')) { e.preventDefault(); redoRef.current() }
@@ -251,6 +271,11 @@ export default function App() {
   const showToast = (msg: string) => {
     setToast(msg)
     setTimeout(() => setToast(''), 2800)
+  }
+
+  const scrollMakerTo = (id: string) => {
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    document.getElementById(id)?.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' })
   }
 
   const handleVaultSessionChange = useCallback((token: string | null, username: string | null) => {
@@ -839,14 +864,24 @@ export default function App() {
 
   return (
     <div className="app">
-      {/* Sidebar — ChatGPT style */}
-      <aside className="sidebar">
+      {navOpen && <button type="button" className="nav-scrim" aria-label="Close navigation" onClick={() => setNavOpen(false)} />}
+
+      {/* Sidebar — docked on wide screens, an off-canvas drawer on compact screens */}
+      <aside
+        id="app-sidebar"
+        className={`sidebar ${navOpen ? 'open' : ''}`}
+        aria-label="Main navigation"
+        onClick={(event) => {
+          if ((event.target as HTMLElement).closest('.nav-item, .new-btn')) setNavOpen(false)
+        }}
+      >
         <div className="brand">
           <div className="logo">🧠</div>
           <div>
             <strong>CNNbuddy</strong>
             <small>Visual CNN Builder</small>
           </div>
+          <button type="button" className="sidebar-close" aria-label="Close navigation" onClick={() => setNavOpen(false)}>×</button>
         </div>
 
         <button className="new-btn" onClick={newProject}>
@@ -899,6 +934,14 @@ export default function App() {
       {/* Main */}
       <div className="main">
         <header className="topbar">
+          <button
+            type="button"
+            className="mobile-nav-btn"
+            aria-label="Open navigation"
+            aria-controls="app-sidebar"
+            aria-expanded={navOpen}
+            onClick={() => setNavOpen(true)}
+          >☰ <span>Menu</span></button>
           <span className="crumb">{crumbFor[view]}<span className="crumb-sep">›</span></span>
           {view !== 'vault' && view !== 'mode-select' && view !== 'llm' && view !== 'coding' && view !== 'sandbox-browser' && <input
             aria-label="Project name"
@@ -988,7 +1031,13 @@ export default function App() {
 
         {view === 'maker' && (
           <div className="layout">
-            <aside className="left">
+            <nav className="maker-section-nav" aria-label="CNN Maker sections">
+              <button type="button" aria-controls="maker-canvas" onClick={() => scrollMakerTo('maker-canvas')}>🎨 Canvas</button>
+              <button type="button" aria-controls="maker-toolbox" onClick={() => scrollMakerTo('maker-toolbox')}>🧰 Toolbox</button>
+              <button type="button" aria-controls="maker-inspector" onClick={() => scrollMakerTo('maker-inspector')}>⚙️ Properties &amp; training</button>
+            </nav>
+
+            <aside id="maker-toolbox" className="left">
               <ToolPalette onTool={handleTool} />
               <div className="panel model-summary">
                 <h3>The CNN <span style={{ fontWeight: 400, color: 'var(--ink-3)' }}>· {layers.length} layers</span></h3>
@@ -1006,9 +1055,10 @@ export default function App() {
               </div>
             </aside>
 
-            <main className="canvas-wrap">
+            <main id="maker-canvas" className="canvas-wrap">
               <div className="canvas-header">
                 <span className="canvas-header-left">
+                  <span className="canvas-scroll-hint">Scroll for more sections · drag canvas to move · use +/− to zoom</span>
                   {paramsLabel && <span className="params-pill">⬡ {paramsLabel}</span>}
                   {training
                     ? <span className="untrained-badge">training in progress…</span>
@@ -1032,34 +1082,39 @@ export default function App() {
                   <button className="reset-link" onClick={loadStarter} title="Optional: insert a starter architecture. No model or dataset is selected by default.">⇪ Insert optional starter CNN</button>
                 </span>
               </div>
-              {layers.length === 0 && (
-                <div className="canvas-empty">
-                  <div className="canvas-empty-icon">🟢</div>
-                  <h2>Blank canvas</h2>
-                  <p>The way n8n starts with nothing on the board — here too.<br />Add a <strong>Start</strong> marker, a <strong>🔍 Conv2D</strong>, or a whole <strong>🧱 block</strong> from the Toolbox on the left.</p>
-                  <div className="canvas-empty-ctas">
-                    <button className="home-cta primary" onClick={loadStarter}>⇪ Insert optional starter CNN</button>
-                    <button className="home-cta" onClick={() => setView('combiner')}>🧬 Build from the Combiner</button>
+              <div className="canvas-body">
+                {layers.length === 0 && (
+                  <div className="canvas-empty">
+                    <div className="canvas-empty-icon">🟢</div>
+                    <h2>Blank canvas</h2>
+                    <p>The way n8n starts with nothing on the board — here too.<br />Add a <strong>Start</strong> marker, a <strong>🔍 Conv2D</strong>, or a whole <strong>🧱 block</strong> from the Toolbox.</p>
+                    <div className="canvas-empty-ctas">
+                      <button className="home-cta primary" onClick={loadStarter}>⇪ Insert optional starter CNN</button>
+                      <button className="home-cta" onClick={() => setView('combiner')}>🧬 Build from the Combiner</button>
+                    </div>
                   </div>
-                </div>
-              )}
-              <ReactFlow
-                nodes={rfNodes}
-                edges={rfEdges}
-                nodeTypes={nodeTypes}
-                onNodesChange={onNodesChange}
-                onEdgesChange={onEdgesChange}
-                onConnect={onConnect}
-                onNodeClick={(_, node) => setSelectedId(node.id)}
-                fitView
-                minZoom={0.4}
-              >
-                <Background color="#E8E0D0" gap={20} />
-                <Controls />
-              </ReactFlow>
+                )}
+                <ReactFlow
+                  nodes={rfNodes}
+                  edges={rfEdges}
+                  nodeTypes={nodeTypes}
+                  onNodesChange={onNodesChange}
+                  onEdgesChange={onEdgesChange}
+                  onConnect={onConnect}
+                  onNodeClick={(_, node) => setSelectedId(node.id)}
+                  fitView
+                  fitViewOptions={FIT_VIEW_OPTIONS}
+                  minZoom={0.15}
+                  zoomOnScroll={!compactLayout}
+                  preventScrolling={!compactLayout}
+                >
+                  <Background color="#E8E0D0" gap={20} />
+                  <Controls />
+                </ReactFlow>
+              </div>
             </main>
 
-            <aside className="right">
+            <aside id="maker-inspector" className="right">
               <PropertiesPanel layer={selectedLayer} onUpdate={updateLayer} onDelete={deleteLayer} onMove={moveLayer} />
               <TrainingPanel
                 layers={layers}
